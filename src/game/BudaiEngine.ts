@@ -61,7 +61,7 @@ import {
   saveLocalSlot,
   saveLocalWeapons,
 } from './saveSystem';
-import { BgmZone, EngineSoundProfileId, GameAudio, RADIO_STATION_LABELS } from './audio';
+import { BgmZone, EngineSoundProfileId, GameAudio, getEngineGearCount, RADIO_STATION_LABELS } from './audio';
 import {
   buildBudaiWorld,
   BUDAI_SCHOOL_CAMPUSES,
@@ -78,6 +78,7 @@ import {
   getIntersectionAxisSignalMode,
   HWY61_X,
   isNearWaterfront,
+  isNightTrafficCautionHour,
   isOnFourLaneMedian,
   PROTAGONIST_ALTIS_VARIANT,
   ROAD_SPANS,
@@ -91,6 +92,7 @@ import {
   applyShadowLodVisual,
   applyVehicleWorkshopAppearance,
   attachHandgun,
+  attachPedestrianPhoneProp,
   attachPedestrianTrashProp,
   attachUmbrella,
   createPedestrianSpeechBubble,
@@ -98,6 +100,7 @@ import {
   createProtagonistMesh,
   createRealisticHumanMesh,
   createVehicleMesh,
+  disposePedestrianPhoneProp,
   disposePedestrianSpeechBubble,
   disposePedestrianTrashProp,
   HumanPose,
@@ -169,7 +172,9 @@ import {
   GUN_SHOP_ARMOR_GAIN,
   GUN_SHOP_ARMOR_PRICE,
   GovernorHysteresisState,
+  IdleAnimationManager,
   PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
+  PedestrianIdleActivity,
   PedestrianReactionKind,
   PedestrianWaterfrontActivity,
   RepeatableJobId,
@@ -187,6 +192,8 @@ import {
   evaluatePedestrianHornOrProximityReaction,
   evaluatePedestrianWaterfrontCycle,
   evaluatePoliceSearchAndThreat,
+  evaluateShiftOrBrakeDamageAudio,
+  evaluateVehicleGearAndRpm,
   generateRepeatableJob,
   getHornReactionRangeMeters,
   getVehiclePhysicsProfile,
@@ -199,12 +206,14 @@ import {
 const BudaiCoastalShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uContrast: { value: 1.07 },
-    uSaturation: { value: 1.12 },
-    uWarmth: { value: 0.05 },
-    uVignette: { value: 0.42 },
+    uContrast: { value: 1.08 },
+    uSaturation: { value: 1.14 },
+    uWarmth: { value: 0.045 },
+    uVignette: { value: 0.36 },
     uSlipBlur: { value: 0.0 },
     uSlipTime: { value: 0.0 },
+    uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uSharpen: { value: 0.42 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -221,6 +230,8 @@ const BudaiCoastalShader = {
     uniform float uVignette;
     uniform float uSlipBlur;
     uniform float uSlipTime;
+    uniform vec2 uTexelSize;
+    uniform float uSharpen;
     varying vec2 vUv;
 
     void main() {
@@ -228,6 +239,19 @@ const BudaiCoastalShader = {
       vec3 col = tex.rgb;
       vec2 uv = (vUv - 0.5) * 2.0;
       float dist = dot(uv, uv);
+
+      // Contrast-Adaptive Sharpening (CAS-inspired) to eliminate post-FXAA softness
+      if (uSharpen > 0.01 && uSlipBlur < 0.25) {
+        vec3 n = texture2D(tDiffuse, clamp(vUv + vec2(0.0, uTexelSize.y), 0.0, 1.0)).rgb;
+        vec3 s = texture2D(tDiffuse, clamp(vUv - vec2(0.0, uTexelSize.y), 0.0, 1.0)).rgb;
+        vec3 e = texture2D(tDiffuse, clamp(vUv + vec2(uTexelSize.x, 0.0), 0.0, 1.0)).rgb;
+        vec3 w = texture2D(tDiffuse, clamp(vUv - vec2(uTexelSize.x, 0.0), 0.0, 1.0)).rgb;
+        vec3 mn = min(col, min(min(n, s), min(e, w)));
+        vec3 mx = max(col, max(max(n, s), max(e, w)));
+        vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
+        vec3 weight = amp * (-0.125 * uSharpen);
+        col = clamp((col + (n + s + e + w) * weight) / (1.0 + 4.0 * weight), 0.0, 1.0);
+      }
 
       if (uSlipBlur > 0.008) {
         float radialMask = smoothstep(0.18, 1.15, dist);
@@ -358,6 +382,12 @@ interface VehicleEntity {
   exploded?: boolean;
   fireTimer?: number;
   wreckBurnTimer?: number;
+  currentGear?: number;
+  engineRpm?: number;
+  prevThrottle?: boolean;
+  stallTimer?: number;
+  backfireCooldown?: number;
+  damageAudioCooldown?: number;
 }
 
 interface RemoteMpStatePacket {
@@ -425,6 +455,12 @@ interface NpcPedestrian {
   waterfrontCycleAccum?: number;
   waterfrontCycleCount?: number;
   hasWaterfrontProp?: boolean;
+  idleActivity?: PedestrianIdleActivity;
+  idleTimer?: number;
+  idleCooldown?: number;
+  idlePauseTimer?: number;
+  idlePauseCooldown?: number;
+  hasPhoneProp?: boolean;
 }
 
 interface StoryChapterDef {
@@ -887,6 +923,7 @@ export class BudaiEngine {
   };
 
   private sunLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private interiorLight!: THREE.PointLight;
   private flashlight!: THREE.SpotLight;
@@ -1256,6 +1293,15 @@ export class BudaiEngine {
   private currentTireSlip = 0.0;
   private slipToastCooldown = 0;
 
+  // Vehicle Gear / RPM / Pedal / Stall Audio & Dashboard Sync Telemetry
+  private currentVehicleGearRpm = 0;
+  private currentVehicleGear = 1;
+  private currentThrottleInput = false;
+  private currentBrakeInput = false;
+  private currentVehicleStalled = false;
+  private idleAnimManager = new IdleAnimationManager();
+  private staticWorldBlips: MinimapBlip[] | null = null;
+
   constructor(
     container: HTMLElement,
     initialPlatform: PlatformMode,
@@ -1310,9 +1356,9 @@ export class BudaiEngine {
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.setSize(width, height);
     const pxRatio =
-      this.platform === 'desktop' ? 1.5 : this.platform === 'tablet' ? 1.25 : 1.05;
+      this.platform === 'desktop' ? 1.85 : this.platform === 'tablet' ? 1.4 : 1.2;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, Math.min(pxRatio, 1.5))
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, pxRatio)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1324,7 +1370,7 @@ export class BudaiEngine {
     this.scene.fog = new THREE.FogExp2(0xc98468, 0.00098);
     this.rain = new RainSystem(this.platform === 'desktop' ? 1100 : 600);
     this.scene.add(this.rain.object);
-    const initialFar = this.platform === 'desktop' ? 1350 : this.platform === 'tablet' ? 1050 : 850;
+    const initialFar = this.platform === 'desktop' ? 1450 : this.platform === 'tablet' ? 1050 : 850;
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.65, initialFar);
 
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -1339,7 +1385,7 @@ export class BudaiEngine {
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(720, 24, 12), this.skyDomeMat);
     this.scene.add(this.skyDome);
 
-    this.hemiLight = new THREE.HemisphereLight(0x9ac8eb, 0x3b352c, 0.78);
+    this.hemiLight = new THREE.HemisphereLight(0x9ac8eb, 0x3b352c, 0.82);
     this.scene.add(this.hemiLight);
 
     this.interiorLight = new THREE.PointLight(0xffdca8, 0, 36, 1.15);
@@ -1366,21 +1412,28 @@ export class BudaiEngine {
     this.sunLight = new THREE.DirectionalLight(0xffb56b, 2.0);
     this.sunLight.position.set(-140, 48, 80);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    const initShadowSize = this.platform === 'desktop' ? 2048 : this.platform === 'tablet' ? 768 : 512;
+    const initShadowSize = this.platform === 'desktop' ? 2048 : this.platform === 'tablet' ? 1024 : 512;
     this.sunLight.shadow.mapSize.width = initShadowSize;
     this.sunLight.shadow.mapSize.height = initShadowSize;
-    const d = this.platform === 'desktop' ? 52 : this.platform === 'tablet' ? 40 : 28;
+    const d = this.platform === 'desktop' ? 56 : this.platform === 'tablet' ? 40 : 28;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 360;
-    this.sunLight.shadow.radius = 2.4;
-    this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.018;
+    this.sunLight.shadow.radius = 1.65;
+    this.sunLight.shadow.bias = -0.00018;
+    this.sunLight.shadow.normalBias = 0.015;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // 3A 三點補光：反向海面反射冷色輪廓光（勾勒車身鈑金與建築立體感）
+    this.rimLight = new THREE.DirectionalLight(0x9ad4ff, 0.36);
+    this.rimLight.position.set(98, 42, -56);
+    this.rimLight.castShadow = false;
+    this.scene.add(this.rimLight);
+    this.scene.add(this.rimLight.target);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.contactShadowTex = createContactShadowTexture();
@@ -1591,7 +1644,7 @@ export class BudaiEngine {
     }
 
     const renderTarget = new THREE.WebGLRenderTarget(width, height, {
-      samples: cfg.preset === 'ultra' ? 2 : 0,
+      samples: cfg.preset === 'ultra' ? 4 : cfg.preset === 'high' ? 2 : 0,
       type: THREE.HalfFloatType,
     });
     const composer = new EffectComposer(this.renderer, renderTarget);
@@ -1619,7 +1672,7 @@ export class BudaiEngine {
           this.storyWaypointMesh,
         ]
       );
-      ssaoPass.ssaoScale = Math.min(0.65, Math.max(0.25, ssaoInit.resolutionScale || 0.62));
+      ssaoPass.ssaoScale = Math.min(0.75, Math.max(0.3, ssaoInit.resolutionScale || 0.68));
       ssaoPass.kernelRadius = ssaoInit.kernelRadius;
       ssaoPass.minDistance = ssaoInit.minDistance;
       ssaoPass.maxDistance = ssaoInit.maxDistance;
@@ -1633,24 +1686,27 @@ export class BudaiEngine {
 
     let bloom: UnrealBloomPass | null = null;
     if (this.bloomEnabled) {
-      // 半解析度 Bloom：將 mip 模糊鏈像素數降為 1/4，保住桌機 60FPS
+      // 半解析度 Bloom + 高閾值：保持材質邊緣清晰，同時保留夜間霓虹與車尾回火高光
       bloom = new UnrealBloomPass(
         new THREE.Vector2(Math.max(256, width >> 1), Math.max(256, height >> 1)),
-        0.32 * cfg.bloomStrengthScale,
-        0.38,
-        0.86
+        0.28 * cfg.bloomStrengthScale,
+        0.32,
+        0.90
       );
       composer.addPass(bloom);
     }
 
     const coastalPass = new ShaderPass(BudaiCoastalShader);
+    const prNow = this.renderer.getPixelRatio();
+    coastalPass.uniforms['uTexelSize'].value.set(1 / (width * prNow), 1 / (height * prNow));
+    coastalPass.uniforms['uSharpen'].value =
+      cfg.preset === 'ultra' ? 0.48 : cfg.preset === 'high' ? 0.38 : 0.24;
     composer.addPass(coastalPass);
 
     let fxaa: ShaderPass | null = null;
     if (cfg.fxaaEnabled) {
       fxaa = new ShaderPass(FXAAShader);
-      const pr = this.renderer.getPixelRatio();
-      fxaa.uniforms['resolution'].value.set(1 / (width * pr), 1 / (height * pr));
+      fxaa.uniforms['resolution'].value.set(1 / (width * prNow), 1 / (height * prNow));
       composer.addPass(fxaa);
     }
 
@@ -2099,6 +2155,12 @@ export class BudaiEngine {
         waterfrontCycleAccum: (idx * 2.1) % 6.5,
         waterfrontCycleCount: idx,
         hasWaterfrontProp: false,
+        idleActivity: 'none',
+        idleTimer: 0,
+        idleCooldown: (idx % 5) * 1.4,
+        idlePauseTimer: 0,
+        idlePauseCooldown: 3.5 + (idx % 7) * 1.7,
+        hasPhoneProp: false,
       });
     });
 
@@ -3327,7 +3389,7 @@ export class BudaiEngine {
     const report = optimizeSceneMaterials(this.scene, gl, {
       preferredCodec,
       skipTextures,
-      maxAnisotropy: Math.min(4, this.renderer.capabilities.getMaxAnisotropy()),
+      maxAnisotropy: Math.min(16, this.renderer.capabilities.getMaxAnisotropy()),
       onCompressedTextureCreated: (tex) => {
         this.compressedTexturesToDispose.push(tex);
       },
@@ -3392,9 +3454,9 @@ export class BudaiEngine {
     }
     this.applyPlatformProfile(this.platform);
     const labels: Record<AaaQualityPreset, string> = {
-      standard: '已切換：標準流暢模式 (1024px 陰影 · 420m 串流)',
-      high: '已切換：AAA 高畫質引擎 (2048px 陰影 · Adaptive SSAO + Bloom + FXAA)',
-      ultra: '已切換：旗艦極致光影 (4x MSAA + SSAO + FXAA · 88m 動態光影 · 960m)',
+      standard: '已切換：標準清晰模式 (1024px 陰影 · CAS 銳利 · 420m 串流)',
+      high: '已切換：AAA 高畫質引擎 (2048px 陰影 · Adaptive SSAO + CAS + 2x MSAA)',
+      ultra: '已切換：3A 旗艦極致光影 (4096px 陰影 · 4x MSAA + SSAO + CAS 銳利化)',
     };
     this.showToast(labels[preset]);
     this.pushHudSnapshot();
@@ -3513,11 +3575,14 @@ export class BudaiEngine {
     if (!this.isSoftwareGl) {
       this.renderScale = 1;
       this.applyPixelRatio();
+      const maxCapShadow = Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
+      const desktopShadow =
+        aaaCfg.preset === 'ultra' ? maxCapShadow : aaaCfg.preset === 'high' ? 2048 : 1024;
       const shadowRes =
         mode === 'desktop'
-          ? Math.min(2048, aaaCfg.shadowSize)
+          ? desktopShadow
           : mode === 'tablet'
-            ? 768
+            ? 1024
             : 512;
       this.sunLight.shadow.mapSize.width = shadowRes;
       this.sunLight.shadow.mapSize.height = shadowRes;
@@ -3527,13 +3592,13 @@ export class BudaiEngine {
       }
     }
 
-    const nextFar = mode === 'desktop' ? 1350 : mode === 'tablet' ? 1050 : 850;
+    const nextFar = mode === 'desktop' ? 1450 : mode === 'tablet' ? 1050 : 850;
     if (this.camera.far !== nextFar) {
       this.camera.far = nextFar;
       this.camera.updateProjectionMatrix();
     }
 
-    const d = mode === 'desktop' ? Math.min(54, aaaCfg.shadowRange) : mode === 'tablet' ? 40 : 28;
+    const d = mode === 'desktop' ? Math.min(62, aaaCfg.shadowRange + 6) : mode === 'tablet' ? 40 : 28;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -3667,6 +3732,11 @@ export class BudaiEngine {
     const f = this.skyFrame;
     this.sunLight.color.copy(f.sunColor);
     this.sunLight.intensity = f.sunIntensity;
+    if (this.rimLight) {
+      this.rimLight.color.copy(f.hemiSky).lerp(f.waterShallow, 0.38);
+      this.rimLight.intensity =
+        f.lampEmissive > 0.45 ? 0.42 : Math.max(0.24, Math.min(0.46, f.hemiIntensity * 0.42));
+    }
     this.hemiLight.color.copy(f.hemiSky);
     this.hemiLight.groundColor.copy(f.hemiGround);
     this.hemiLight.intensity = f.hemiIntensity;
@@ -3677,7 +3747,7 @@ export class BudaiEngine {
     (this.scene.background as THREE.Color).copy(f.fogColor);
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(f.fogColor);
-    const farCompensation = this.platform === 'mobile' ? 1.35 : this.platform === 'tablet' ? 1.22 : 1.15;
+    const farCompensation = this.platform === 'mobile' ? 1.3 : this.platform === 'tablet' ? 1.15 : 1.02;
     fog.density = f.fogDensity * farCompensation;
     this.skyDomeMat.color.copy(f.domeTint);
 
@@ -3728,15 +3798,18 @@ export class BudaiEngine {
 
   private applyPixelRatio(): void {
     if (this.isSoftwareGl) return;
-    const aaaCfg = getAaaQualityConfig(this.aaaPreset, this.isSoftwareGl);
-    const rawCap = this.platform === 'desktop' ? aaaCfg.pixelRatioCap : this.platform === 'tablet' ? 1.25 : 1.05;
-    const cap = Math.min(1.5, rawCap);
+    const desktopCap =
+      this.aaaPreset === 'ultra' ? 2.0 : this.aaaPreset === 'high' ? 1.75 : 1.35;
+    const cap = this.platform === 'desktop' ? desktopCap : this.platform === 'tablet' ? 1.4 : 1.2;
     const pr = Math.min(window.devicePixelRatio || 1, cap) * this.renderScale;
     this.renderer.setPixelRatio(pr);
     this.composer?.setPixelRatio(pr);
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    if (this.vignettePass) {
+      this.vignettePass.uniforms['uTexelSize'].value.set(1 / (width * pr), 1 / (height * pr));
+    }
     if (this.fxaaPass) {
-      const width = this.container.clientWidth || window.innerWidth;
-      const height = this.container.clientHeight || window.innerHeight;
       this.fxaaPass.uniforms['resolution'].value.set(1 / (width * pr), 1 / (height * pr));
     }
   }
@@ -4798,10 +4871,13 @@ export class BudaiEngine {
       this.composer.setSize(width, height);
     }
     if (this.bloomPass) {
-      this.bloomPass.resolution.set(width, height);
+      this.bloomPass.resolution.set(Math.max(256, width >> 1), Math.max(256, height >> 1));
+    }
+    const pr = this.renderer.getPixelRatio();
+    if (this.vignettePass) {
+      this.vignettePass.uniforms['uTexelSize'].value.set(1 / (width * pr), 1 / (height * pr));
     }
     if (this.fxaaPass) {
-      const pr = this.renderer.getPixelRatio();
       this.fxaaPass.uniforms['resolution'].value.set(1 / (width * pr), 1 / (height * pr));
     }
   };
@@ -4929,7 +5005,9 @@ export class BudaiEngine {
       this.worldHour = (this.worldHour + dt * DAY_HOURS_PER_SEC + 24) % 24;
     }
     this.signalTime += dt;
-    this.world.updateSignals(this.signalTime);
+    const nightCaution =
+      this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
+    this.world.updateSignals(this.signalTime, nightCaution);
     this.world.updateKnockdowns(dt, this.signalTime);
     const weatherChanged = this.weather.update(dt);
     if (weatherChanged && this.phase === 'playing') {
@@ -5162,6 +5240,11 @@ export class BudaiEngine {
     if (this.currentVehicle) {
       driftIntensity = this.updatePlayerVehicle(this.currentVehicle, dt);
     } else {
+      this.currentVehicleGearRpm = 0;
+      this.currentVehicleGear = 1;
+      this.currentThrottleInput = false;
+      this.currentBrakeInput = false;
+      this.currentVehicleStalled = false;
       this.updatePlayerOnFoot(dt);
       const footSurface = classifyDrivingSurface(this.playerX, this.playerZ, this.playerY);
       this.currentSurfaceType = footSurface;
@@ -5339,6 +5422,14 @@ export class BudaiEngine {
     const sunOffset = this.skyFrame.sunPos;
     this.sunLight.position.set(px + sunOffset.x, sunOffset.y, pz + sunOffset.z);
     this.sunLight.target.position.set(px, 0, pz);
+    if (this.rimLight) {
+      this.rimLight.position.set(
+        px - sunOffset.x * 0.7,
+        Math.max(24, sunOffset.y * 0.65 + 18),
+        pz - sunOffset.z * 0.7
+      );
+      this.rimLight.target.position.set(px, 0, pz);
+    }
 
     this.updateCamera(dt);
     this.skyDome.position.copy(this.camera.position);
@@ -5360,6 +5451,7 @@ export class BudaiEngine {
       : 0;
     const throttleNow =
       Boolean(this.currentVehicle) &&
+      !this.currentVehicleStalled &&
       (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') || this.mobileInput.throttle);
     const nitroNow =
       throttleNow &&
@@ -5374,7 +5466,14 @@ export class BudaiEngine {
       this.gtaFlags.wantedPolice ? this.wantedLevel : 0,
       true,
       throttleNow,
-      nitroNow
+      nitroNow,
+      this.currentVehicle
+        ? {
+            gearRpm: this.currentVehicleGearRpm,
+            engineStalled: this.currentVehicleStalled,
+            damage: this.currentVehicle.damage ?? 0,
+          }
+        : undefined
     );
     this.audio.updateBgm(this.resolveBgmZone(px, pz), this.wantedLevel, true);
 
@@ -5413,7 +5512,8 @@ export class BudaiEngine {
     }
 
     this.hudSyncAccum += dt;
-    if (this.hudSyncAccum >= 0.10) {
+    const hudInterval = this.currentVehicle ? 0.033 : 0.10;
+    if (this.hudSyncAccum >= hudInterval) {
       this.hudSyncAccum = 0;
       this.pushHudSnapshot();
     }
@@ -5557,6 +5657,10 @@ export class BudaiEngine {
         disposePedestrianTrashProp(ped.visual);
         ped.hasWaterfrontProp = false;
       }
+      this.idleAnimManager.preempt(ped);
+      if (ped.visual.phoneProp) {
+        disposePedestrianPhoneProp(ped.visual);
+      }
       this.activePedInteractionSet.delete(ped);
     }
   }
@@ -5573,6 +5677,9 @@ export class BudaiEngine {
         ped.dodgeOffsetZ ||
         ped.hasWaterfrontProp ||
         ped.visual.trashBag ||
+        ped.hasPhoneProp ||
+        ped.visual.phoneProp ||
+        (ped.idleActivity && ped.idleActivity !== 'none') ||
         (ped.waterfrontActivity && ped.waterfrontActivity !== 'none')
       ) {
         this.cleanupPedestrianInteraction(ped, true);
@@ -5608,6 +5715,8 @@ export class BudaiEngine {
     const inVeh = Boolean(this.currentVehicle);
     const playerArmed = !inVeh && this.weaponInventory.activeWeapon !== 'none';
     const isRaining = rainVal > 0.25;
+    const nightCaution =
+      this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
 
     let closestHornVoiceDist = Infinity;
     let closestHornVoiceSpec: { line: string; emotion: 'surprised' | 'angry'; pitch: number; rate: number } | null = null;
@@ -5620,6 +5729,8 @@ export class BudaiEngine {
           ped.dodgeOffsetX ||
           ped.dodgeOffsetZ ||
           ped.hasWaterfrontProp ||
+          ped.hasPhoneProp ||
+          (ped.idleActivity && ped.idleActivity !== 'none') ||
           (ped.waterfrontActivity && ped.waterfrontActivity !== 'none')
         ) {
           this.cleanupPedestrianInteraction(ped, true);
@@ -5637,6 +5748,8 @@ export class BudaiEngine {
           ped.dodgeOffsetX ||
           ped.dodgeOffsetZ ||
           ped.hasWaterfrontProp ||
+          ped.hasPhoneProp ||
+          (ped.idleActivity && ped.idleActivity !== 'none') ||
           (ped.waterfrontActivity && ped.waterfrontActivity !== 'none')
         ) {
           this.cleanupPedestrianInteraction(ped, true);
@@ -5678,8 +5791,20 @@ export class BudaiEngine {
       if (ped.waterfrontTimer && ped.waterfrontTimer > 0) {
         ped.waterfrontTimer = Math.max(0, ped.waterfrontTimer - dt);
       }
+      if (ped.idleTimer && ped.idleTimer > 0) {
+        ped.idleTimer = Math.max(0, ped.idleTimer - dt);
+      }
+      if (ped.idleCooldown && ped.idleCooldown > 0) {
+        ped.idleCooldown = Math.max(0, ped.idleCooldown - dt);
+      }
+      if (ped.idlePauseTimer && ped.idlePauseTimer > 0) {
+        ped.idlePauseTimer = Math.max(0, ped.idlePauseTimer - dt);
+      }
+      if (ped.idlePauseCooldown && ped.idlePauseCooldown > 0) {
+        ped.idlePauseCooldown = Math.max(0, ped.idlePauseCooldown - dt);
+      }
 
-      // 距離玩家過遠或計時結束時，立即清理互動泡泡、閃避狀態與水域撿垃圾／望海道具狀態
+      // 距離玩家過遠或計時結束時，立即清理互動泡泡、閃避狀態、水域道具與閒置手機道具
       const cleanup = shouldCleanupPedestrianInteraction(
         distToPlayer,
         ped.speechTimer ?? 0,
@@ -5687,7 +5812,9 @@ export class BudaiEngine {
         ped.visual.root.visible,
         PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
         ped.waterfrontTimer ?? 0,
-        Boolean(ped.hasWaterfrontProp)
+        Boolean(ped.hasWaterfrontProp),
+        ped.idleTimer ?? 0,
+        Boolean(ped.hasPhoneProp)
       );
       if (cleanup.disposeAll) {
         if (
@@ -5697,6 +5824,9 @@ export class BudaiEngine {
           ped.dodgeTimer ||
           ped.hasWaterfrontProp ||
           ped.visual.trashBag ||
+          ped.hasPhoneProp ||
+          ped.visual.phoneProp ||
+          (ped.idleActivity && ped.idleActivity !== 'none') ||
           (ped.waterfrontActivity && ped.waterfrontActivity !== 'none')
         ) {
           this.cleanupPedestrianInteraction(ped, true);
@@ -5716,6 +5846,14 @@ export class BudaiEngine {
             disposePedestrianTrashProp(ped.visual);
             ped.hasWaterfrontProp = false;
           }
+        }
+        if (cleanup.cleanIdle || (ped.idleActivity && ped.idleActivity !== 'none' && (ped.idleTimer ?? 0) <= 0)) {
+          ped.idleActivity = 'none';
+          ped.idleTimer = 0;
+        }
+        if (cleanup.removePhoneProp && (ped.hasPhoneProp || ped.visual.phoneProp)) {
+          disposePedestrianPhoneProp(ped.visual);
+          ped.hasPhoneProp = false;
         }
       }
 
@@ -5741,7 +5879,7 @@ export class BudaiEngine {
         if (decision.reaction !== 'none') {
           ped.activeReaction = decision.reaction;
           ped.reactionCooldown = decision.cooldownSec;
-          // 互動發生時中斷水域循環行為並卸除臨時垃圾袋道具
+          // 互動發生時中斷水域循環與閒置行為並卸除臨時道具
           if (ped.waterfrontActivity && ped.waterfrontActivity !== 'none') {
             ped.waterfrontActivity = 'none';
             ped.waterfrontTimer = 0;
@@ -5749,6 +5887,10 @@ export class BudaiEngine {
               disposePedestrianTrashProp(ped.visual);
               ped.hasWaterfrontProp = false;
             }
+          }
+          if ((ped.idleActivity && ped.idleActivity !== 'none') || ped.hasPhoneProp || ped.visual.phoneProp) {
+            this.idleAnimManager.preempt(ped);
+            disposePedestrianPhoneProp(ped.visual);
           }
           let dialogueText = decision.dialogueText;
           let dialogueAccent = decision.dialogueAccent;
@@ -5815,6 +5957,11 @@ export class BudaiEngine {
             isRaining
           );
           if (wfDecision.activity !== 'none') {
+            // 進入水域望海／撿拾物品前先由閑置動畫管理器搶佔並收起手機，確保撿拾物品優先級
+            if ((ped.idleActivity && ped.idleActivity !== 'none') || ped.hasPhoneProp || ped.visual.phoneProp) {
+              this.idleAnimManager.preempt(ped);
+              disposePedestrianPhoneProp(ped.visual);
+            }
             ped.waterfrontActivity = wfDecision.activity;
             ped.waterfrontTimer = wfDecision.durationSec;
             this.activePedInteractionSet.add(ped);
@@ -5843,6 +5990,8 @@ export class BudaiEngine {
         dodgeGoalX === 0 &&
         dodgeGoalZ === 0 &&
         !ped.hasWaterfrontProp &&
+        !ped.hasPhoneProp &&
+        (!ped.idleActivity || ped.idleActivity === 'none') &&
         (!ped.waterfrontActivity || ped.waterfrontActivity === 'none') &&
         Math.abs(ped.dodgeOffsetX) < 0.02 &&
         Math.abs(ped.dodgeOffsetZ) < 0.02
@@ -5904,24 +6053,98 @@ export class BudaiEngine {
         react === 'yield'
       ) {
         moveMult = 0;
-      } else if (!ped.isStudent && dist < 85) {
+      } else {
         // 靠路口停等紅燈
-        for (let ii = 0; ii < this.signalIntersections.length; ii++) {
-          const inter = this.signalIntersections[ii];
-          const dxI = Math.abs(curX - inter.x);
-          const dzI = Math.abs(curZ - inter.z);
-          if (dxI < inter.w * 0.65 && dzI < inter.d * 0.65) {
-            const walkingNs = Math.abs(wdz) >= Math.abs(wdx);
-            const sig = evaluateTrafficSignal(
-              ii,
-              walkingNs ? 'ns' : 'ew',
-              getIntersectionAxisSignalMode(inter, walkingNs ? 'ns' : 'ew'),
-              this.signalTime
-            );
-            if (!sig.allowStraight) {
-              moveMult = 0;
+        let waitingAtSignal = false;
+        if (!ped.isStudent && dist < 85) {
+          for (let ii = 0; ii < this.signalIntersections.length; ii++) {
+            const inter = this.signalIntersections[ii];
+            const dxI = Math.abs(curX - inter.x);
+            const dzI = Math.abs(curZ - inter.z);
+            if (dxI < inter.w * 0.65 && dzI < inter.d * 0.65) {
+              const walkingNs = Math.abs(wdz) >= Math.abs(wdx);
+              const sig = evaluateTrafficSignal(
+                ii,
+                walkingNs ? 'ns' : 'ew',
+                getIntersectionAxisSignalMode(inter, walkingNs ? 'ns' : 'ew'),
+                this.signalTime,
+                nightCaution
+              );
+              if (!sig.allowStraight) {
+                moveMult = 0;
+                waitingAtSignal = true;
+              }
+              break;
             }
-            break;
+          }
+        }
+        // 若接近水域撿拾週期即將觸發，視為待命撿拾狀態，不主動插入閑置駐足
+        const pendingWaterfrontPickup =
+          Boolean(ped.nearWaterfront) &&
+          (ped.waterfrontCycleAccum ?? 0) >= 6.4 + (i % 4) * 1.4;
+
+        // 非交岔路口且非水域撿拾物品時，自然駐足交由「閑置動畫管理器」呼叫查看手機 / 伸懶腰 / 觀望天空
+        if (
+          !waitingAtSignal &&
+          !ped.isStudent &&
+          dist < 135 &&
+          !inGeneralInteraction &&
+          !pendingWaterfrontPickup &&
+          (!ped.waterfrontActivity || ped.waterfrontActivity === 'none')
+        ) {
+          if ((ped.idlePauseTimer ?? 0) > 0) {
+            moveMult = 0;
+          } else if ((ped.idlePauseCooldown ?? 0) <= 0) {
+            ped.idlePauseTimer = 3.6 + (i % 3) * 0.9;
+            ped.idlePauseCooldown = 11.5 + (i % 5) * 2.2;
+            moveMult = 0;
+          }
+        }
+      }
+
+      const pendingItemPickupNow =
+        Boolean(ped.nearWaterfront) &&
+        (ped.waterfrontActivity === 'pickup_trash' ||
+          Boolean(ped.hasWaterfrontProp) ||
+          (ped.waterfrontCycleAccum ?? 0) >= 6.4 + (i % 4) * 1.4);
+
+      // 閑置動畫管理器：僅在停下且不與物品撿拾（pickup_trash）／一般互動衝突時隨機觸發查看手機、伸懶腰或觀望天空
+      const idleBlocked = this.idleAnimManager.isBlockedByHigherPriority({
+        inGeneralInteraction,
+        waterfrontActivity: ped.waterfrontActivity ?? 'none',
+        hasWaterfrontProp: Boolean(ped.hasWaterfrontProp),
+        hasPendingItemPickup: pendingItemPickupNow,
+      });
+      if (idleBlocked || moveMult > 0) {
+        if ((ped.idleActivity && ped.idleActivity !== 'none') || ped.hasPhoneProp || ped.visual.phoneProp) {
+          this.idleAnimManager.preempt(ped);
+          disposePedestrianPhoneProp(ped.visual);
+        }
+      } else if (
+        dist < 165 &&
+        (!ped.idleActivity || ped.idleActivity === 'none') &&
+        (ped.idleTimer ?? 0) <= 0 &&
+        (ped.idleCooldown ?? 0) <= 0
+      ) {
+        const idleDecision = this.idleAnimManager.chooseIdleActivity({
+          isIdle: moveMult === 0,
+          inGeneralInteraction,
+          waterfrontActivity: ped.waterfrontActivity ?? 'none',
+          hasWaterfrontProp: Boolean(ped.hasWaterfrontProp),
+          hasPendingItemPickup: pendingItemPickupNow,
+          isRaining,
+          isStudent: Boolean(ped.isStudent),
+          pedIndex: i,
+          roll: Math.random(),
+        });
+        if (idleDecision.activity !== 'none') {
+          ped.idleActivity = idleDecision.activity;
+          ped.idleTimer = idleDecision.durationSec;
+          ped.idleCooldown = idleDecision.cooldownSec;
+          this.activePedInteractionSet.add(ped);
+          if (idleDecision.needsPhoneProp && distToPlayer <= PEDESTRIAN_INTERACTION_CLEANUP_DIST_M) {
+            attachPedestrianPhoneProp(ped.visual);
+            ped.hasPhoneProp = true;
           }
         }
       }
@@ -5964,8 +6187,13 @@ export class BudaiEngine {
           ped.animTime += dt * 1.85;
           pose = 'pickup_trash';
         } else if (moveMult === 0) {
-          ped.animTime += dt * 1.2;
-          pose = 'idle';
+          if (ped.idleActivity && ped.idleActivity !== 'none' && (ped.idleTimer ?? 0) > 0) {
+            ped.animTime += dt * this.idleAnimManager.resolvePoseSpeedFactor(ped.idleActivity);
+            pose = ped.idleActivity;
+          } else {
+            ped.animTime += dt * 1.2;
+            pose = 'idle';
+          }
         } else {
           ped.animTime += dt * (forceRun ? 11.2 : 7.2 * Math.min(1.5, moveMult));
           pose = forceRun ? 'run' : 'walk';
@@ -6077,6 +6305,11 @@ export class BudaiEngine {
     if (v.exploded) {
       v.speed = 0;
       v.driftAngle = 0;
+      this.currentVehicleGearRpm = 0;
+      this.currentVehicleGear = 1;
+      this.currentThrottleInput = throttle;
+      this.currentBrakeInput = brake || handbrake;
+      this.currentVehicleStalled = true;
       this.playerX = v.x;
       this.playerY = v.y;
       this.playerZ = v.z;
@@ -6135,18 +6368,132 @@ export class BudaiEngine {
     const wetSlip = prof?.wetSlipFactor ?? 1;
 
     const boostMult = useNitro ? v.nitroBoostMult : 1.0;
-    if (useNitro && throttle) {
+
+    if (v.stallTimer && v.stallTimer > 0) {
+      v.stallTimer = Math.max(0, v.stallTimer - dt);
+    }
+    if (v.backfireCooldown && v.backfireCooldown > 0) {
+      v.backfireCooldown = Math.max(0, v.backfireCooldown - dt);
+    }
+    if (v.damageAudioCooldown && v.damageAudioCooldown > 0) {
+      v.damageAudioCooldown = Math.max(0, v.damageAudioCooldown - dt);
+    }
+
+    const stalledBeforeEval = (v.stallTimer ?? 0) > 0;
+    const audioProfile = this.resolveVehicleAudioProfile(v);
+    const rpmState = evaluateVehicleGearAndRpm({
+      speedMs: v.speed,
+      maxSpeedMs: v.maxSpeed * boostMult,
+      gears: getEngineGearCount(audioProfile),
+      prevGear: v.currentGear ?? 1,
+      prevThrottle: v.prevThrottle ?? false,
+      throttle,
+      brake,
+      handbrake,
+      nitroActive: useNitro,
+      stalled: stalledBeforeEval,
+      isBoat: v.kind === 'boat',
+    });
+    v.currentGear = rpmState.gear;
+    v.engineRpm = rpmState.rpm;
+    v.prevThrottle = throttle;
+
+    const isHardBrake = (brake || handbrake) && v.speed > 12;
+    const speedRatioNow = Math.abs(v.speed) / Math.max(8, v.maxSpeed);
+    if (
+      useHandling &&
+      v.kind !== 'boat' &&
+      (v.damage ?? 0) > 0.16 &&
+      (v.damageAudioCooldown ?? 0) <= 0 &&
+      (rpmState.isHighSpeedShift || isHardBrake)
+    ) {
+      const dmgAudio = evaluateShiftOrBrakeDamageAudio({
+        isHighSpeedShift: rpmState.isHighSpeedShift,
+        isHardBrake,
+        damage: v.damage ?? 0,
+        speedRatio: speedRatioNow,
+        kind: v.kind,
+        randomRollCrunch: Math.random(),
+        randomRollStall: Math.random(),
+      });
+      if (dmgAudio.triggerEngineStall) {
+        this.audio.playEngineStall();
+        v.stallTimer = dmgAudio.stallDurationSec;
+        v.damageAudioCooldown = Math.max(1.5, dmgAudio.stallDurationSec + 0.55);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+        const exhaustX = v.x - Math.sin(v.yaw) * 2.15;
+        const exhaustZ = v.z - Math.cos(v.yaw) * 2.15;
+        this.spawnParticles(exhaustX, v.y + 0.4, exhaustZ, 3, 0x334155, 2.2);
+        this.showToast('車況受損過重：高負載換檔／急煞導致引擎熄火！');
+      } else if (dmgAudio.triggerMetallicCrunch) {
+        this.audio.playMetallicCrunch(dmgAudio.crunchStrength);
+        v.damageAudioCooldown = 0.85;
+        this.shakeIntensity = Math.max(
+          this.shakeIntensity,
+          0.11 + dmgAudio.crunchStrength * 0.12
+        );
+      }
+    }
+
+    const stalledNow = (v.stallTimer ?? 0) > 0;
+    const effectiveThrottle = throttle && !stalledNow;
+    this.currentVehicleGearRpm = rpmState.rpm;
+    this.currentVehicleGear = rpmState.gear;
+    this.currentThrottleInput = throttle;
+    this.currentBrakeInput = brake || handbrake;
+    this.currentVehicleStalled = stalledNow;
+    if (stalledNow) {
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.04);
+    }
+
+    if (rpmState.backfireTriggered && (v.backfireCooldown ?? 0) <= 0 && !stalledNow) {
+      this.audio.playExhaustBackfire(rpmState.backfireIntensity, v.kind === 'sports');
+      v.backfireCooldown = 0.32;
+      const pipeX = v.x - Math.sin(v.yaw) * (v.kind === 'scooter' ? 0.95 : 2.18);
+      const pipeZ = v.z - Math.cos(v.yaw) * (v.kind === 'scooter' ? 0.95 : 2.18);
+      const pipeY = v.y + 0.34;
+      const backVx = -Math.sin(v.yaw) * (3.2 + rpmState.backfireIntensity * 2.8);
+      const backVz = -Math.cos(v.yaw) * (3.2 + rpmState.backfireIntensity * 2.8);
+      this.allocParticleSlot(
+        pipeX,
+        pipeY,
+        pipeZ,
+        backVx,
+        0.55,
+        backVz,
+        -0.4,
+        0.22,
+        0.38,
+        0.9,
+        v.kind === 'sports' ? 0xf97316 : 0xfacc15
+      );
+      this.allocParticleSlot(
+        pipeX,
+        pipeY + 0.05,
+        pipeZ,
+        backVx * 0.55,
+        1.1,
+        backVz * 0.55,
+        -0.2,
+        0.48,
+        0.35,
+        1.15,
+        0x64748b
+      );
+    }
+
+    if (useNitro && effectiveThrottle) {
       this.nitro = Math.max(0, this.nitro - 28 * v.nitroDrainMult * dt);
     } else {
       this.nitro = Math.min(100, this.nitro + 9 * v.nitroRegenMult * dt);
     }
 
-    if (throttle) {
+    if (effectiveThrottle) {
       v.speed += v.accel * accelMult * tireState.accelTraction * boostMult * dt;
     } else if (brake) {
       if (v.speed > 1.5) {
         v.speed -= v.accel * 1.9 * brakeMult * tireState.brakeFactor * dt;
-      } else {
+      } else if (!stalledNow) {
         v.speed -= v.accel * 0.8 * accelMult * tireState.accelTraction * dt;
       }
     } else {
@@ -6154,7 +6501,7 @@ export class BudaiEngine {
       if (Math.abs(v.speed) < 0.15) v.speed = 0;
     }
 
-    if (!throttle && tireState.rollingDrag > 0 && Math.abs(v.speed) > 1) {
+    if (!effectiveThrottle && tireState.rollingDrag > 0 && Math.abs(v.speed) > 1) {
       v.speed *= Math.exp(-tireState.rollingDrag * 0.32 * dt);
     }
 
@@ -6848,9 +7195,11 @@ export class BudaiEngine {
         const isHwy61 = v.aiAxis === 'z' && v.aiBaseRoute === HWY61_X;
         const laneHalf = isHwy61 ? 7.0 : Math.abs(v.aiLaneCoord - v.aiBaseRoute);
 
-        // Taiwan 48-second traffic signal compliance & left-turn arrow behavior on surface roads
+        // Taiwan 48-second traffic signal compliance & night flashing yellow caution
         let driveSpeed = v.speed;
         let turnedAtSignal = false;
+        const nightCaution =
+          this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
         if (!isHwy61 && v.y < 3.0) {
           for (let ii = 0; ii < this.signalIntersections.length; ii++) {
             const inter = this.signalIntersections[ii];
@@ -6859,7 +7208,13 @@ export class BudaiEngine {
               const distToStop = (stopLineZ - v.z) * v.aiDir;
               if (distToStop > -3.2 && distToStop < 19) {
                 const mode = getIntersectionAxisSignalMode(inter, 'ns');
-                const sig = evaluateTrafficSignal(ii, 'ns', mode, this.signalTime);
+                const sig = evaluateTrafficSignal(ii, 'ns', mode, this.signalTime, nightCaution);
+                if (sig.phaseKind === 'flashing_yellow') {
+                  if (distToStop > 0.5 && distToStop < 15) {
+                    driveSpeed = Math.min(driveSpeed, Math.max(7.2, v.speed * 0.68));
+                  }
+                  break;
+                }
                 const wantsLeftTurn = mode === 'arrow_4_primary' && !inter.isInterchange && (v.id % 3 === 0);
                 if (wantsLeftTurn) {
                   if (!sig.allowLeftTurn) {
@@ -6899,7 +7254,13 @@ export class BudaiEngine {
               const distToStop = (stopLineX - v.x) * v.aiDir;
               if (distToStop > -3.2 && distToStop < 19) {
                 const mode = getIntersectionAxisSignalMode(inter, 'ew');
-                const sig = evaluateTrafficSignal(ii, 'ew', mode, this.signalTime);
+                const sig = evaluateTrafficSignal(ii, 'ew', mode, this.signalTime, nightCaution);
+                if (sig.phaseKind === 'flashing_yellow') {
+                  if (distToStop > 0.5 && distToStop < 15) {
+                    driveSpeed = Math.min(driveSpeed, Math.max(7.2, v.speed * 0.68));
+                  }
+                  break;
+                }
                 const wantsLeftTurn = mode === 'arrow_4_primary' && !inter.isInterchange && (v.id % 3 === 0);
                 if (wantsLeftTurn) {
                   if (!sig.allowLeftTurn) {
@@ -8994,6 +9355,11 @@ export class BudaiEngine {
         vehicleKind: null,
         vehicleDamage: 0,
         speedKmh: 0,
+        engineRpm: 0,
+        currentGear: 1,
+        throttleInput: false,
+        brakeInput: false,
+        engineStalled: false,
         nitro: Math.round(this.nitro),
         district: '嘉義縣布袋鎮',
         bgmLabel: this.audio.getBgmLabel(),
@@ -9152,29 +9518,43 @@ export class BudaiEngine {
       }
     }
 
-    const blips: MinimapBlip[] = [
-      {
-        x: this.world.sprayZone.x,
-        z: this.world.sprayZone.z,
-        type: 'spray',
-        color: '#22c55e',
-      },
-      {
-        x: this.world.gunShopZone.x,
-        z: this.world.gunShopZone.z,
-        type: 'gunshop',
-        color: '#f97316',
-        label: '布袋槍店',
-      },
-      {
-        x: this.world.fuelZone.x,
-        z: this.world.fuelZone.z,
-        type: 'gas',
-        color: '#ef4444',
-      },
-      { x: 700, z: -610, type: 'salt', color: '#f8fafc', label: '洲南曬鹽' },
-      { x: -1720, z: 13000, type: 'salt', color: '#f8fafc', label: '井仔腳曬鹽' },
-    ];
+    if (!this.staticWorldBlips) {
+      const staticList: MinimapBlip[] = [
+        {
+          x: this.world.sprayZone.x,
+          z: this.world.sprayZone.z,
+          type: 'spray',
+          color: '#22c55e',
+        },
+        {
+          x: this.world.gunShopZone.x,
+          z: this.world.gunShopZone.z,
+          type: 'gunshop',
+          color: '#f97316',
+          label: '布袋槍店',
+        },
+        {
+          x: this.world.fuelZone.x,
+          z: this.world.fuelZone.z,
+          type: 'gas',
+          color: '#ef4444',
+        },
+        { x: 700, z: -610, type: 'salt', color: '#f8fafc', label: '洲南曬鹽' },
+        { x: -1720, z: 13000, type: 'salt', color: '#f8fafc', label: '井仔腳曬鹽' },
+      ];
+      for (const sc of this.world.schoolCampuses) {
+        staticList.push({
+          x: sc.x,
+          z: sc.z,
+          type: 'school',
+          color: sc.accentColor,
+          label: sc.shortName,
+        });
+      }
+      this.staticWorldBlips = staticList;
+    }
+
+    const blips: MinimapBlip[] = [...this.staticWorldBlips];
     if (this.gpsTarget) {
       blips.push({
         x: this.gpsTarget.x,
@@ -9206,16 +9586,6 @@ export class BudaiEngine {
         z: activeCh.targetZ,
         type: 'story',
         color: '#f43f5e',
-      });
-    }
-
-    for (const sc of this.world.schoolCampuses) {
-      blips.push({
-        x: sc.x,
-        z: sc.z,
-        type: 'school',
-        color: sc.accentColor,
-        label: sc.shortName,
       });
     }
 
@@ -9386,6 +9756,11 @@ export class BudaiEngine {
       vehicleKind: this.currentVehicle?.kind ?? null,
       vehicleDamage: this.currentVehicle ? Number((this.currentVehicle.damage ?? 0).toFixed(2)) : 0,
       speedKmh: this.currentVehicle ? Math.round(Math.abs(this.currentVehicle.speed) * 3.8) : 0,
+      engineRpm: this.currentVehicle ? Number(this.currentVehicleGearRpm.toFixed(3)) : 0,
+      currentGear: this.currentVehicle ? this.currentVehicleGear : 1,
+      throttleInput: this.currentVehicle ? this.currentThrottleInput : false,
+      brakeInput: this.currentVehicle ? this.currentBrakeInput : false,
+      engineStalled: this.currentVehicle ? this.currentVehicleStalled : false,
       nitro: Math.round(this.nitro),
       district: this.world.getDistrictAt(px, pz, py),
       bgmLabel: this.audio.getBgmLabel(),

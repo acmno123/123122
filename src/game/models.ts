@@ -21,6 +21,10 @@ import {
 
 export type HumanPose =
   | 'idle'
+  | 'idle_look_around'
+  | 'idle_check_phone'
+  | 'idle_stretch'
+  | 'idle_gaze_sky'
   | 'walk'
   | 'run'
   | 'dodge'
@@ -72,6 +76,7 @@ export interface HumanVisual {
   weaponMeshes?: Partial<Record<Exclude<WeaponId, 'none'>, THREE.Group>>;
   umbrella?: THREE.Group;
   trashBag?: THREE.Group;
+  phoneProp?: THREE.Group;
 }
 
 export type PlayerVisual = HumanVisual;
@@ -2716,6 +2721,118 @@ export function applyHumanPose(
     _pose.rArmZ = 0.085;
     _pose.lElbowX = -0.22;
     _pose.rElbowX = -0.22;
+  } else if (pose === 'idle_look_around') {
+    const scan = Math.sin(animTime * 0.92);
+    const tilt = Math.sin(animTime * 1.35 + 0.7);
+    const weightShift = Math.sin(animTime * 0.7);
+    _pose.pelvisX = weightShift * 0.024;
+    _pose.pelvisY = 0.875 + Math.sin(animTime * 2.0) * 0.008;
+    _pose.pelvisRotY = scan * 0.08;
+    _pose.pelvisRotZ = weightShift * 0.032;
+    _pose.torsoX = 0.015;
+    _pose.torsoY = scan * 0.22;
+    _pose.torsoZ = -weightShift * 0.02;
+    _pose.headX = -0.045 + tilt * 0.06;
+    _pose.headY = scan * 0.48;
+    _pose.headZ = tilt * 0.075;
+    _pose.lLegX = -0.035;
+    _pose.rLegX = 0.04;
+    _pose.lLegZ = -0.048;
+    _pose.rLegZ = 0.048;
+    _pose.lKneeX = 0.07;
+    _pose.rKneeX = 0.04;
+    _pose.lArmX = 0.08 + scan * 0.06;
+    _pose.lArmZ = -0.1;
+    _pose.lElbowX = -0.34;
+    _pose.rArmX = -0.18 - Math.max(0, scan) * 0.22;
+    _pose.rArmY = -0.08;
+    _pose.rArmZ = 0.12;
+    _pose.rElbowX = -0.68 - Math.abs(scan) * 0.25;
+  } else if (pose === 'idle_check_phone') {
+    const breath = Math.sin(animTime * 1.9) * 0.012;
+    const scrollPulse = Math.sin(animTime * 3.8) * 0.045;
+    const glance = Math.sin(animTime * 0.75) * 0.08;
+    _pose.pelvisX = Math.sin(animTime * 0.55) * 0.015;
+    _pose.pelvisY = 0.874 + breath * 0.3;
+    _pose.pelvisRotZ = 0.022;
+    _pose.torsoX = 0.095 + breath;
+    _pose.torsoY = -0.06 + glance * 0.4;
+    _pose.torsoZ = -0.018;
+    // 頭自然微低注視掌心螢幕
+    _pose.headX = 0.44 + Math.sin(animTime * 1.4) * 0.03;
+    _pose.headY = 0.05 + glance;
+    _pose.headZ = 0.025;
+    _pose.lLegX = -0.02;
+    _pose.rLegX = 0.03;
+    _pose.lLegZ = -0.04;
+    _pose.rLegZ = 0.04;
+    _pose.lKneeX = 0.06;
+    _pose.rKneeX = 0.05;
+    // 左臂自然垂放或微護胸前
+    _pose.lArmX = -0.12;
+    _pose.lArmY = 0.14;
+    _pose.lArmZ = -0.08;
+    _pose.lElbowX = -0.48;
+    // 右臂抬起握持手機於胸前閱讀高度
+    _pose.rArmX = -0.64 + scrollPulse * 0.25;
+    _pose.rArmY = 0.24;
+    _pose.rArmZ = 0.07;
+    _pose.rElbowX = -1.44 + scrollPulse;
+  } else if (pose === 'idle_stretch') {
+    const wave = 0.5 - 0.5 * Math.cos(animTime * 1.45);
+    const stretch = Math.pow(wave, 0.85);
+    const yawnRoll = Math.sin(animTime * 1.1) * 0.05;
+    _pose.pelvisY = 0.875 + stretch * 0.028;
+    _pose.pelvisRotX = -stretch * 0.05;
+    _pose.torsoX = 0.02 - stretch * 0.18;
+    _pose.torsoY = yawnRoll;
+    _pose.torsoZ = yawnRoll * 0.4;
+    _pose.headX = -0.02 - stretch * 0.22;
+    _pose.headY = yawnRoll * 0.9;
+    _pose.lLegX = -0.03;
+    _pose.rLegX = 0.03;
+    _pose.lLegZ = -0.055;
+    _pose.rLegZ = 0.055;
+    _pose.lKneeX = Math.max(0.02, 0.07 - stretch * 0.05);
+    _pose.rKneeX = Math.max(0.02, 0.07 - stretch * 0.05);
+    // 雙臂大幅舉高外展伸懶腰
+    _pose.lArmX = THREE.MathUtils.lerp(0.04, -2.52, stretch);
+    _pose.rArmX = THREE.MathUtils.lerp(0.04, -2.48, stretch);
+    _pose.lArmY = -0.18 * stretch;
+    _pose.rArmY = 0.18 * stretch;
+    _pose.lArmZ = THREE.MathUtils.lerp(-0.08, -0.38, stretch);
+    _pose.rArmZ = THREE.MathUtils.lerp(0.08, 0.38, stretch);
+    _pose.lElbowX = THREE.MathUtils.lerp(-0.24, -0.34, stretch);
+    _pose.rElbowX = THREE.MathUtils.lerp(-0.24, -0.34, stretch);
+  } else if (pose === 'idle_gaze_sky') {
+    const skyScan = Math.sin(animTime * 0.58);
+    const breath = Math.sin(animTime * 1.75) * 0.014;
+    const sway = Math.sin(animTime * 0.78);
+    _pose.pelvisX = sway * 0.018;
+    _pose.pelvisY = 0.876 + breath * 0.3;
+    _pose.pelvisRotZ = sway * 0.024;
+    _pose.torsoX = -0.065 + breath * 0.5;
+    _pose.torsoY = skyScan * 0.14;
+    _pose.torsoZ = -sway * 0.018;
+    // 頭部明顯仰望天空並緩慢巡看雲層或飛鳥
+    _pose.headX = -0.48 + Math.sin(animTime * 0.9) * 0.075;
+    _pose.headY = skyScan * 0.34;
+    _pose.headZ = Math.cos(animTime * 0.65) * 0.055;
+    _pose.lLegX = -0.03;
+    _pose.rLegX = 0.035;
+    _pose.lLegZ = -0.045;
+    _pose.rLegZ = 0.045;
+    _pose.lKneeX = 0.06;
+    _pose.rKneeX = 0.04;
+    // 左臂自然垂放微後擺，右臂輕抬叉腰或偶爾遮光觀望天際
+    _pose.lArmX = 0.12;
+    _pose.lArmZ = -0.1;
+    _pose.lElbowX = -0.32;
+    const handShield = Math.max(0, Math.sin(animTime * 0.42));
+    _pose.rArmX = THREE.MathUtils.lerp(0.08, -1.25, handShield * 0.65);
+    _pose.rArmY = THREE.MathUtils.lerp(0.02, -0.18, handShield * 0.65);
+    _pose.rArmZ = THREE.MathUtils.lerp(0.11, 0.22, handShield * 0.65);
+    _pose.rElbowX = THREE.MathUtils.lerp(-0.42, -1.42, handShield * 0.65);
   } else if (pose === 'walk' || pose === 'run') {
     const isRun = pose === 'run';
     const amp = isRun ? 0.9 : 0.54;
@@ -3178,6 +3295,55 @@ export function disposePedestrianTrashProp(human: HumanVisual): void {
   if (!human.trashBag) return;
   human.trashBag.parent?.remove(human.trashBag);
   human.trashBag = undefined;
+}
+
+let sharedPhoneBodyGeo: THREE.BoxGeometry | null = null;
+let sharedPhoneScreenGeo: THREE.PlaneGeometry | null = null;
+
+export function attachPedestrianPhoneProp(human: HumanVisual): THREE.Group {
+  if (human.phoneProp) {
+    human.phoneProp.visible = true;
+    return human.phoneProp;
+  }
+  if (!sharedPhoneBodyGeo) {
+    sharedPhoneBodyGeo = new THREE.BoxGeometry(0.068, 0.01, 0.135);
+  }
+  if (!sharedPhoneScreenGeo) {
+    sharedPhoneScreenGeo = new THREE.PlaneGeometry(0.058, 0.118);
+    sharedPhoneScreenGeo.rotateX(-Math.PI / 2);
+  }
+  const caseMat = getCachedStdMat('ped_phone_case', () =>
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.32,
+      metalness: 0.72,
+    })
+  );
+  const screenMat = getCachedStdMat('ped_phone_screen', () =>
+    new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.85,
+      roughness: 0.18,
+    })
+  );
+
+  const phone = new THREE.Group();
+  const body = new THREE.Mesh(sharedPhoneBodyGeo, caseMat);
+  const screen = new THREE.Mesh(sharedPhoneScreenGeo, screenMat);
+  screen.position.y = 0.006;
+  phone.add(body, screen);
+  phone.position.set(0.01, -0.24, 0.045);
+  phone.rotation.set(0.18, 0, -0.08);
+  human.rightElbow.add(phone);
+  human.phoneProp = phone;
+  return phone;
+}
+
+export function disposePedestrianPhoneProp(human: HumanVisual): void {
+  if (!human.phoneProp) return;
+  human.phoneProp.parent?.remove(human.phoneProp);
+  human.phoneProp = undefined;
 }
 
 export function createProtagonistMesh(

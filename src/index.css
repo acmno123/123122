@@ -76,3 +76,51 @@
   }
 }
 
+/* 車輛儀表板：依 vehicleDamage 觸發刻度震動與異常熄滅（僅使用 transform / opacity） */
+@keyframes budai-gauge-shake-mild {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  25% { transform: translate3d(-0.8px, 0.5px, 0) rotate(-0.35deg); }
+  50% { transform: translate3d(0.9px, -0.5px, 0) rotate(0.35deg); }
+  75% { transform: translate3d(-0.5px, -0.4px, 0) rotate(-0.2deg); }
+}
+
+@keyframes budai-gauge-shake-severe {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  15% { transform: translate3d(-2.1px, 1.1px, 0) rotate(-0.9deg); }
+  30% { transform: translate3d(2.2px, -1.2px, 0) rotate(0.95deg); }
+  45% { transform: translate3d(-1.6px, -0.9px, 0) rotate(-0.65deg); }
+  65% { transform: translate3d(1.8px, 1.0px, 0) rotate(0.75deg); }
+  80% { transform: translate3d(-1.2px, 0.6px, 0) rotate(-0.45deg); }
+}
+
+@keyframes budai-gauge-flicker-out {
+  0%, 16%, 22%, 44%, 56%, 82%, 100% { opacity: 0.92; }
+  18%, 20% { opacity: 0.14; }
+  46%, 52% { opacity: 0.08; }
+  84%, 91% { opacity: 0.22; }
+}
+
+.budai-gauge-shake-mild {
+  animation: budai-gauge-shake-mild 0.18s linear infinite;
+  will-change: transform;
+}
+
+.budai-gauge-shake-severe {
+  animation: budai-gauge-shake-severe 0.12s linear infinite;
+  will-change: transform;
+}
+
+.budai-gauge-flicker-out {
+  animation: budai-gauge-flicker-out 1.45s steps(1, end) infinite;
+  will-change: opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .budai-gauge-shake-mild,
+  .budai-gauge-shake-severe,
+  .budai-gauge-flicker-out {
+    animation: none;
+  }
+}
+
+

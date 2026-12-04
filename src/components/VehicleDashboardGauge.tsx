@@ -1,0 +1,453 @@
+import React from 'react';
+import { AlertTriangle, Flame } from 'lucide-react';
+import { DrivingSurfaceKind, VehicleKind } from '../types/game';
+
+interface VehicleDashboardGaugeProps {
+  vehicleName: string;
+  vehicleKind: VehicleKind | null;
+  speedKmh: number;
+  engineRpm: number;
+  currentGear: number;
+  throttleInput: boolean;
+  brakeInput: boolean;
+  nitro: number;
+  vehicleDamage: number;
+  engineStalled: boolean;
+  surfaceType: DrivingSurfaceKind;
+  tireGrip: number;
+  tireSlipIntensity: number;
+  compact?: boolean;
+}
+
+const MAX_DISPLAY_RPM = 8000;
+const DIAL_START_DEG = -130;
+const DIAL_SPAN_DEG = 260;
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad),
+  };
+}
+
+function describeArc(cx: number, cy: number, r: number, startAngle: number, endAngle: number): string {
+  const start = polarToCartesian(cx, cy, r, endAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle);
+  const largeArc = endAngle - startAngle <= 180 ? '0' : '1';
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 0 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+const MAJOR_TICKS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React.memo(({
+  vehicleName,
+  vehicleKind,
+  speedKmh,
+  engineRpm,
+  currentGear,
+  throttleInput,
+  brakeInput,
+  nitro,
+  vehicleDamage,
+  engineStalled,
+  surfaceType,
+  tireGrip,
+  tireSlipIntensity,
+  compact = false,
+}) => {
+  const dmg = Math.max(0, Math.min(1, vehicleDamage));
+  const isMildDamage = dmg >= 0.4 && dmg < 0.72 && !engineStalled;
+  const isSevereDamage = dmg >= 0.72 || engineStalled;
+  const isBlackedOut = engineStalled || dmg >= 0.88;
+
+  const effectiveRpmNorm = isBlackedOut
+    ? 0
+    : Math.max(0, Math.min(1.06, engineRpm));
+  const rpmValue = Math.round(Math.min(1.0, effectiveRpmNorm) * 7600);
+  const rpmDisplay = String(rpmValue).padStart(4, '0');
+
+  const needleDeg = DIAL_START_DEG + Math.min(1.02, effectiveRpmNorm) * DIAL_SPAN_DEG;
+  const activeArcEndDeg = Math.max(
+    DIAL_START_DEG + 2,
+    DIAL_START_DEG + Math.min(1, effectiveRpmNorm) * DIAL_SPAN_DEG
+  );
+  const isRedline = !isBlackedOut && effectiveRpmNorm >= 0.84;
+  const gearLabel = engineStalled ? 'N' : currentGear === 0 ? 'R' : String(Math.max(1, currentGear));
+  const durabilityPct = Math.max(0, Math.round((1 - dmg) * 100));
+
+  const gaugeShakeClass = isSevereDamage
+    ? 'budai-gauge-shake-severe'
+    : isMildDamage
+      ? 'budai-gauge-shake-mild'
+      : '';
+  const scaleFlickerClass = isBlackedOut
+    ? 'opacity-15 transition-opacity duration-150'
+    : isSevereDamage
+      ? 'budai-gauge-flicker-out'
+      : '';
+
+  const containerBorder = isSevereDamage
+    ? 'border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.22)]'
+    : isMildDamage
+      ? 'border-amber-400/55'
+      : 'border-white/14';
+
+  const statusText = engineStalled
+    ? '引擎熄火 · 儀表斷電'
+    : dmg >= 0.88
+      ? '嚴重損壞 · 刻度熄滅'
+      : isSevereDamage
+        ? '損壞警報 · 儀表閃爍震動'
+        : isMildDamage
+          ? '車況受損 · 刻度抖動'
+          : null;
+
+  if (compact) {
+    return (
+      <div
+        data-vehicle-dashboard="true"
+        data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
+        className={`w-[186px] rounded-xl bg-[#070b12]/94 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className={`relative w-[78px] h-[72px] shrink-0 ${gaugeShakeClass}`}>
+            <svg viewBox="0 0 100 92" className="w-full h-full overflow-visible" aria-label="引擎轉速表">
+              <g className={scaleFlickerClass}>
+                <path
+                  d={describeArc(50, 52, 38, DIAL_START_DEG, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                  fill="none"
+                  stroke="#1e293b"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d={describeArc(50, 52, 38, DIAL_START_DEG + DIAL_SPAN_DEG * 0.8, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                  fill="none"
+                  stroke="#7f1d1d"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                />
+                {effectiveRpmNorm > 0.02 && (
+                  <path
+                    d={describeArc(50, 52, 38, DIAL_START_DEG, activeArcEndDeg)}
+                    fill="none"
+                    stroke={isRedline ? '#ef4444' : isSevereDamage ? '#f59e0b' : '#38bdf8'}
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                  />
+                )}
+                {MAJOR_TICKS.map((tick) => {
+                  const ratio = tick / (MAX_DISPLAY_RPM / 1000);
+                  const ang = DIAL_START_DEG + ratio * DIAL_SPAN_DEG;
+                  const pOut = polarToCartesian(50, 52, 34, ang);
+                  const pIn = polarToCartesian(50, 52, 28, ang);
+                  return (
+                    <line
+                      key={tick}
+                      x1={pOut.x}
+                      y1={pOut.y}
+                      x2={pIn.x}
+                      y2={pIn.y}
+                      stroke={tick >= 7 ? '#f87171' : '#94a3b8'}
+                      strokeWidth={tick % 2 === 0 ? '2' : '1.2'}
+                    />
+                  );
+                })}
+                <g
+                  style={{
+                    transform: `rotate(${needleDeg.toFixed(1)}deg)`,
+                    transformOrigin: '50px 52px',
+                    transition: 'transform 55ms linear',
+                  }}
+                >
+                  <line x1="50" y1="52" x2="50" y2="18" stroke={isRedline ? '#f87171' : '#f59e0b'} strokeWidth="2.6" strokeLinecap="round" />
+                </g>
+                <circle cx="50" cy="52" r="4.5" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.5" />
+              </g>
+            </svg>
+            <div className={`absolute inset-x-0 bottom-0 text-center font-mono-num text-[10px] font-bold ${isBlackedOut ? 'text-slate-600' : 'text-slate-200'}`}>
+              {rpmDisplay} <span className="text-[8px] text-slate-400">RPM</span>
+            </div>
+          </div>
+
+          <div className="flex-1 min-w-0 flex flex-col items-end gap-1">
+            <div className="flex items-baseline gap-1.5">
+              <div
+                className={`px-1.5 py-0.5 rounded border font-display font-mono-num text-xs font-black leading-none ${
+                  isBlackedOut
+                    ? 'bg-slate-950 border-slate-800 text-slate-600'
+                    : isRedline
+                      ? 'bg-rose-500/20 border-rose-400/70 text-rose-300'
+                      : 'bg-slate-900 border-amber-400/45 text-amber-300'
+                }`}
+              >
+                {gearLabel}
+              </div>
+              <span className={`text-xl font-black font-display font-mono-num leading-none ${isBlackedOut ? 'text-slate-600' : 'text-white'}`}>
+                {speedKmh}
+              </span>
+              <span className="text-[9px] font-bold text-slate-400">KM/H</span>
+            </div>
+
+            <div className={`w-full grid grid-cols-2 gap-1 ${scaleFlickerClass}`}>
+              <div
+                className={`h-4 rounded border px-1 flex items-center justify-between text-[9px] font-bold transition-colors ${
+                  throttleInput && !isBlackedOut
+                    ? 'bg-emerald-500/25 border-emerald-400/75 text-emerald-200'
+                    : 'bg-[#0b111c] border-white/10 text-slate-500'
+                }`}
+              >
+                <span>油門</span>
+                <span className={`w-1.5 h-2 rounded-xs ${throttleInput && !isBlackedOut ? 'bg-emerald-400' : 'bg-slate-700'}`} />
+              </div>
+              <div
+                className={`h-4 rounded border px-1 flex items-center justify-between text-[9px] font-bold transition-colors ${
+                  brakeInput && !isBlackedOut
+                    ? 'bg-rose-500/25 border-rose-400/75 text-rose-200'
+                    : 'bg-[#0b111c] border-white/10 text-slate-500'
+                }`}
+              >
+                <span>煞車</span>
+                <span className={`w-1.5 h-2 rounded-xs ${brakeInput && !isBlackedOut ? 'bg-rose-400' : 'bg-slate-700'}`} />
+              </div>
+            </div>
+
+            <div className="w-full h-1 bg-slate-800 rounded-xs overflow-hidden">
+              <div
+                className={`h-full transition-[width] duration-100 ${isBlackedOut ? 'bg-slate-700' : 'bg-sky-400'}`}
+                style={{ width: `${nitro}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {statusText && (
+          <div className="mt-1.5 pt-1 border-t border-white/10 flex items-center justify-between gap-1 text-[9px] font-bold">
+            <span className={`flex items-center gap-1 truncate ${isSevereDamage ? 'text-rose-400' : 'text-amber-300'}`}>
+              {isSevereDamage ? <Flame className="w-2.5 h-2.5 shrink-0" /> : <AlertTriangle className="w-2.5 h-2.5 shrink-0" />}
+              <span className="truncate">{statusText}</span>
+            </span>
+            <span className="font-mono-num text-slate-300 shrink-0">{durabilityPct}%</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-vehicle-dashboard="true"
+      data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
+      className={`w-[272px] rounded-xl bg-[#070b12]/95 border ${containerBorder} px-4 py-3 shadow-2xl select-none`}
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+        <span className="text-[11px] font-bold text-slate-300 truncate">{vehicleName}</span>
+        <span className="text-[10px] font-mono-num text-slate-400 shrink-0">
+          耐久 {durabilityPct}%
+        </span>
+      </div>
+
+      <div className="mt-2.5 flex items-center gap-3.5">
+        {/* 轉速表圓盤：受損時震動，嚴重損壞或熄火時刻度閃爍／熄滅 */}
+        <div className={`relative w-[114px] h-[102px] shrink-0 ${gaugeShakeClass}`}>
+          <svg viewBox="0 0 120 108" className="w-full h-full overflow-visible" aria-label="即時引擎轉速表">
+            <g className={scaleFlickerClass}>
+              <path
+                d={describeArc(60, 60, 46, DIAL_START_DEG, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                fill="none"
+                stroke="#1e293b"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+              <path
+                d={describeArc(60, 60, 46, DIAL_START_DEG + DIAL_SPAN_DEG * 0.8, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                fill="none"
+                stroke="#7f1d1d"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+              {effectiveRpmNorm > 0.02 && (
+                <path
+                  d={describeArc(60, 60, 46, DIAL_START_DEG, activeArcEndDeg)}
+                  fill="none"
+                  stroke={isRedline ? '#ef4444' : isSevereDamage ? '#f59e0b' : '#38bdf8'}
+                  strokeWidth="7"
+                  strokeLinecap="round"
+                />
+              )}
+
+              {Array.from({ length: 17 }, (_, idx) => {
+                const tickVal = idx * 0.5;
+                const isMajor = idx % 2 === 0;
+                const ang = DIAL_START_DEG + (tickVal / 8) * DIAL_SPAN_DEG;
+                const pOut = polarToCartesian(60, 60, 41, ang);
+                const pIn = polarToCartesian(60, 60, isMajor ? 33 : 36.5, ang);
+                const labelPos = isMajor ? polarToCartesian(60, 60, 25, ang) : null;
+                return (
+                  <g key={tickVal}>
+                    <line
+                      x1={pOut.x}
+                      y1={pOut.y}
+                      x2={pIn.x}
+                      y2={pIn.y}
+                      stroke={tickVal >= 6.5 ? '#ef4444' : tickVal >= 5.5 ? '#f59e0b' : '#94a3b8'}
+                      strokeWidth={isMajor ? '2' : '1'}
+                    />
+                    {labelPos && (
+                      <text
+                        x={labelPos.x}
+                        y={labelPos.y + 3}
+                        textAnchor="middle"
+                        fill={tickVal >= 6.5 ? '#fca5a5' : '#cbd5e1'}
+                        fontSize="7.5"
+                        fontFamily="JetBrains Mono, monospace"
+                        fontWeight="700"
+                      >
+                        {tickVal}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+
+              <g
+                style={{
+                  transform: `rotate(${needleDeg.toFixed(1)}deg)`,
+                  transformOrigin: '60px 60px',
+                  transition: 'transform 55ms linear',
+                }}
+              >
+                <polygon
+                  points="58.4,62 61.6,62 60.5,19 59.5,19"
+                  fill={isRedline ? '#f87171' : '#f59e0b'}
+                />
+              </g>
+              <circle cx="60" cy="60" r="5.5" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1.6" />
+            </g>
+          </svg>
+
+          <div
+            className={`absolute inset-x-0 bottom-0 text-center font-mono-num text-[11px] font-bold ${
+              isBlackedOut ? 'text-slate-600' : isRedline ? 'text-rose-400' : 'text-sky-200'
+            }`}
+          >
+            {rpmDisplay} <span className="text-[9px] text-slate-400">RPM</span>
+          </div>
+        </div>
+
+        {/* 右側：車速、當前檔位、油門/煞車即時輸入指示 */}
+        <div className="flex-1 min-w-0 flex flex-col gap-2">
+          <div className="flex items-end justify-between gap-2">
+            <div className="flex flex-col">
+              <span className="text-[9px] tracking-wider text-slate-400 uppercase">檔位 GEAR</span>
+              <div
+                data-gear-display="true"
+                className={`mt-0.5 w-10 h-10 rounded-lg border flex items-center justify-center font-display font-mono-num text-xl font-black ${
+                  isBlackedOut
+                    ? 'bg-slate-950 border-slate-800 text-slate-600'
+                    : isRedline
+                      ? 'bg-rose-500/20 border-rose-400/75 text-rose-300'
+                      : currentGear === 0
+                        ? 'bg-amber-500/20 border-amber-400/65 text-amber-300'
+                        : 'bg-[#0b1220] border-sky-400/45 text-white'
+                }`}
+              >
+                {gearLabel}
+              </div>
+            </div>
+
+            <div className="text-right">
+              <div
+                className={`text-3xl font-black font-display font-mono-num leading-none ${
+                  isBlackedOut ? 'text-slate-600' : 'text-white'
+                }`}
+              >
+                {speedKmh}
+              </div>
+              <div className="text-[10px] font-bold text-amber-400 mt-0.5">KM/H</div>
+            </div>
+          </div>
+
+          {/* 即時油門 / 煞車輸入條 */}
+          <div className={`space-y-1.5 ${scaleFlickerClass}`}>
+            <div className="flex items-center gap-2">
+              <span className="w-8 text-[10px] font-bold text-slate-300 shrink-0">油門</span>
+              <div className="flex-1 h-2.5 rounded-sm bg-slate-900 border border-white/10 overflow-hidden p-0.5">
+                <div
+                  data-throttle-bar="true"
+                  className={`h-full rounded-xs transition-[transform,opacity] duration-75 origin-left ${
+                    throttleInput && !isBlackedOut
+                      ? 'bg-emerald-400 opacity-100 scale-x-100'
+                      : 'bg-emerald-700 opacity-20 scale-x-[0.06]'
+                  }`}
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-8 text-[10px] font-bold text-slate-300 shrink-0">煞車</span>
+              <div className="flex-1 h-2.5 rounded-sm bg-slate-900 border border-white/10 overflow-hidden p-0.5">
+                <div
+                  data-brake-bar="true"
+                  className={`h-full rounded-xs transition-[transform,opacity] duration-75 origin-left ${
+                    brakeInput && !isBlackedOut
+                      ? 'bg-rose-500 opacity-100 scale-x-100'
+                      : 'bg-rose-900 opacity-20 scale-x-[0.06]'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 氮氣與抓地狀態列 */}
+      <div className={`mt-2.5 ${scaleFlickerClass}`}>
+        <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono-num mb-1">
+          <span>氮氣 NITRO</span>
+          <span>{nitro}%</span>
+        </div>
+        <div className="h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+          <div
+            className={`h-full transition-[width] duration-100 ${isBlackedOut ? 'bg-slate-600' : 'bg-sky-400'}`}
+            style={{ width: `${nitro}%` }}
+          />
+        </div>
+      </div>
+
+      {vehicleKind !== 'boat' && (
+        <div className="mt-2 flex items-center justify-between gap-2 text-[10px] font-mono-num">
+          <span className={surfaceType === 'sand' ? 'text-amber-300 font-bold' : 'text-slate-400'}>
+            {surfaceType === 'sand' ? '沙地路面' : '柏油路面'}
+          </span>
+          <span className={tireSlipIntensity >= 0.2 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
+            {tireSlipIntensity >= 0.2
+              ? `打滑中 · 抓地 ${Math.round(tireGrip * 100)}%`
+              : `抓地 ${Math.round(tireGrip * 100)}%`}
+          </span>
+        </div>
+      )}
+
+      {statusText && (
+        <div
+          className={`mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-2 text-[10px] font-bold ${
+            isSevereDamage ? 'text-rose-400' : 'text-amber-300'
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            {isSevereDamage ? <Flame className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+            <span>{statusText}</span>
+          </span>
+          <span className="font-mono-num">{durabilityPct}%</span>
+        </div>
+      )}
+
+      {vehicleKind === 'boat' && (
+        <div className="mt-1.5 text-[10px] text-sky-300 font-bold">
+          靠岸邊或碼頭按 F 登陸 · 追尋海上浮標寶箱
+        </div>
+      )}
+    </div>
+  );
+});
+VehicleDashboardGauge.displayName = 'VehicleDashboardGauge';

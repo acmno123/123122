@@ -4,11 +4,15 @@ import * as THREE from 'three';
 import {
   CHIAYI_HORN_ANGRY_LINES,
   CHIAYI_HORN_SURPRISED_LINES,
+  IdleAnimationManager,
   PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
   SEVERE_CRASH_EXPLOSION_SPEED_MS,
   computeCrashDamageAndExplosion,
   evaluatePedestrianHornOrProximityReaction,
+  evaluatePedestrianIdleBehavior,
   evaluatePedestrianWaterfrontCycle,
+  evaluateShiftOrBrakeDamageAudio,
+  evaluateVehicleGearAndRpm,
   getHornReactionRangeMeters,
   pickChiayiHornReactionLine,
   shouldCleanupPedestrianInteraction,
@@ -334,4 +338,251 @@ test('applyHumanPose supports gaze_sea, pickup_trash, and smooth dt-based dampin
   applyHumanPose(mockHuman, 'gaze_sea', 1.2, 0, 0);
   assert.ok(mockHuman.rightArm.rotation.x < -0.5, 'gaze_sea should raise hand or gaze pose naturally');
 });
+
+test('pedestrian idle behavior tree triggers look_around, check_phone, stretch and respects waterfront pickup exclusion', () => {
+  const look = evaluatePedestrianIdleBehavior({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 1,
+    roll: 0.15,
+  });
+  assert.equal(look.activity, 'idle_look_around');
+  assert.equal(look.needsPhoneProp, false);
+  assert.ok(look.durationSec >= 3.0);
+
+  const phone = evaluatePedestrianIdleBehavior({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 2,
+    roll: 0.55,
+  });
+  assert.equal(phone.activity, 'idle_check_phone');
+  assert.equal(phone.needsPhoneProp, true);
+
+  const stretch = evaluatePedestrianIdleBehavior({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 3,
+    roll: 0.9,
+  });
+  assert.equal(stretch.activity, 'idle_stretch');
+  assert.equal(stretch.needsPhoneProp, false);
+
+  // Waterfront pickup_trash / trash prop or interaction blocks idle actions cleanly
+  const blockedByTrash = evaluatePedestrianIdleBehavior({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'pickup_trash',
+    hasWaterfrontProp: true,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 1,
+    roll: 0.5,
+  });
+  assert.equal(blockedByTrash.activity, 'none');
+
+  // Phone prop cleanup activates when idle timer expires without holding waterfront bag
+  const cleanupPhone = shouldCleanupPedestrianInteraction(8, 0, 0, true, 48, 0, false, 0, false);
+  assert.equal(cleanupPhone.cleanIdle, true);
+  assert.equal(cleanupPhone.removePhoneProp, true);
+
+  // Verify idle skeletal poses animate cleanly and transition into waterfront pickup_trash
+  const mkGroup = () => new THREE.Group();
+  const rig: HumanVisual = {
+    root: mkGroup(),
+    contactShadow: null,
+    shadowCasters: [],
+    pelvis: mkGroup(),
+    torso: mkGroup(),
+    head: mkGroup(),
+    leftLeg: mkGroup(),
+    rightLeg: mkGroup(),
+    leftKnee: mkGroup(),
+    rightKnee: mkGroup(),
+    leftArm: mkGroup(),
+    rightArm: mkGroup(),
+    leftElbow: mkGroup(),
+    rightElbow: mkGroup(),
+  };
+  applyHumanPose(rig, 'idle_check_phone', 1.0, 0, 0);
+  assert.ok(rig.head.rotation.x > 0.25, 'check_phone should tilt head downward');
+  assert.ok(rig.rightArm.rotation.x < -0.5, 'check_phone should raise forearm toward chest');
+
+  applyHumanPose(rig, 'idle_stretch', 1.4, 0, 0);
+  assert.ok(rig.leftArm.rotation.x < -1.5 && rig.rightArm.rotation.x < -1.5, 'stretch raises both arms');
+
+  applyHumanPose(rig, 'idle_look_around', 0.9, 0, 0);
+  assert.ok(Math.abs(rig.head.rotation.y) > 0.1, 'look_around scans head horizontally');
+
+  applyHumanPose(rig, 'idle_gaze_sky', 1.1, 0, 0);
+  assert.ok(rig.head.rotation.x < -0.35, 'gaze_sky should pitch head upward toward the sky');
+
+  // Blend smoothly from idle stretch into waterfront pickup_trash
+  applyHumanPose(rig, 'pickup_trash', Math.PI / 1.5, 0, 0.032);
+  assert.ok(rig.torso.rotation.x > 0, 'transition into pickup_trash hinges torso smoothly');
+});
+
+test('IdleAnimationManager selects phone/stretch/gaze_sky when stopped and yields strictly to item pickup', () => {
+  const manager = new IdleAnimationManager();
+
+  const phone = manager.chooseIdleActivity({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    hasPendingItemPickup: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 1,
+    roll: 0.1,
+  });
+  assert.equal(phone.activity, 'idle_check_phone');
+  assert.equal(phone.needsPhoneProp, true);
+
+  const stretch = manager.chooseIdleActivity({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    hasPendingItemPickup: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 2,
+    roll: 0.5,
+  });
+  assert.equal(stretch.activity, 'idle_stretch');
+  assert.equal(stretch.needsPhoneProp, false);
+
+  const sky = manager.chooseIdleActivity({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    hasPendingItemPickup: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 3,
+    roll: 0.85,
+  });
+  assert.equal(sky.activity, 'idle_gaze_sky');
+  assert.equal(sky.needsPhoneProp, false);
+
+  // Item pickup (active or pending) strictly blocks idle animation
+  const blockedPending = manager.chooseIdleActivity({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'none',
+    hasWaterfrontProp: false,
+    hasPendingItemPickup: true,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 1,
+    roll: 0.1,
+  });
+  assert.equal(blockedPending.activity, 'none');
+
+  const blockedActivePickup = manager.chooseIdleActivity({
+    isIdle: true,
+    inGeneralInteraction: false,
+    waterfrontActivity: 'pickup_trash',
+    hasWaterfrontProp: true,
+    hasPendingItemPickup: false,
+    isRaining: false,
+    isStudent: false,
+    pedIndex: 1,
+    roll: 0.5,
+  });
+  assert.equal(blockedActivePickup.activity, 'none');
+
+  // Preempt cleanly cancels ongoing idle phone state when item pickup begins
+  const pedState = {
+    idleActivity: 'idle_check_phone' as const,
+    idleTimer: 3.2,
+    idlePauseTimer: 2.5,
+    hasPhoneProp: true,
+  };
+  const preempted = manager.preempt(pedState);
+  assert.equal(preempted, true);
+  assert.equal(pedState.idleActivity, 'none');
+  assert.equal(pedState.idleTimer, 0);
+  assert.equal(pedState.hasPhoneProp, false);
+});
+
+test('vehicle RPM syncs gear shifts, triggers exhaust backfire, and triggers damage crunch/stall on shift or hard brake', () => {
+  const upshiftBackfire = evaluateVehicleGearAndRpm({
+    speedMs: 24,
+    maxSpeedMs: 42,
+    gears: 6,
+    prevGear: 2,
+    prevThrottle: true,
+    throttle: true,
+    brake: false,
+    handbrake: false,
+    nitroActive: true,
+    stalled: false,
+    isBoat: false,
+  });
+  assert.ok(upshiftBackfire.gear >= 3);
+  assert.equal(upshiftBackfire.upshifted, true);
+  assert.equal(upshiftBackfire.isHighSpeedShift, true);
+  assert.equal(upshiftBackfire.backfireTriggered, true);
+  assert.ok(upshiftBackfire.backfireIntensity >= 0.4);
+
+  const liftOffBackfire = evaluateVehicleGearAndRpm({
+    speedMs: 31,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 4,
+    prevThrottle: true,
+    throttle: false,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+  });
+  assert.ok(liftOffBackfire.rpm >= 0.56);
+  assert.equal(liftOffBackfire.backfireTriggered, true);
+
+  // Undamaged car does not trigger metallic crunch or engine stall
+  const healthyCar = evaluateShiftOrBrakeDamageAudio({
+    isHighSpeedShift: true,
+    isHardBrake: true,
+    damage: 0.08,
+    speedRatio: 0.72,
+    kind: 'sports',
+    randomRollCrunch: 0.01,
+    randomRollStall: 0.01,
+  });
+  assert.equal(healthyCar.triggerMetallicCrunch, false);
+  assert.equal(healthyCar.triggerEngineStall, false);
+
+  // Heavily damaged car triggers metallic crunch and engine stall when rolls succeed
+  const damagedCar = evaluateShiftOrBrakeDamageAudio({
+    isHighSpeedShift: true,
+    isHardBrake: true,
+    damage: 0.78,
+    speedRatio: 0.68,
+    kind: 'sedan',
+    randomRollCrunch: 0.05,
+    randomRollStall: 0.05,
+  });
+  assert.equal(damagedCar.triggerMetallicCrunch, true);
+  assert.ok(damagedCar.crunchStrength > 0.6);
+  assert.equal(damagedCar.triggerEngineStall, true);
+  assert.ok(damagedCar.stallDurationSec >= 1.5);
+});
+
 

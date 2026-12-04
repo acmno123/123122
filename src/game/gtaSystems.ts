@@ -606,10 +606,12 @@ export interface PedestrianCleanupDecision {
   resetDodge: boolean;
   cleanWaterfront: boolean;
   removeWaterfrontProp: boolean;
+  cleanIdle: boolean;
+  removePhoneProp: boolean;
 }
 
 /**
- * 距離過遠、角色被隱藏或計時到期時，自動清理互動對話泡泡、閃避狀態與水域循環動作道具以防記憶體堆積
+ * 距離過遠、角色被隱藏或計時到期時，自動清理互動對話泡泡、閃避狀態、閒置手機與水域循環動作道具以防記憶體堆積
  */
 export function shouldCleanupPedestrianInteraction(
   distMeters: number,
@@ -618,7 +620,9 @@ export function shouldCleanupPedestrianInteraction(
   isVisible: boolean,
   maxDistMeters = PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
   waterfrontTimerSec = 0,
-  hasWaterfrontProp = false
+  hasWaterfrontProp = false,
+  idleTimerSec = 0,
+  hasPhoneProp = false
 ): PedestrianCleanupDecision {
   const disposeAll = !isVisible || distMeters > maxDistMeters;
   return {
@@ -627,6 +631,8 @@ export function shouldCleanupPedestrianInteraction(
     resetDodge: disposeAll || dodgeTimerSec <= 0,
     cleanWaterfront: disposeAll || (waterfrontTimerSec <= 0 && !hasWaterfrontProp),
     removeWaterfrontProp: disposeAll || !hasWaterfrontProp,
+    cleanIdle: disposeAll || (idleTimerSec <= 0 && !hasPhoneProp),
+    removePhoneProp: disposeAll || !hasPhoneProp,
   };
 }
 
@@ -689,6 +695,378 @@ export function evaluatePedestrianWaterfrontCycle(
     faceWater: true,
     needsTrashProp: false,
     dialogueText: WATERFRONT_GAZE_LINES[seed % WATERFRONT_GAZE_LINES.length],
+  };
+}
+
+export type PedestrianIdleActivity =
+  | 'none'
+  | 'idle_look_around'
+  | 'idle_check_phone'
+  | 'idle_stretch'
+  | 'idle_gaze_sky';
+
+export interface PedestrianIdleBehaviorInput {
+  isIdle: boolean;
+  inGeneralInteraction: boolean;
+  waterfrontActivity: PedestrianWaterfrontActivity;
+  hasWaterfrontProp: boolean;
+  hasPendingItemPickup?: boolean;
+  isRaining: boolean;
+  isStudent: boolean;
+  pedIndex: number;
+  roll: number;
+}
+
+export interface PedestrianIdleBehaviorDecision {
+  activity: PedestrianIdleActivity;
+  durationSec: number;
+  needsPhoneProp: boolean;
+  cooldownSec: number;
+}
+
+export interface IdleAnimationTargetState {
+  idleActivity?: PedestrianIdleActivity;
+  idleTimer?: number;
+  idleCooldown?: number;
+  idlePauseTimer?: number;
+  hasPhoneProp?: boolean;
+  waterfrontActivity?: PedestrianWaterfrontActivity;
+  hasWaterfrontProp?: boolean;
+}
+
+/**
+ * AI 路人閒置行為樹：
+ * 僅在非互動且未進行水域動作／物品撿拾（pickup_trash）的閒置狀態下，
+ * 隨機觸發查看手機、伸懶腰、觀望天空或觀察四周動作；
+ * 與撿拾物品邏輯嚴格分級互斥，撿拾優先級永遠高於閒置動作。
+ */
+export function evaluatePedestrianIdleBehavior(
+  input: PedestrianIdleBehaviorInput
+): PedestrianIdleBehaviorDecision {
+  if (
+    !input.isIdle ||
+    input.inGeneralInteraction ||
+    input.waterfrontActivity !== 'none' ||
+    input.hasWaterfrontProp ||
+    input.hasPendingItemPickup
+  ) {
+    return {
+      activity: 'none',
+      durationSec: 0,
+      needsPhoneProp: false,
+      cooldownSec: 0,
+    };
+  }
+
+  const r = Math.max(0, Math.min(0.9999, input.roll));
+  let activity: PedestrianIdleActivity;
+  if (input.isRaining) {
+    // 雨天降低看手機比例，仍支援伸懶腰、觀望天空雨勢與觀察四周
+    activity =
+      r < 0.34
+        ? 'idle_look_around'
+        : r < 0.62
+          ? 'idle_gaze_sky'
+          : r < 0.84
+            ? 'idle_stretch'
+            : 'idle_check_phone';
+  } else if (input.isStudent) {
+    activity =
+      r < 0.42
+        ? 'idle_check_phone'
+        : r < 0.7
+          ? 'idle_stretch'
+          : r < 0.9
+            ? 'idle_gaze_sky'
+            : 'idle_look_around';
+  } else {
+    // 停下時隨機調用：觀察四周、查看手機、觀望天空與伸懶腰
+    activity =
+      r < 0.32
+        ? 'idle_look_around'
+        : r < 0.66
+          ? 'idle_check_phone'
+          : r < 0.84
+            ? 'idle_gaze_sky'
+            : 'idle_stretch';
+  }
+
+  const baseDur = input.isRaining ? 2.4 : 3.4;
+  const durationSec = baseDur + (((input.pedIndex * 7 + Math.floor(r * 100)) % 5) * 0.42);
+  const cooldownSec = 4.2 + r * 4.8;
+
+  return {
+    activity,
+    durationSec,
+    needsPhoneProp: activity === 'idle_check_phone',
+    cooldownSec,
+  };
+}
+
+/**
+ * 閑置動畫管理器（IdleAnimationManager）：
+ * 負責在 BudaiEngine 路人行為樹中管理「停下 -> 隨機觸發查看手機 / 伸懶腰 / 觀望天空」，
+ * 並保證「物品撿拾 (pickup_trash) / 一般互動」擁有絕對優先級，任何撿拾請求皆會立即搶佔並清理閑置狀態。
+ */
+export class IdleAnimationManager {
+  private readonly idlePool: readonly Exclude<
+    PedestrianIdleActivity,
+    'none' | 'idle_look_around'
+  >[] = ['idle_check_phone', 'idle_stretch', 'idle_gaze_sky'];
+
+  public isBlockedByHigherPriority(input: {
+    inGeneralInteraction: boolean;
+    waterfrontActivity: PedestrianWaterfrontActivity;
+    hasWaterfrontProp: boolean;
+    hasPendingItemPickup?: boolean;
+  }): boolean {
+    return (
+      input.inGeneralInteraction ||
+      input.waterfrontActivity === 'pickup_trash' ||
+      input.waterfrontActivity !== 'none' ||
+      input.hasWaterfrontProp ||
+      Boolean(input.hasPendingItemPickup)
+    );
+  }
+
+  public chooseIdleActivity(
+    input: PedestrianIdleBehaviorInput
+  ): PedestrianIdleBehaviorDecision {
+    if (
+      !input.isIdle ||
+      this.isBlockedByHigherPriority({
+        inGeneralInteraction: input.inGeneralInteraction,
+        waterfrontActivity: input.waterfrontActivity,
+        hasWaterfrontProp: input.hasWaterfrontProp,
+        hasPendingItemPickup: input.hasPendingItemPickup,
+      })
+    ) {
+      return {
+        activity: 'none',
+        durationSec: 0,
+        needsPhoneProp: false,
+        cooldownSec: 0,
+      };
+    }
+
+    const r = Math.max(0, Math.min(0.9999, input.roll));
+    let activity: PedestrianIdleActivity;
+    if (input.isRaining) {
+      activity = r < 0.44 ? 'idle_gaze_sky' : r < 0.78 ? 'idle_stretch' : 'idle_check_phone';
+    } else if (input.isStudent) {
+      activity = r < 0.46 ? 'idle_check_phone' : r < 0.74 ? 'idle_stretch' : 'idle_gaze_sky';
+    } else {
+      const idx = Math.min(this.idlePool.length - 1, Math.floor(r * this.idlePool.length));
+      activity = this.idlePool[idx];
+    }
+
+    const baseDur = input.isRaining ? 2.5 : 3.4;
+    const durationSec = baseDur + (((input.pedIndex * 7 + Math.floor(r * 100)) % 5) * 0.42);
+    const cooldownSec = 4.0 + r * 4.5;
+
+    return {
+      activity,
+      durationSec,
+      needsPhoneProp: activity === 'idle_check_phone',
+      cooldownSec,
+    };
+  }
+
+  public preempt(state: IdleAnimationTargetState): boolean {
+    const hadIdle = Boolean(
+      (state.idleActivity && state.idleActivity !== 'none') ||
+        (state.idleTimer ?? 0) > 0 ||
+        state.hasPhoneProp
+    );
+    state.idleActivity = 'none';
+    state.idleTimer = 0;
+    state.idlePauseTimer = 0;
+    state.hasPhoneProp = false;
+    return hadIdle;
+  }
+
+  public resolvePoseSpeedFactor(activity: PedestrianIdleActivity): number {
+    if (activity === 'idle_look_around') return 1.55;
+    if (activity === 'idle_gaze_sky') return 1.15;
+    if (activity === 'idle_stretch') return 1.3;
+    return 1.35;
+  }
+}
+
+export interface VehicleGearRpmInput {
+  speedMs: number;
+  maxSpeedMs: number;
+  gears: number;
+  prevGear: number;
+  prevThrottle: boolean;
+  throttle: boolean;
+  brake: boolean;
+  handbrake: boolean;
+  nitroActive: boolean;
+  stalled: boolean;
+  isBoat?: boolean;
+}
+
+export interface VehicleGearRpmResult {
+  gear: number;
+  rpm: number;
+  upshifted: boolean;
+  downshifted: boolean;
+  isHighSpeedShift: boolean;
+  backfireTriggered: boolean;
+  backfireIntensity: number;
+}
+
+/**
+ * 車輛變速箱檔位、轉速 (RPM) 與排氣管回火（Backfire）同步邏輯
+ */
+export function evaluateVehicleGearAndRpm(
+  input: VehicleGearRpmInput
+): VehicleGearRpmResult {
+  const maxSpd = Math.max(8, input.maxSpeedMs);
+  const absSpd = Math.abs(input.speedMs);
+  const speedRatio = Math.max(0, Math.min(1.35, absSpd / maxSpd));
+  const gears = Math.max(1, Math.min(7, Math.round(input.gears)));
+
+  if (input.speedMs < -0.8) {
+    const revRpm = input.stalled ? 0.06 : Math.min(0.92, 0.24 + (absSpd / 14) * 0.65);
+    return {
+      gear: 0,
+      rpm: revRpm,
+      upshifted: false,
+      downshifted: false,
+      isHighSpeedShift: false,
+      backfireTriggered: false,
+      backfireIntensity: 0,
+    };
+  }
+
+  let gear = 1;
+  let rpm = 0.22;
+  if (gears > 1) {
+    const rawProgress = Math.min(gears - 0.001, speedRatio * gears * 0.92);
+    const candidateGear = Math.max(1, Math.min(gears, Math.floor(rawProgress) + 1));
+    // 加入輕微換檔遲滯避免臨界速度反覆跳檔
+    if (input.prevGear >= 1 && candidateGear !== input.prevGear) {
+      const boundary = (Math.min(candidateGear, input.prevGear) / (gears * 0.92));
+      if (candidateGear > input.prevGear && speedRatio < boundary + 0.025) {
+        gear = input.prevGear;
+      } else if (candidateGear < input.prevGear && speedRatio > boundary - 0.032) {
+        gear = input.prevGear;
+      } else {
+        gear = candidateGear;
+      }
+    } else {
+      gear = candidateGear;
+    }
+
+    const bandWidth = 1 / (gears * 0.92);
+    const bandStart = (gear - 1) * bandWidth;
+    const bandFrac = Math.max(0, Math.min(1.08, (speedRatio - bandStart) / bandWidth));
+    const loadBoost = (input.throttle ? 0.14 : 0) + (input.nitroActive ? 0.18 : 0);
+    rpm = Math.max(0.2, Math.min(1.06, 0.28 + bandFrac * 0.64 + loadBoost));
+  } else {
+    rpm = Math.max(0.22, Math.min(1.04, 0.24 + speedRatio * 0.68 + (input.throttle ? 0.12 : 0)));
+  }
+
+  if (input.stalled) {
+    rpm = Math.max(0.05, rpm * 0.18);
+  }
+
+  const prevValidGear = Math.max(1, input.prevGear || 1);
+  const upshifted = !input.stalled && gear > prevValidGear;
+  const downshifted = !input.stalled && gear < prevValidGear && speedRatio > 0.24;
+  const isHighSpeedShift = (upshifted || downshifted) && speedRatio >= 0.42;
+
+  const liftOffPop =
+    !input.stalled &&
+    !input.isBoat &&
+    input.prevThrottle &&
+    !input.throttle &&
+    speedRatio >= 0.48 &&
+    rpm >= 0.56;
+  const shiftPop =
+    !input.stalled &&
+    !input.isBoat &&
+    gears > 1 &&
+    ((upshifted && gear >= 2 && (speedRatio >= 0.34 || input.nitroActive)) ||
+      (downshifted && speedRatio >= 0.45 && (input.brake || input.handbrake)));
+
+  const backfireTriggered = Boolean(shiftPop || liftOffPop);
+  const backfireIntensity = backfireTriggered
+    ? Math.max(
+        0.38,
+        Math.min(1.0, 0.42 + speedRatio * 0.42 + (input.nitroActive ? 0.24 : 0) + (upshifted ? 0.12 : 0))
+      )
+    : 0;
+
+  return {
+    gear,
+    rpm,
+    upshifted,
+    downshifted,
+    isHighSpeedShift,
+    backfireTriggered,
+    backfireIntensity,
+  };
+}
+
+export interface VehicleDamageAudioInput {
+  isHighSpeedShift: boolean;
+  isHardBrake: boolean;
+  damage: number;
+  speedRatio: number;
+  kind: VehicleKind;
+  randomRollCrunch: number;
+  randomRollStall: number;
+}
+
+export interface VehicleDamageAudioResult {
+  triggerMetallicCrunch: boolean;
+  crunchStrength: number;
+  triggerEngineStall: boolean;
+  stallDurationSec: number;
+}
+
+/**
+ * 當玩家進行高速換檔或急煞時，依車輛損壞程度隨機觸發「金屬擠壓」與「引擎熄火」音效與動力頓挫
+ */
+export function evaluateShiftOrBrakeDamageAudio(
+  input: VehicleDamageAudioInput
+): VehicleDamageAudioResult {
+  const dmg = Math.max(0, Math.min(1, input.damage));
+  if (
+    input.kind === 'boat' ||
+    (!input.isHighSpeedShift && !input.isHardBrake) ||
+    input.speedRatio < 0.38 ||
+    dmg <= 0.16
+  ) {
+    return {
+      triggerMetallicCrunch: false,
+      crunchStrength: 0,
+      triggerEngineStall: false,
+      stallDurationSec: 0,
+    };
+  }
+
+  const crunchProb = Math.min(0.88, (dmg - 0.14) * (input.isHardBrake ? 0.95 : 0.72));
+  const triggerMetallicCrunch = input.randomRollCrunch < crunchProb;
+  const crunchStrength = triggerMetallicCrunch
+    ? Math.max(0.32, Math.min(1.0, 0.28 + dmg * 0.72))
+    : 0;
+
+  const stallProb =
+    dmg > 0.38
+      ? Math.min(0.54, (dmg - 0.36) * (input.isHighSpeedShift ? 0.62 : 0.48))
+      : 0;
+  const triggerEngineStall = input.randomRollStall < stallProb;
+  const stallDurationSec = triggerEngineStall ? 1.05 + dmg * 1.15 : 0;
+
+  return {
+    triggerMetallicCrunch,
+    crunchStrength,
+    triggerEngineStall,
+    stallDurationSec,
   };
 }
 

@@ -372,8 +372,14 @@ export const TRAFFIC_SIGNAL_CYCLE_SEC =
   TRAFFIC_SIGNAL_YELLOW_SEC +
   TRAFFIC_SIGNAL_RED_SEC; // 48s cycle for both 3-light (20G+4Y+24R) and 4-light (20G+3Y+5LA+20R)
 
-export type SignalPhaseKind = 'green' | 'yellow' | 'red_arrow' | 'red';
+export type SignalPhaseKind = 'green' | 'yellow' | 'red_arrow' | 'red' | 'flashing_yellow';
 export type SignalTimingMode = 'standard_3' | 'arrow_4_primary' | 'arrow_4_cross';
+
+/** 深夜時段（20:00 至 05:30，與夜色 preset 對齊）交通號誌轉為閃黃燈警戒模式 */
+export function isNightTrafficCautionHour(worldHour: number): boolean {
+  const h = ((worldHour % 24) + 24) % 24;
+  return h >= 20 || h < 5.5;
+}
 
 export function getIntersectionAxisSignalMode(
   inter: Pick<RoadIntersection, 'nsLanes' | 'ewLanes'>,
@@ -415,8 +421,26 @@ export function evaluateTrafficSignal(
   interIndex: number,
   axis: 'ns' | 'ew',
   modeOrHasArrow: boolean | SignalTimingMode,
-  timeSec: number
+  timeSec: number,
+  nightCaution = false
 ): SignalEvaluation {
+  if (nightCaution) {
+    const safeT = Math.max(0, timeSec);
+    const phaseSec = ((safeT % 1.0) + 1.0) % 1.0;
+    const blinkOn = Math.floor(safeT * 2.1) % 2 === 0;
+    return {
+      phaseKind: 'flashing_yellow',
+      phaseSec,
+      greenOn: false,
+      yellowOn: blinkOn,
+      redOn: false,
+      leftArrowOn: false,
+      countdownSec: null,
+      tileIdx: 0,
+      allowStraight: true,
+      allowLeftTurn: true,
+    };
+  }
   const mode: SignalTimingMode =
     typeof modeOrHasArrow === 'string'
       ? modeOrHasArrow
@@ -601,9 +625,14 @@ export interface PedestrianSignalEvaluation {
  * - Yellow traffic light -> Pedestrian Green blinks on/off until Red starts
  */
 export function evaluatePedestrianSignal(
-  signal: Pick<SignalEvaluation, 'greenOn' | 'yellowOn' | 'redOn'>,
+  signal: Pick<SignalEvaluation, 'greenOn' | 'yellowOn' | 'redOn'> & {
+    phaseKind?: SignalPhaseKind;
+  },
   timeSec: number
 ): PedestrianSignalEvaluation {
+  if (signal.phaseKind === 'flashing_yellow') {
+    return { redOn: false, greenOn: false, blinking: false };
+  }
   if (signal.redOn) {
     return { redOn: true, greenOn: false, blinking: false };
   }

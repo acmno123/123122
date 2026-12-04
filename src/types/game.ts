@@ -315,6 +315,11 @@ export interface HudSnapshot {
   vehicleKind: VehicleKind | null;
   vehicleDamage: number;
   speedKmh: number;
+  engineRpm: number;
+  currentGear: number;
+  throttleInput: boolean;
+  brakeInput: boolean;
+  engineStalled: boolean;
   nitro: number;
   district: string;
   bgmLabel: string;

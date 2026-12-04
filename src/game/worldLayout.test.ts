@@ -27,6 +27,7 @@ import {
   HWY61_RAMP_WIDTH,
   HWY61_RAMPS,
   HWY61_X,
+  isNightTrafficCautionHour,
   isOnFourLaneMedian,
   isWaterPure,
   latLngToWorld,
@@ -352,6 +353,32 @@ describe('Traffic Signal Intersections, Hwy 61 Connectors & Streams/Grasslands',
     const arrowRedPed = evaluatePedestrianSignal(arrowRedSig, 25.0);
     assert.equal(arrowRedPed.redOn, true);
     assert.equal(arrowRedPed.greenOn, false);
+  });
+
+  it('switches intersections to flashing yellow caution mode at night and turns pedestrian lights dark', () => {
+    assert.equal(isNightTrafficCautionHour(22), true);
+    assert.equal(isNightTrafficCautionHour(3.5), true);
+    assert.equal(isNightTrafficCautionHour(14), false);
+    assert.equal(isNightTrafficCautionHour(18.5), false);
+
+    const flashOn = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 0.1, true);
+    const flashOff = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 0.55, true);
+    assert.equal(flashOn.phaseKind, 'flashing_yellow');
+    assert.equal(flashOn.yellowOn, true);
+    assert.equal(flashOn.greenOn, false);
+    assert.equal(flashOn.redOn, false);
+    assert.equal(flashOn.leftArrowOn, false);
+    assert.equal(flashOn.allowStraight, true);
+    assert.equal(flashOn.allowLeftTurn, true);
+
+    assert.equal(flashOff.phaseKind, 'flashing_yellow');
+    assert.equal(flashOff.yellowOn, false);
+    assert.equal(flashOff.allowStraight, true);
+
+    const pedNight = evaluatePedestrianSignal(flashOn, 0.1);
+    assert.equal(pedNight.redOn, false);
+    assert.equal(pedNight.greenOn, false);
+    assert.equal(pedNight.blinking, false);
   });
 
   it('orients pedestrian signals at intersection corners directly across all 4 zebra crosswalks', () => {

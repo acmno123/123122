@@ -246,7 +246,7 @@ export interface WorldRefs {
   groundHeightAt: (x: number, z: number, currentY?: number) => number;
   isWaterAt: (x: number, z: number) => boolean;
   isShallowWadingAt: (x: number, z: number) => boolean;
-  updateSignals: (time: number) => void;
+  updateSignals: (time: number, nightCaution?: boolean) => void;
   updatePaddleWheels: (time: number, px: number, pz: number) => void;
   checkVehicleKnockdown: (
     x: number,
@@ -2112,7 +2112,10 @@ export function buildBudaiWorld(
     inst.setMatrixAt(matrixIdx, dummy.matrix);
   };
 
-  const applyLamps = (t: number): { changed3: boolean; changed4: boolean; changedPed: boolean } => {
+  const applyLamps = (
+    t: number,
+    nightCaution = false
+  ): { changed3: boolean; changed4: boolean; changedPed: boolean } => {
     let changed3 = false;
     for (let i3 = 0; i3 < arms3.length; i3++) {
       const sa = arms3[i3];
@@ -2131,11 +2134,12 @@ export function buildBudaiWorld(
         }
         continue;
       }
-      const st = evaluateTrafficSignal(sa.interIdx, sa.axis, sa.mode, t);
+      const st = evaluateTrafficSignal(sa.interIdx, sa.axis, sa.mode, t, nightCaution);
       const modeBits =
         (st.greenOn ? 1 : 0) |
         (st.yellowOn ? 2 : 0) |
-        (st.redOn ? 4 : 0);
+        (st.redOn ? 4 : 0) |
+        (nightCaution ? 16 : 0);
       const packed = (modeBits << 6) | st.tileIdx;
       if (packed === lampState3[i3]) continue;
       lampState3[i3] = packed;
@@ -2171,12 +2175,13 @@ export function buildBudaiWorld(
         }
         continue;
       }
-      const st = evaluateTrafficSignal(sa.interIdx, sa.axis, sa.mode, t);
+      const st = evaluateTrafficSignal(sa.interIdx, sa.axis, sa.mode, t, nightCaution);
       const modeBits =
         (st.greenOn ? 1 : 0) |
         (st.yellowOn ? 2 : 0) |
         (st.redOn ? 4 : 0) |
-        (st.leftArrowOn ? 8 : 0);
+        (st.leftArrowOn ? 8 : 0) |
+        (nightCaution ? 16 : 0);
       const packed = (modeBits << 6) | st.tileIdx;
       if (packed === lampState4[i4]) continue;
       lampState4[i4] = packed;
@@ -2208,9 +2213,9 @@ export function buildBudaiWorld(
         }
         continue;
       }
-      const st = evaluateTrafficSignal(p.interIdx, p.axis, p.mode, t);
+      const st = evaluateTrafficSignal(p.interIdx, p.axis, p.mode, t, nightCaution);
       const ped = evaluatePedestrianSignal(st, t);
-      const pedBits = (ped.redOn ? 1 : 0) | (ped.greenOn ? 2 : 0);
+      const pedBits = (ped.redOn ? 1 : 0) | (ped.greenOn ? 2 : 0) | (nightCaution ? 4 : 0);
       if (pedBits === lampStatePed[ip]) continue;
       lampStatePed[ip] = pedBits;
 
@@ -2222,12 +2227,14 @@ export function buildBudaiWorld(
     }
     return { changed3, changed4, changedPed };
   };
-  applyLamps(0);
+  applyLamps(0, false);
 
   let lastSignalTime = 0;
-  const updateSignals = (time: number) => {
+  let lastNightCaution = false;
+  const updateSignals = (time: number, nightCaution = false) => {
     lastSignalTime = time;
-    const { changed3, changed4, changedPed } = applyLamps(time);
+    lastNightCaution = nightCaution;
+    const { changed3, changed4, changedPed } = applyLamps(time, nightCaution);
     if (changed3) {
       lit3RedInst.instanceMatrix.needsUpdate = true;
       lit3RedGlowInst.instanceMatrix.needsUpdate = true;
@@ -2262,7 +2269,7 @@ export function buildBudaiWorld(
     for (const i3 of arm3IndicesByMast[mastIdx] ?? []) knockedArm3[i3] = 1;
     for (const i4 of arm4IndicesByMast[mastIdx] ?? []) knockedArm4[i4] = 1;
     for (const ip of pedIndicesByMast[mastIdx] ?? []) knockedPed[ip] = 1;
-    updateSignals(lastSignalTime);
+    updateSignals(lastSignalTime, lastNightCaution);
   };
   knockActions.restoreSigMast = (mastIdx: number) => {
     for (const i3 of arm3IndicesByMast[mastIdx] ?? []) {
@@ -2280,7 +2287,7 @@ export function buildBudaiWorld(
   };
   knockActions.extinguishPedPost = (pedPostIdx: number) => {
     for (const ip of pedIndicesByPost[pedPostIdx] ?? []) knockedPed[ip] = 1;
-    updateSignals(lastSignalTime);
+    updateSignals(lastSignalTime, lastNightCaution);
   };
   knockActions.restorePedPost = (pedPostIdx: number) => {
     for (const ip of pedIndicesByPost[pedPostIdx] ?? []) {

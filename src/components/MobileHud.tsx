@@ -37,6 +37,7 @@ import {
 import { RepeatableJobId, WEAPON_CATALOG } from '../game/gtaSystems';
 import { HudSnapshot, MobileInputState, WeaponId, WeatherState } from '../types/game';
 import { RadarMinimap } from './RadarMinimap';
+import { VehicleDashboardGauge } from './VehicleDashboardGauge';
 import { useWeatherDialogueLine } from '../hooks/useWeatherDialogueLine';
 
 interface MobileHudProps {
@@ -359,12 +360,6 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           )}
           <div className="h-8 flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2">
             <span className="text-xs font-bold text-emerald-400 font-mono-num">${hud.cash.toLocaleString()}</span>
-            {hud.inVehicle && (
-              <span className="text-xs font-bold text-white font-mono-num border-l border-white/15 pl-1.5">
-                {hud.speedKmh}
-                <span className="text-[9px] text-slate-400 ml-0.5">km/h</span>
-              </span>
-            )}
             {hud.inVehicle && hud.vehicleKind !== 'boat' && (hud.surfaceType === 'sand' || hud.tireSlipIntensity >= 0.2) && (
               <span
                 className={`text-[10px] font-bold font-mono-num border-l border-white/15 pl-1.5 ${
@@ -372,15 +367,6 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 }`}
               >
                 {hud.tireSlipIntensity >= 0.2 ? '打滑' : '沙地'}
-              </span>
-            )}
-            {hud.inVehicle && hud.vehicleDamage >= 0.6 && (
-              <span
-                className={`text-[10px] font-bold font-mono-num border-l border-white/15 pl-1.5 ${
-                  hud.vehicleDamage >= 0.74 ? 'text-rose-400' : 'text-amber-300'
-                }`}
-              >
-                {hud.vehicleDamage >= 0.74 ? '起火' : `耐久${Math.max(0, Math.round((1 - hud.vehicleDamage) * 100))}%`}
               </span>
             )}
           </div>
@@ -455,6 +441,27 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 style={{ width: `${Math.min(100, Math.max(0, hud.policeAlert.threat))}%` }}
               />
             </div>
+          </div>
+        )}
+
+        {hud.inVehicle && !menuOpen && (
+          <div className="pointer-events-none">
+            <VehicleDashboardGauge
+              compact
+              vehicleName={hud.vehicleName}
+              vehicleKind={hud.vehicleKind}
+              speedKmh={hud.speedKmh}
+              engineRpm={hud.engineRpm}
+              currentGear={hud.currentGear}
+              throttleInput={hud.throttleInput}
+              brakeInput={hud.brakeInput}
+              nitro={hud.nitro}
+              vehicleDamage={hud.vehicleDamage}
+              engineStalled={hud.engineStalled}
+              surfaceType={hud.surfaceType}
+              tireGrip={hud.tireGrip}
+              tireSlipIntensity={hud.tireSlipIntensity}
+            />
           </div>
         )}
       </div>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   HardDrive,
+  History,
   Monitor,
   Play,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { BUDAI_LANDMARKS } from '../game/budaiWorld';
 import { GtaFeatureFlags, HudSnapshot, PlatformMode, SaveSlotId } from '../types/game';
+import { ChangelogModal } from './ChangelogModal';
 import { SaveSlotsPanel } from './SaveSlotsPanel';
 
 const GTA_TOGGLE_ITEMS: Array<{ key: keyof GtaFeatureFlags; label: string; desc: string }> = [
@@ -58,6 +60,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onSignOutGoogle,
 }) => {
   const [subPanel, setSubPanel] = useState<'main' | 'saves' | 'systems'>('main');
+  const [showChangelog, setShowChangelog] = useState(false);
   const isWasted = hud.phase === 'wasted';
   const isBusted = isWasted && hud.wastedReason === 'busted';
 
@@ -100,6 +103,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
           {!isWasted && (
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowChangelog(true)}
+                className="h-9 px-2.5 rounded-lg border bg-[#080c14] hover:bg-slate-800 border-amber-400/45 text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>更新日誌</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setSubPanel((v) => (v === 'systems' ? 'main' : 'systems'))}
@@ -297,6 +308,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           </>
         )}
       </div>
+      {showChangelog && <ChangelogModal onClose={() => setShowChangelog(false)} />}
     </div>
   );
 };

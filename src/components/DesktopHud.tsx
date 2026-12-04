@@ -20,7 +20,6 @@ import {
   Siren,
   Smartphone,
   Sparkles,
-  Flame,
   Star,
   Sun,
   Users,
@@ -34,6 +33,7 @@ import {
 import { RepeatableJobId, WEAPON_CATALOG } from '../game/gtaSystems';
 import { HudSnapshot, WeaponId, WeatherState } from '../types/game';
 import { RadarMinimap } from './RadarMinimap';
+import { VehicleDashboardGauge } from './VehicleDashboardGauge';
 
 const WEATHER_ICON: Record<WeatherState, React.FC<{ className?: string }>> = {
   clear: Sun,
@@ -762,81 +762,32 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
             </div>
           )}
 
-          {(hud.inVehicle || hud.nearVehiclePrompt) && (
+          {hud.inVehicle ? (
+            <VehicleDashboardGauge
+              vehicleName={hud.vehicleName}
+              vehicleKind={hud.vehicleKind}
+              speedKmh={hud.speedKmh}
+              engineRpm={hud.engineRpm}
+              currentGear={hud.currentGear}
+              throttleInput={hud.throttleInput}
+              brakeInput={hud.brakeInput}
+              nitro={hud.nitro}
+              vehicleDamage={hud.vehicleDamage}
+              engineStalled={hud.engineStalled}
+              surfaceType={hud.surfaceType}
+              tireGrip={hud.tireGrip}
+              tireSlipIntensity={hud.tireSlipIntensity}
+            />
+          ) : hud.nearVehiclePrompt ? (
             <div className="bg-[#0b111c]/92 border border-white/12 px-5 py-3 rounded-lg min-w-[190px] text-right">
               <div className="text-xs text-slate-400 font-medium truncate">
                 {hud.vehicleName}
               </div>
-              {hud.inVehicle ? (
-                <>
-                  <div className="flex items-baseline justify-end gap-1.5 mt-0.5">
-                    <span className="text-4xl font-bold text-white font-display font-mono-num">
-                      {hud.speedKmh}
-                    </span>
-                    <span className="text-xs font-bold text-amber-400">KM/H</span>
-                  </div>
-                  <div className="mt-2 h-1.5 bg-slate-800 rounded-sm overflow-hidden">
-                    <div
-                      className="h-full bg-sky-400 transition-[width] duration-100"
-                      style={{ width: `${hud.nitro}%` }}
-                    />
-                  </div>
-                  {hud.vehicleKind !== 'boat' && (
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono-num">
-                      <span
-                        className={
-                          hud.surfaceType === 'sand'
-                            ? 'text-amber-300 font-bold'
-                            : 'text-slate-400'
-                        }
-                      >
-                        {hud.surfaceType === 'sand' ? '沙地路面' : '柏油路面'}
-                      </span>
-                      <span
-                        className={
-                          hud.tireSlipIntensity >= 0.2
-                            ? 'text-rose-400 font-bold'
-                            : 'text-emerald-300'
-                        }
-                      >
-                        {hud.tireSlipIntensity >= 0.2
-                          ? `打滑中 · 抓地 ${Math.round(hud.tireGrip * 100)}%`
-                          : `抓地 ${Math.round(hud.tireGrip * 100)}%`}
-                      </span>
-                    </div>
-                  )}
-                  {hud.vehicleDamage > 0.25 && (
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
-                      <span
-                        className={`flex items-center gap-1 font-bold ${
-                          hud.vehicleDamage >= 0.74
-                            ? 'text-rose-400'
-                            : hud.vehicleDamage >= 0.5
-                              ? 'text-amber-300'
-                              : 'text-slate-300'
-                        }`}
-                      >
-                        {hud.vehicleDamage >= 0.74 && <Flame className="w-3 h-3 text-rose-400" />}
-                        {hud.vehicleDamage >= 0.74 ? '引擎起火危險' : '車體耐久'}
-                      </span>
-                      <span className="font-mono-num text-slate-300">
-                        {Math.max(0, Math.round((1 - hud.vehicleDamage) * 100))}%
-                      </span>
-                    </div>
-                  )}
-                  {hud.vehicleKind === 'boat' && (
-                    <div className="mt-1 text-[10px] text-sky-300 font-bold">
-                      靠岸邊或碼頭按 F 登陸 · 追尋海上浮標寶箱
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="text-sm text-sky-300 font-medium mt-1">
-                  靠近車輛按 F 上車或撬鎖偷車
-                </div>
-              )}
+              <div className="text-sm text-sky-300 font-medium mt-1">
+                靠近車輛按 F 上車或撬鎖偷車
+              </div>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

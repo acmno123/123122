@@ -45,6 +45,10 @@ const ENGINE_PROFILES: Record<EngineSoundProfileId, EngineSynthSpec> = {
   sedan: { wave1: 'triangle', wave2: 'sine', baseHz: 39, maxHz: 106, harmRatio: 1.5, gears: 4, filterBase: 185, filterGain: 510, q: 0.9, vol: 0.092, rumbleVol: 0.035 },
 };
 
+export function getEngineGearCount(profileId: EngineSoundProfileId): number {
+  return ENGINE_PROFILES[profileId]?.gears ?? 4;
+}
+
 export type BgmZone = 'harbor' | 'scenic' | 'temple' | 'campus' | 'highway' | 'town' | 'pursuit';
 
 interface BgmThemeSpec {
@@ -646,7 +650,8 @@ export class GameAudio {
     wantedLevel: number,
     isPlaying: boolean,
     throttleActive = false,
-    nitroActive = false
+    nitroActive = false,
+    syncState?: { gearRpm?: number; engineStalled?: boolean; damage?: number }
   ): void {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -677,49 +682,69 @@ export class GameAudio {
       }
 
       const clamped = Math.max(0, Math.min(1.45, speedRatio));
-      // Smooth multi-gear RPM curve (rounded shift transitions without harsh sawtooth jumps)
+      const stalled = Boolean(syncState?.engineStalled);
+      const dmg = Math.max(0, Math.min(1, syncState?.damage ?? 0));
+
       let gearRpm = clamped * 0.92;
-      if (spec.gears > 1) {
+      if (syncState?.gearRpm !== undefined) {
+        gearRpm = Math.max(0.04, Math.min(1.25, syncState.gearRpm));
+      } else if (spec.gears > 1) {
         const gearProgress = clamped * (spec.gears - 0.25);
         const gearIdx = Math.floor(gearProgress);
         const frac = gearProgress - gearIdx;
-        // Soft shift-dip near upshift point (frac > 0.88) so shifts sound organic and mechanical
         const shiftSoftKnee = frac > 0.88 ? 1 - ((frac - 0.88) / 0.12) * 0.32 : frac * 0.92;
         const gearBandFloor = Math.min(0.65, gearIdx * 0.11);
         gearRpm = gearBandFloor + shiftSoftKnee * (0.48 + clamped * 0.28);
       }
-      const throttleLift = throttleActive ? 0.16 : 0;
-      const nitroLift = nitroActive ? 0.22 : 0;
-      const targetDrive = Math.min(1.45, gearRpm + throttleLift + nitroLift);
-      this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * 0.22;
+      const throttleLift = !stalled && throttleActive ? 0.16 : 0;
+      const nitroLift = !stalled && nitroActive ? 0.22 : 0;
+      const targetDrive = stalled
+        ? 0.04
+        : Math.min(1.45, gearRpm + throttleLift + nitroLift);
+      this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * (stalled ? 0.35 : 0.24);
 
-      const idlePulse = clamped < 0.08 ? Math.sin(now * 26) * 0.85 : 0;
-      const baseHz = spec.baseHz + this.smoothedRpmDrive * (spec.maxHz - spec.baseHz) + idlePulse;
-      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.055);
-      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.055);
-      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.055);
+      const idlePulse =
+        stalled
+          ? Math.sin(now * 38) * 3.8
+          : clamped < 0.08
+            ? Math.sin(now * 26) * 0.85
+            : dmg > 0.45
+              ? Math.sin(now * 31) * (dmg * 1.9)
+              : 0;
+      const baseHz = Math.max(
+        22,
+        spec.baseHz * (stalled ? 0.65 : 1) +
+          this.smoothedRpmDrive * (spec.maxHz - spec.baseHz) +
+          idlePulse
+      );
+      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.045);
+      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.045);
+      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.045);
 
       const cutoff =
-        spec.filterBase +
+        (stalled ? spec.filterBase * 0.6 : spec.filterBase) +
         this.smoothedRpmDrive * spec.filterGain +
-        (throttleActive ? 260 : 0) +
-        (nitroActive ? 420 : 0);
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.06);
-      this.engineWarmth?.gain.setTargetAtTime(throttleActive ? 7.5 : 5.5, now, 0.08);
+        (!stalled && throttleActive ? 260 : 0) +
+        (!stalled && nitroActive ? 420 : 0);
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
+      this.engineWarmth?.gain.setTargetAtTime(throttleActive && !stalled ? 7.5 : 5.5, now, 0.08);
 
-      const targetVol =
-        spec.vol *
-        (0.66 + clamped * 0.52 + (throttleActive ? 0.28 : 0) + (nitroActive ? 0.18 : 0));
-      this.engineGain.gain.setTargetAtTime(Math.min(0.24, targetVol), now, 0.06);
+      const targetVol = stalled
+        ? spec.vol * 0.28
+        : spec.vol *
+          (0.66 + clamped * 0.52 + (throttleActive ? 0.28 : 0) + (nitroActive ? 0.18 : 0));
+      this.engineGain.gain.setTargetAtTime(Math.min(0.24, targetVol), now, 0.055);
 
       if (this.exhaustGain && this.exhaustFilter) {
-        const exVol = spec.rumbleVol * (0.35 + clamped * 0.75 + (throttleActive ? 0.45 : 0));
-        this.exhaustGain.gain.setTargetAtTime(Math.min(0.11, exVol), now, 0.07);
-        this.exhaustFilter.frequency.setTargetAtTime(140 + this.smoothedRpmDrive * 380, now, 0.07);
+        const exVol = stalled
+          ? 0.008
+          : spec.rumbleVol * (0.35 + clamped * 0.75 + (throttleActive ? 0.45 : 0));
+        this.exhaustGain.gain.setTargetAtTime(Math.min(0.11, exVol), now, 0.065);
+        this.exhaustFilter.frequency.setTargetAtTime(140 + this.smoothedRpmDrive * 390, now, 0.065);
       }
 
       if (this.nitroGain && this.nitroFilter && this.nitroWhineOsc && this.nitroWhineGain) {
-        const activeBoost = nitroActive && throttleActive;
+        const activeBoost = !stalled && nitroActive && throttleActive;
         this.nitroGain.gain.setTargetAtTime(activeBoost ? 0.14 : 0, now, 0.06);
         this.nitroFilter.frequency.setTargetAtTime(activeBoost ? 950 + clamped * 1100 : 700, now, 0.08);
         this.nitroWhineOsc.frequency.setTargetAtTime(activeBoost ? 520 + clamped * 400 : 380, now, 0.08);
@@ -818,6 +843,148 @@ export class GameAudio {
       nGain.connect(this.masterGain);
       src.start(now);
     }
+  }
+
+  /** 排氣管回火音爆：高速換檔／收油或氮氣爆燃時觸發雙連響音爆 */
+  public playExhaustBackfire(intensity = 0.75, isSports = false): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const amp = Math.max(0.25, Math.min(1.0, intensity)) * (isSports ? 1.2 : 0.92);
+    const pops = isSports || intensity > 0.72 ? 2 : 1;
+
+    for (let p = 0; p < pops; p++) {
+      const t0 = now + p * 0.075;
+      const popGainScale = p === 0 ? 1.0 : 0.72;
+
+      // 排氣低頻氣浪悶響
+      const thumpOsc = this.ctx.createOscillator();
+      const thumpGain = this.ctx.createGain();
+      thumpOsc.type = 'triangle';
+      thumpOsc.frequency.setValueAtTime(isSports ? 168 : 132, t0);
+      thumpOsc.frequency.exponentialRampToValueAtTime(34, t0 + 0.09);
+      thumpGain.gain.setValueAtTime(0.24 * amp * popGainScale, t0);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.095);
+      thumpOsc.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      thumpOsc.start(t0);
+      thumpOsc.stop(t0 + 0.1);
+
+      // 高壓排氣啪裂爆音
+      const len = Math.floor(this.ctx.sampleRate * 0.11);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.7);
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isSports ? 920 : 640, t0);
+      bp.frequency.exponentialRampToValueAtTime(240, t0 + 0.1);
+      bp.Q.value = 1.65;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.32 * amp * popGainScale, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      src.start(t0);
+    }
+  }
+
+  /** 車損金屬擠壓／懸吊扭曲摩擦聲：高速換檔或急煞時依損壞度隨機觸發 */
+  public playMetallicCrunch(damageLevel = 0.55): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dmg = Math.max(0.25, Math.min(1.0, damageLevel));
+
+    // 雙音共振模擬受損鈑金與車架扭曲擠壓
+    const freqs = [215 + dmg * 45, 540 + dmg * 180];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const bp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.58, now + 0.24);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f * 1.4, now);
+      bp.Q.value = 3.2;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime((idx === 0 ? 0.16 : 0.11) * dmg, now + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.28);
+    });
+
+    // 金屬摩擦刮擦粒響
+    const len = Math.floor(this.ctx.sampleRate * 0.22);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      ch[i] = (Math.random() * 2 - 1) * env * 0.85;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const scrapeBp = this.ctx.createBiquadFilter();
+    scrapeBp.type = 'bandpass';
+    scrapeBp.frequency.setValueAtTime(1450, now);
+    scrapeBp.frequency.exponentialRampToValueAtTime(680, now + 0.21);
+    scrapeBp.Q.value = 2.8;
+    const scrapeGain = this.ctx.createGain();
+    scrapeGain.gain.setValueAtTime(0.22 * dmg, now);
+    scrapeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(scrapeBp);
+    scrapeBp.connect(scrapeGain);
+    scrapeGain.connect(this.masterGain);
+    src.start(now);
+  }
+
+  /** 引擎受損熄火：頓挫咳嗽後轉速急墜停止 */
+  public playEngineStall(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // 3 段咳嗽式點火失敗 + 轉速墜落
+    [0, 0.13, 0.28].forEach((offset, step) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t0 = now + offset;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const startHz = 96 - step * 22;
+      osc.frequency.setValueAtTime(startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, startHz * 0.45), t0 + 0.12);
+      lp.type = 'lowpass';
+      lp.frequency.value = 320 - step * 65;
+      g.gain.setValueAtTime(0.18 - step * 0.04, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.14);
+    });
+
+    // 繼電器咔噠斷電聲
+    const clickOsc = this.ctx.createOscillator();
+    const clickGain = this.ctx.createGain();
+    clickOsc.type = 'square';
+    clickOsc.frequency.setValueAtTime(760, now + 0.34);
+    clickOsc.frequency.exponentialRampToValueAtTime(190, now + 0.38);
+    clickGain.gain.setValueAtTime(0.09, now + 0.34);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.39);
+    clickOsc.connect(clickGain);
+    clickGain.connect(this.masterGain);
+    clickOsc.start(now + 0.34);
+    clickOsc.stop(now + 0.4);
   }
 
   public playExplosion(distance = 0): void {

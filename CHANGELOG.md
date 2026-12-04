@@ -1,5 +1,26 @@
 # 更新日誌 (CHANGELOG)
 
+## [v4.3 閑置動畫管理器 · 即時車輛儀表板 · 引擎優化] - 2026-12-04
+
+### 新增與強化
+- **閑置動畫管理器（`IdleAnimationManager`）與觀望天空骨架動畫** (`src/game/gtaSystems.ts`, `src/game/models.ts`, `src/game/BudaiEngine.ts`)：
+  - 新增 `'idle_gaze_sky'` 骨架動畫（仰望天空、緩慢巡看雲層與手臂自然遮光姿態）。
+  - 於 `BudaiEngine` 路人行為樹導入 `IdleAnimationManager`，當路人停下時隨機呼叫查看手機（`idle_check_phone`）、伸懶腰（`idle_stretch`）或觀望天空（`idle_gaze_sky`）。
+  - 強制分級優先順序：`一般緊急互動 > 物品撿拾（pickup_trash）／水域待命 > 閑置動畫`，當撿拾動作啟動或進入待命週期時立即透過 `preempt()` 搶佔並卸除手機道具，確保絕不干擾路人撿拾物品邏輯。
+- **即時車輛儀表板 UI 與車損視覺綁定** (`src/components/VehicleDashboardGauge.tsx`, `src/components/DesktopHud.tsx`, `src/components/MobileHud.tsx`, `src/types/game.ts`, `src/index.css`)：
+  - `HudSnapshot` 新增即時回傳 `engineRpm`、`currentGear`、`throttleInput`、`brakeInput`、`engineStalled`。
+  - 實作 `VehicleDashboardGauge`（支援桌面完整儀表盤與手機／平板緊湊模式），即時顯示 SVG 轉速刻度表（0–8000 RPM 與紅線區）、當前檔位（`R` / `1`–`6`）、油門／煞車即時輸入條、氮氣與耐久度。
+  - 與 `vehicleDamage` 視覺綁定：中度受損（`>= 0.40`）觸發刻度微幅高頻震動；嚴重損壞（`>= 0.72`）或引擎熄火時觸發劇烈震動與背光／刻度間歇閃爍熄滅，並搭配純 GPU 合成動畫（尊重 `prefers-reduced-motion`）。
+- **引擎優化與遊戲內更新日誌介面** (`src/game/BudaiEngine.ts`, `src/game/changelogData.ts`, `src/components/ChangelogModal.tsx`, `src/components/PauseModal.tsx`, `src/components/TitleScreen.tsx`)：
+  - 駕駛車輛時提升 HUD 同步率至 `30Hz`（步行維持 `10Hz`），並快取靜態地圖圖釘陣列 `staticWorldBlips` 降低每幀 GC 配置，且以 `React.memo` 減少儀表元件無效重繪。
+  - 抽離統一更新日誌資料模組並新增可依分類篩選之 `ChangelogModal`，可於標題畫面與暫停選單隨時開啟查閱。
+
+### 驗證結果
+- `npx tsx --test src/game/*.test.ts`：55 / 55 測試通過（含 `IdleAnimationManager` 優先級與 `idle_gaze_sky` 骨架測試）。
+- `npm run lint` (`tsc --noEmit`) & 建置驗證：通過。
+
+---
+
 ## [Phase 1 Prototype] - 2026-12-03
 
 ### 新增（Babylon.js 第一階段遷移原型 — 獨立於 `prototype/babylon/`，未修改 `src/` 主線與 `firestore.rules`）

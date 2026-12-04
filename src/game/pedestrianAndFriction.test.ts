@@ -5,10 +5,13 @@ import {
   CHIAYI_HORN_ANGRY_LINES,
   CHIAYI_HORN_SURPRISED_LINES,
   ENGINE_STARTUP_DURATION_SEC,
+  FrameProfiler,
   IdleAnimationManager,
   PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
   SEVERE_CRASH_EXPLOSION_SPEED_MS,
   buildMissionCutscenePreset,
+  checkVehicleObbOverlap,
+  checkVehicleObbVsAabb,
   computeCrashDamageAndExplosion,
   evaluateEngineStartupEnvelope,
   evaluateMissionHoldTask,
@@ -20,6 +23,7 @@ import {
   evaluateVehicleGearAndRpm,
   findSafeTrafficRespawnAlongCoord,
   getHornReactionRangeMeters,
+  getVehicleHalfExtents,
   pickChiayiHornReactionLine,
   resolveMissionTaskConfig,
   selectDiverseTrafficSpawnSpec,
@@ -44,6 +48,13 @@ import {
   evaluateTireFrictionAndSlip,
   getSurfaceFrictionProfile,
 } from './workshopAndWeather';
+import {
+  DAY_HOURS_PER_SEC,
+  GAME_DAY_MINUTES,
+  createSkyFrame,
+  formatTimePhaseLabel,
+  sampleSky,
+} from './skyCycle';
 
 test('horn triggers close lateral dodge + dialogue and mid-range wave + dialogue', () => {
   const airRange = getHornReactionRangeMeters('air_horn', true);
@@ -916,5 +927,124 @@ test('UpdateLogModal seen-state storage helpers persist viewed version and cover
   const sectionIds = new Set(LATEST_UPDATE_LOG_HIGHLIGHTS.map((s) => s.id));
   assert.deepEqual(sectionIds, new Set(['physics', 'cockpit', 'traffic', 'graphics']));
 });
+
+test('OBB collision only triggers when real vehicle bodies touch and computes MTV separation', () => {
+  const sedanExt = getVehicleHalfExtents('sedan');
+  assert.ok(sedanExt.halfW < 1.1 && sedanExt.halfL > 2.0);
+
+  // Two parallel sedans 2.2m apart side-by-side: spherical radius (2.45+2.45=4.9m) would false-trigger,
+  // but OBB width is ~1.92m so 2.2m apart does NOT touch!
+  const sideBySide = checkVehicleObbOverlap(0, 0, 0, sedanExt.halfW, sedanExt.halfL, 2.2, 0, 0, sedanExt.halfW, sedanExt.halfL);
+  assert.equal(sideBySide.hit, false);
+
+  // Actual body overlap (1.6m side-by-side) triggers hit with lateral MTV normal
+  const touchingSide = checkVehicleObbOverlap(0, 0, 0, sedanExt.halfW, sedanExt.halfL, 1.6, 0, 0, sedanExt.halfW, sedanExt.halfL);
+  assert.equal(touchingSide.hit, true);
+  assert.ok(touchingSide.overlap > 0.2 && touchingSide.overlap < 0.6);
+  assert.ok(Math.abs(touchingSide.nx) > 0.9);
+
+  // Vehicle OBB vs building AABB near wall corner without touching vs touching bumper
+  const clearCorner = checkVehicleObbVsAabb(0, 0, 0, sedanExt.halfW, sedanExt.halfL, 1.2, 2.8, 0.25, 0.25);
+  assert.equal(clearCorner, false);
+  const bumperTouch = checkVehicleObbVsAabb(0, 0, 0, sedanExt.halfW, sedanExt.halfL, 0.5, 2.3, 0.5, 0.5);
+  assert.equal(bumperTouch, true);
+});
+
+test('realistic gear shifting smoothly blends clutch RPM during upshift and downshift', () => {
+  const upshiftStart = evaluateVehicleGearAndRpm({
+    speedMs: 14.5,
+    maxSpeedMs: 56,
+    gears: 6,
+    prevGear: 1,
+    prevThrottle: true,
+    throttle: true,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    transmissionMode: 'auto',
+    shiftTimer: 0,
+    prevRpm: 0.92,
+  });
+  assert.equal(upshiftStart.gear, 2);
+  assert.equal(upshiftStart.upshifted, true);
+  assert.equal(upshiftStart.isShifting, true);
+  assert.ok(upshiftStart.rpm > 0.35 && upshiftStart.rpm < 0.82);
+
+  const clutchBlend = evaluateVehicleGearAndRpm({
+    speedMs: 14.8,
+    maxSpeedMs: 56,
+    gears: 6,
+    prevGear: 2,
+    prevThrottle: true,
+    throttle: true,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    transmissionMode: 'auto',
+    shiftTimer: 0.12,
+    prevRpm: 0.86,
+  });
+  assert.equal(clutchBlend.gear, 2);
+  assert.equal(clutchBlend.isShifting, true);
+  assert.ok(clutchBlend.rpm > 0.55 && clutchBlend.rpm < 0.86);
+});
+
+test('24-minute time-of-day cycle smoothly shifts skybox and lighting across 24 game hours', () => {
+  assert.equal(GAME_DAY_MINUTES, 24);
+  assert.ok(Math.abs(24 * 60 * DAY_HOURS_PER_SEC - 24) < 1e-9);
+  assert.equal(formatTimePhaseLabel(12.5), '嘉義海風正午');
+  assert.equal(formatTimePhaseLabel(18.0), '布袋黃金夕陽');
+  assert.equal(formatTimePhaseLabel(23.0), '港灣霓虹夜色');
+
+  const frame = createSkyFrame();
+  const clearLevels = { cloud: 0, rain: 0, storm: 0, haze: 0, wetness: 0 };
+
+  sampleSky(frame, 12.5, clearLevels, 0);
+  const noonSun = frame.sunIntensity;
+  const noonStars = frame.starIntensity;
+  const noonZenithB = frame.skyZenith.b;
+  assert.ok(noonSun > 1.8 && noonStars === 0);
+
+  sampleSky(frame, 0.5, clearLevels, 0);
+  const nightSun = frame.sunIntensity;
+  const nightStars = frame.starIntensity;
+  const nightZenithB = frame.skyZenith.b;
+  assert.ok(nightSun < noonSun);
+  assert.ok(nightStars > 0.8);
+  assert.ok(nightZenithB < noonZenithB);
+
+  // Continuous interpolation check across full 24h cycle (no NaNs or sudden zero drops)
+  for (let h = 0; h <= 24; h += 0.25) {
+    sampleSky(frame, h, clearLevels, 0);
+    assert.ok(Number.isFinite(frame.sunIntensity) && frame.sunIntensity > 0);
+    assert.ok(Number.isFinite(frame.hemiIntensity) && frame.hemiIntensity > 0);
+    assert.ok(Number.isFinite(frame.exposureScale) && frame.exposureScale > 0.5);
+    assert.ok(Number.isFinite(frame.skyZenith.r) && Number.isFinite(frame.skyHorizon.g));
+  }
+});
+
+test('FrameProfiler records chronological frameHistory including performance dips', () => {
+  const profiler = new FrameProfiler();
+  for (let i = 0; i < 75; i++) {
+    const isSpike = i === 70;
+    const fMs = isSpike ? 38.4 : 12.2 + (i % 3);
+    const uMs = isSpike ? 14.5 : 3.4;
+    const rMs = isSpike ? 23.9 : 8.8;
+    profiler.recordFrame(fMs, uMs, rMs, 1.1, 0.9, 0.4, 0.2);
+  }
+  const snap = profiler.computeSnapshot(120, 48000, 310, 64);
+  assert.equal(snap.frameHistory.length, 60);
+  assert.equal(snap.frameHistory[0].sampleIndex, 16);
+  assert.equal(snap.frameHistory[59].sampleIndex, 75);
+  const spikeSample = snap.frameHistory.find((s) => s.sampleIndex === 71);
+  assert.ok(spikeSample);
+  assert.equal(spikeSample.frameMs, 38.4);
+  assert.equal(spikeSample.updateMs, 14.5);
+  assert.equal(spikeSample.renderMs, 23.9);
+  assert.ok(snap.p95FrameMs >= 14.0);
+});
+
 
 

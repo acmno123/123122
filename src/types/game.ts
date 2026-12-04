@@ -122,6 +122,14 @@ export interface GtaFeatureFlags {
   visualAtmosphere: boolean;
 }
 
+export interface FrameTimeSample {
+  sampleIndex: number;
+  frameMs: number;
+  updateMs: number;
+  renderMs: number;
+  fps: number;
+}
+
 export interface PerfMetricsSnapshot {
   avgFps: number;
   low1PercentFps: number;
@@ -136,6 +144,7 @@ export interface PerfMetricsSnapshot {
   triangles: number;
   geometries: number;
   textures: number;
+  frameHistory: FrameTimeSample[];
 }
 
 export interface MissionState {
@@ -317,6 +326,9 @@ export interface HudSnapshot {
   platform: PlatformMode;
   timeOfDay: TimeOfDay;
   worldHour: number;
+  autoTimeCycle: boolean;
+  timeCycleSpeed: number;
+  timePhaseLabel: string;
   weather: WeatherState;
   weatherLabel: string;
   roadWetness: number;

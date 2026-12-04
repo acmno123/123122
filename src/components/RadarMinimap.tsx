@@ -12,7 +12,11 @@ import {
   HWY61_X,
   ROAD_SPANS,
 } from '../game/budaiWorld';
-import { BUDAI_NARROW_ROADS, getFourLaneMedianSegments } from '../game/worldLayout';
+import {
+  BUDAI_NARROW_ROADS,
+  BUDAI_PEDESTRIAN_STREETS,
+  getFourLaneMedianSegments,
+} from '../game/worldLayout';
 import { MinimapBlip } from '../types/game';
 
 interface RadarMinimapProps {
@@ -260,6 +264,15 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
         drawLine(nr.coord, nr.min, nr.coord, nr.max);
       } else {
         drawLine(nr.min, nr.coord, nr.max, nr.coord);
+      }
+    }
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = Math.max(1.4, 5.8 * scale);
+    for (const ps of BUDAI_PEDESTRIAN_STREETS) {
+      if (ps.axis === 'ns') {
+        drawLine(ps.coord, ps.min, ps.coord, ps.max);
+      } else {
+        drawLine(ps.min, ps.coord, ps.max, ps.coord);
       }
     }
 

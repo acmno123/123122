@@ -757,7 +757,14 @@ function getGaugeClusterTexture(): THREE.CanvasTexture {
   drawDial(124, 98, 72, '#38bdf8', 'x1000 RPM', ['0', '1', '2', '3', '4', '5', '6', '7', '8'], 7);
   drawDial(388, 98, 72, '#f59e0b', 'KM/H', ['0', '40', '80', '120', '160', '200', '240'], 99);
 
-  // Center digital info screen
+  // Top LED shift light bar + center digital info screen
+  const ledColors = ['#22c55e', '#22c55e', '#22c55e', '#eab308', '#eab308', '#f97316', '#ef4444'];
+  for (let li = 0; li < ledColors.length; li++) {
+    ctx.fillStyle = ledColors[li];
+    ctx.beginPath();
+    ctx.arc(216 + li * 13, 20, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = '#0c1629';
   ctx.fillRect(210, 32, 92, 128);
   ctx.strokeStyle = '#38bdf8';
@@ -766,14 +773,14 @@ function getGaugeClusterTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 14px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('BUDAI', 256, 60);
+  ctx.fillText('BUDAI', 256, 58);
   ctx.fillStyle = '#fbbf24';
-  ctx.fillText('SPORT', 256, 86);
+  ctx.fillText('SPORT', 256, 84);
   ctx.fillStyle = '#34d399';
-  ctx.fillText('92°C', 256, 114);
+  ctx.fillText('92°C', 256, 112);
   ctx.fillStyle = '#cbd5e1';
   ctx.font = 'bold 11px monospace';
-  ctx.fillText('14.1V', 256, 140);
+  ctx.fillText('14.1V  AUTO', 256, 138);
 
   cachedGaugeClusterTex = new THREE.CanvasTexture(c);
   cachedGaugeClusterTex.colorSpace = THREE.SRGBColorSpace;
@@ -821,14 +828,18 @@ function getInfotainmentTexture(): THREE.CanvasTexture {
   ctx.arc(212, 24, 6, 0, Math.PI * 2);
   ctx.fill();
 
-  // Top status bar
-  ctx.fillStyle = 'rgba(4, 8, 18, 0.86)';
+  // Top status bar & bottom dual-zone climate strip
+  ctx.fillStyle = 'rgba(4, 8, 18, 0.88)';
   ctx.fillRect(0, 0, 256, 20);
+  ctx.fillRect(0, 108, 256, 20);
   ctx.fillStyle = '#e2e8f0';
   ctx.font = 'bold 10px sans-serif';
   ctx.fillText('GPS · 布袋港區導航', 8, 14);
   ctx.fillStyle = '#34d399';
   ctx.fillText('FM 98.7', 200, 14);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText('A/C 22°C   SYNC   AUTO', 62, 121);
 
   cachedInfotainmentTex = new THREE.CanvasTexture(c);
   cachedInfotainmentTex.colorSpace = THREE.SRGBColorSpace;
@@ -890,15 +901,15 @@ function getSharedCarMaterials(): SharedCarMaterials {
         envMapIntensity: 1.0,
       }),
       glassMat: new THREE.MeshPhysicalMaterial({
-        color: 0x102238,
-        metalness: 0.08,
-        roughness: 0.05,
+        color: 0x0f2136,
+        metalness: 0.06,
+        roughness: 0.04,
         transparent: true,
-        opacity: 0.33,
+        opacity: 0.19,
         depthWrite: false,
-        clearcoat: 0.95,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.05,
+        clearcoat: 0.98,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.1,
       }),
       amberMat: new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
@@ -983,7 +994,7 @@ export function createVehicleMesh(
   const glassMat = sharedGlassMat.clone();
   if (isHeroAltis60th) {
     glassMat.color.setHex(0x1f242b);
-    glassMat.opacity = 0.42;
+    glassMat.opacity = 0.24;
   }
   const glassMeshes: THREE.Mesh[] = [];
 
@@ -1460,34 +1471,45 @@ export function createVehicleMesh(
     list.push(g);
   };
 
-  // Main upper & lower dashboard + instrument cowl binnacle
-  addBox(cabinDarkParts, width * 0.78, 0.22, 0.4, 0, dashY, dashZ);
-  addBox(cabinDarkParts, 0.46, 0.18, 0.22, 0.39, dashY + 0.13, dashZ - 0.08);
-  // Center stack + console tunnel + center armrest
-  addBox(cabinDarkParts, 0.28, 0.46, 0.96, 0, interiorY + 0.16, seatZ + 0.12);
-  addBox(cabinDarkParts, 0.24, 0.12, 0.34, 0, interiorY + 0.38, seatZ - 0.12);
-  // Left & Right Door Cards & Armrests
-  addBox(cabinDarkParts, 0.08, 0.26, 0.95, width * 0.38, interiorY + 0.26, seatZ + 0.05);
-  addBox(cabinDarkParts, 0.08, 0.26, 0.95, -width * 0.38, interiorY + 0.26, seatZ + 0.05);
-  // Interior rearview mirror housing + sun visors
+  // Main upper & lower dashboard + sculpted instrument cowl binnacle
+  addBox(cabinDarkParts, width * 0.78, 0.22, 0.42, 0, dashY, dashZ);
+  addBox(cabinDarkParts, 0.48, 0.19, 0.24, 0.39, dashY + 0.13, dashZ - 0.08);
+  // Center stack + console tunnel + center armrest + dual cupholder bezel
+  addBox(cabinDarkParts, 0.3, 0.46, 0.98, 0, interiorY + 0.16, seatZ + 0.12);
+  addBox(cabinDarkParts, 0.25, 0.12, 0.36, 0, interiorY + 0.38, seatZ - 0.12);
+  addBox(cabinDarkParts, 0.19, 0.035, 0.17, 0, interiorY + 0.4, seatZ + 0.04);
+  // Left & Right Door Cards, Armrests & Inner Window Sills
+  addBox(cabinDarkParts, 0.085, 0.28, 0.98, width * 0.38, interiorY + 0.26, seatZ + 0.05);
+  addBox(cabinDarkParts, 0.085, 0.28, 0.98, -width * 0.38, interiorY + 0.26, seatZ + 0.05);
+  // Dark headliner ceiling + Inner A/B-Pillar Cabin Trim + Rearview Mirror & Visors
   const roofH = isPickup ? 1.56 : isSuv ? 1.58 : isSports ? 1.09 : 1.24;
-  addBox(cabinDarkParts, 0.18, 0.055, 0.035, 0, roofH - 0.07, dashZ - 0.12, 0.15);
+  addBox(cabinDarkParts, width * 0.68, 0.032, 0.86, 0, roofH - 0.015, seatZ + 0.04);
+  addBox(cabinDarkParts, 0.052, 0.46, 0.075, width * 0.36, dashY + 0.36, dashZ - 0.08, -0.72);
+  addBox(cabinDarkParts, 0.052, 0.46, 0.075, -width * 0.36, dashY + 0.36, dashZ - 0.08, -0.72);
+  addBox(cabinDarkParts, 0.19, 0.06, 0.036, 0, roofH - 0.07, dashZ - 0.12, 0.15);
   addBox(cabinDarkParts, 0.32, 0.09, 0.02, 0.32, roofH - 0.04, dashZ - 0.16, -0.45);
   addBox(cabinDarkParts, 0.32, 0.09, 0.02, -0.32, roofH - 0.04, dashZ - 0.16, -0.45);
   // Steering column shroud
   addBox(cabinDarkParts, 0.11, 0.1, 0.26, 0.39, dashY + 0.06, dashZ - 0.16, -0.3);
 
-  // Metallic interior accents (AC vents, cupholder bezel, pedals, console trim rails)
-  addBox(cabinAlloyParts, 0.12, 0.055, 0.02, -0.1, dashY + 0.09, dashZ - 0.205);
-  addBox(cabinAlloyParts, 0.12, 0.055, 0.02, 0.1, dashY + 0.09, dashZ - 0.205);
-  addBox(cabinAlloyParts, 0.16, 0.018, 0.24, 0, interiorY + 0.395, seatZ + 0.18);
+  // Metallic interior accents (AC vents, cupholder rings, door pull handles, AC dials, pedals)
+  addBox(cabinAlloyParts, 0.12, 0.055, 0.02, -0.1, dashY + 0.09, dashZ - 0.21);
+  addBox(cabinAlloyParts, 0.12, 0.055, 0.02, 0.1, dashY + 0.09, dashZ - 0.21);
+  addBox(cabinAlloyParts, 0.16, 0.018, 0.26, 0, interiorY + 0.395, seatZ + 0.18);
+  addBox(cabinAlloyParts, 0.13, 0.025, 0.02, 0, dashY + 0.03, dashZ - 0.21);
+  addBox(cabinAlloyParts, 0.018, 0.032, 0.12, width * 0.34, interiorY + 0.33, seatZ + 0.22);
+  addBox(cabinAlloyParts, 0.018, 0.032, 0.12, -width * 0.34, interiorY + 0.33, seatZ + 0.22);
   // Gas & brake pedals in footwell
   addBox(cabinAlloyParts, 0.045, 0.12, 0.02, 0.3, interiorY + 0.05, dashZ - 0.08, -0.42);
   addBox(cabinAlloyParts, 0.075, 0.085, 0.02, 0.42, interiorY + 0.06, dashZ - 0.08, -0.35);
 
   const mergedCabinMesh = new THREE.Mesh(mergeSimpleParts(cabinDarkParts), dashTrimMat);
   const mergedAlloyMesh = new THREE.Mesh(mergeSimpleParts(cabinAlloyParts), alloyAccentMat);
-  bodyPivot.add(mergedCabinMesh, mergedAlloyMesh);
+  const interiorMirrorFace = new THREE.Mesh(new THREE.PlaneGeometry(0.165, 0.046), mirrorGlassMat);
+  interiorMirrorFace.position.set(0, roofH - 0.072, dashZ - 0.141);
+  interiorMirrorFace.rotation.y = Math.PI;
+  interiorMirrorFace.rotation.x = -0.15;
+  bodyPivot.add(mergedCabinMesh, mergedAlloyMesh, interiorMirrorFace);
 
   // Illuminated Gauge Cluster + Live Rotating Tachometer & Speedometer Needles
   const clusterTiltGroup = new THREE.Group();
@@ -1542,7 +1564,7 @@ export function createVehicleMesh(
   bodyPivot.add(shifterGroup);
   gearShifterMesh = shifterMesh;
 
-  // Sculpted 3-Spoke Sport Steering Wheel with 12-o'clock alignment stripe & clean gauge sightline
+  // Sculpted 3-Spoke Sport Steering Wheel with 12-o'clock alignment stripe & paddle shifters
   const steerGroup = new THREE.Group();
   steerGroup.position.set(0.39, dashY + 0.095, dashZ - 0.255);
   steerGroup.rotation.x = -0.34;
@@ -1557,7 +1579,11 @@ export function createVehicleMesh(
   spokeH.position.y = -0.012;
   const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.125, 0.02), alloyAccentMat);
   spokeV.position.y = -0.066;
-  steerGroup.add(wheelRim, wheelTopStripe, wheelCenter, hornCrest, spokeH, spokeV);
+  const paddleL = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.088, 0.01), alloyAccentMat);
+  paddleL.position.set(0.088, 0.012, 0.024);
+  const paddleR = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.088, 0.01), alloyAccentMat);
+  paddleR.position.set(-0.088, 0.012, 0.024);
+  steerGroup.add(wheelRim, wheelTopStripe, wheelCenter, hornCrest, spokeH, spokeV, paddleL, paddleR);
   bodyPivot.add(steerGroup);
   steeringWheel = steerGroup;
 
@@ -1566,8 +1592,8 @@ export function createVehicleMesh(
   passengerAnchor.position.set(-0.39, interiorY - 0.14, seatZ);
   const cockpitEyeOffset = {
     x: 0.39,
-    y: interiorY + (isSports ? 0.61 : isPickup ? 0.69 : 0.66),
-    z: seatZ + 0.07,
+    y: interiorY + (isSports ? 0.59 : isPickup ? 0.68 : 0.65),
+    z: seatZ + 0.11,
   };
 
   if (isPickup) {

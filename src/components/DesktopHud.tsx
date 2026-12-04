@@ -119,12 +119,58 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
         ? { x: hud.story.targetX, z: hud.story.targetZ, color: '#f43f5e', label: hud.story.chapterTitle }
         : null;
 
+  const cardinalNames = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'] as const;
+  const yawToCompassDeg = (yawRad: number) => {
+    const raw = (Math.atan2(Math.sin(yawRad), Math.cos(yawRad)) * 180) / Math.PI;
+    return ((Math.round(raw) % 360) + 360) % 360;
+  };
+  const camCompassDeg = yawToCompassDeg(hud.camYaw);
+  const camCardinal = cardinalNames[Math.round(camCompassDeg / 45) % 8];
+  const navDistM = navTarget ? Math.round(Math.hypot(navTarget.x - hud.playerX, navTarget.z - hud.playerZ)) : 0;
+  const navBearingDeg = navTarget
+    ? yawToCompassDeg(Math.atan2(navTarget.x - hud.playerX, navTarget.z - hud.playerZ))
+    : 0;
+  const navCardinal = cardinalNames[Math.round(navBearingDeg / 45) % 8];
+  const navEtaSec = navTarget ? Math.max(1, Math.round(navDistM / 22)) : 0;
+  const isFirstPersonFoot = !hud.inVehicle && hud.cameraMode === 'cockpit';
+  const isFirstPersonCar = hud.inVehicle && hud.cameraMode === 'cockpit';
+
   const activeWeaponId = hud.weapons.activeWeapon;
   const activeWeaponSpec = activeWeaponId !== 'none' ? WEAPON_CATALOG[activeWeaponId] : null;
   const activeAmmo = activeWeaponId !== 'none' ? hud.weapons.ammo[activeWeaponId] : 0;
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-5">
+      {isFirstPersonFoot && !activeWeaponSpec && (
+        <div
+          aria-hidden="true"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none"
+        >
+          <span className="block w-1.5 h-1.5 rounded-full bg-white/85 ring-2 ring-slate-950/70 shadow" />
+        </div>
+      )}
+      {(isFirstPersonFoot || isFirstPersonCar) && (
+        <div
+          data-firstperson-compass="true"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none bg-[#080d16]/88 border border-sky-400/35 px-3.5 py-1 rounded-lg shadow-lg flex items-center gap-2.5 text-[11px] font-mono-num"
+        >
+          <span className="font-bold text-sky-300">
+            {isFirstPersonCar ? '駕駛艙' : '第一人稱'}
+          </span>
+          <span className="text-white/25">|</span>
+          <span className="font-black text-white">
+            {camCardinal} {String(camCompassDeg).padStart(3, '0')}°
+          </span>
+          {navTarget && (
+            <>
+              <span className="text-white/25">|</span>
+              <span style={{ color: navTarget.color }} className="font-bold truncate max-w-[180px]">
+                目標 {navCardinal} · {navDistM}m
+              </span>
+            </>
+          )}
+        </div>
+      )}
       {!hud.inVehicle && activeWeaponSpec && (
         <div
           aria-hidden="true"
@@ -216,10 +262,10 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
             </div>
           )}
 
-          {hud.mission.active && (
-            <div className="pointer-events-auto bg-[#121826]/95 border border-amber-400/50 px-4 py-2.5 rounded-lg">
+          {hud.mission.active ? (
+            <div className="pointer-events-auto bg-[#121826]/95 border border-amber-400/55 px-4 py-2.5 rounded-xl shadow-xl">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-bold text-amber-400">差事：{hud.mission.title}</span>
+                <span className="text-xs font-black text-amber-400">差事：{hud.mission.title}</span>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-white font-mono-num">
                     {Math.max(0, Math.ceil(hud.mission.timeLeft))}s
@@ -235,6 +281,10 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                 </div>
               </div>
               <p className="text-xs text-slate-200 mt-1 leading-relaxed">{hud.mission.objective}</p>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-mono-num text-amber-200/90 border-t border-white/10 pt-1">
+                <span>方位 {navCardinal} · 距離 {navDistM}m</span>
+                <span className="text-slate-400">預估車程 ~{navEtaSec}s</span>
+              </div>
               {hud.missionTask && hud.missionTask.kind !== 'waypoint' && (
                 <div
                   className={`mt-2 rounded-md border px-2.5 py-1.5 ${
@@ -267,7 +317,17 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                 </div>
               )}
             </div>
-          )}
+          ) : !hud.story.completed ? (
+            <div className="bg-[#0b111c]/92 border border-rose-400/40 px-4 py-2 rounded-xl shadow-lg">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-black text-rose-300">
+                <span>主線進度 · {hud.story.chapterTitle}</span>
+                <span className="font-mono-num text-white">{navDistM}m ({navCardinal})</span>
+              </div>
+              <p className="text-[11px] text-slate-300 mt-0.5 leading-snug line-clamp-2">
+                {hud.story.objective}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         {/* Top-Right: GTA Wanted Stars, Live Police Threat, and Quick Actions */}
@@ -319,6 +379,20 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
               >
                 <Box className="w-3.5 h-3.5 text-cyan-400" />
                 <span>3A 引擎 (U)</span>
+              </button>
+
+              <button
+                data-camera-btn="true"
+                onClick={onCycleCamera}
+                title="切換視角 / 第一人稱與車內駕駛艙 (C)"
+                className={`h-9 px-3 rounded-lg bg-[#080d16]/94 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  hud.cameraMode === 'cockpit'
+                    ? 'border-sky-400/60 text-sky-200'
+                    : 'border-white/15 text-slate-200'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5 text-sky-400" />
+                <span>{hud.cameraMode === 'cockpit' ? (hud.inVehicle ? '駕駛艙 (C)' : '第一人稱 (C)') : '視角 (C)'}</span>
               </button>
 
               <button

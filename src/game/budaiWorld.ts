@@ -95,6 +95,7 @@ import {
   BUDAI_LANDMARKS,
   BUDAI_NARROW_ROADS,
   BUDAI_PADDY_FIELDS,
+  BUDAI_PEDESTRIAN_STREETS,
   BUDAI_SCHOOL_CAMPUSES,
   BUDAI_SMALL_STREAMS,
   computeHwy61DeckOrRampHeight,
@@ -136,7 +137,9 @@ export {
   BUDAI_FISHPONDS,
   BUDAI_GRASSLANDS,
   BUDAI_LANDMARKS,
+  BUDAI_NARROW_ROADS,
   BUDAI_PADDY_FIELDS,
+  BUDAI_PEDESTRIAN_STREETS,
   BUDAI_SCHOOL_CAMPUSES,
   BUDAI_SMALL_STREAMS,
   HWY61_CONNECTORS,
@@ -740,10 +743,10 @@ export function buildBudaiWorld(
       pDummy.updateMatrix();
       meadowInst.setMatrixAt(gIdx, pDummy.matrix);
 
-      const stepX = Math.max(24, gr.w / 8);
-      const stepZ = Math.max(24, gr.d / 7);
-      for (let x = gr.cx - gr.w * 0.44; x <= gr.cx + gr.w * 0.44; x += stepX) {
-        for (let z = gr.cz - gr.d * 0.44; z <= gr.cz + gr.d * 0.44; z += stepZ) {
+      const stepX = Math.max(18, gr.w / 11);
+      const stepZ = Math.max(18, gr.d / 9);
+      for (let x = gr.cx - gr.w * 0.46; x <= gr.cx + gr.w * 0.46; x += stepX) {
+        for (let z = gr.cz - gr.d * 0.46; z <= gr.cz + gr.d * 0.46; z += stepZ) {
           const jx = x + (((gIdx * 17 + x) % 11) - 5);
           const jz = z + (((gIdx * 23 + z) % 11) - 5);
           if (!isWaterPure(jx, jz) && !isInsidePondOrPaddy(jx, jz, 5)) grassTuftCoords.push([jx, jz]);
@@ -755,20 +758,30 @@ export function buildBudaiWorld(
     scene.add(meadowInst);
   }
   if (grassTuftCoords.length > 0) {
-    const tuftGeo = track(new THREE.ConeGeometry(0.45, 0.95, 5));
-    tuftGeo.translate(0, 0.42, 0);
-    const tuftMat = track(new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.9 }));
+    // 3 叢交錯草葉模型，打造更自然茂密的野草叢
+    const tuftGeos: THREE.BufferGeometry[] = [];
+    for (let b = 0; b < 3; b++) {
+      const blade = new THREE.ConeGeometry(0.32, 0.92 + b * 0.14, 4);
+      blade.translate(0, 0.44, 0);
+      blade.rotateZ((b - 1) * 0.22);
+      blade.rotateY((b * Math.PI * 2) / 3);
+      blade.translate(Math.cos(b * 2.1) * 0.18, 0, Math.sin(b * 2.1) * 0.18);
+      tuftGeos.push(blade);
+    }
+    const tuftGeo = track(mergeGeometries(tuftGeos));
+    tuftGeos.forEach((g) => g.dispose());
+    const tuftMat = track(new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.92 }));
     const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, grassTuftCoords.length);
     const tuftDummy = new THREE.Object3D();
     const tuftColor = new THREE.Color();
     grassTuftCoords.forEach(([gx, gz], idx) => {
       tuftDummy.position.set(gx, 0.02, gz);
       tuftDummy.rotation.set(0, idx * 0.9, 0);
-      const s = 0.75 + (idx % 4) * 0.25;
+      const s = 0.8 + (idx % 4) * 0.28;
       tuftDummy.scale.set(s, s, s);
       tuftDummy.updateMatrix();
       tuftInst.setMatrixAt(idx, tuftDummy.matrix);
-      tuftColor.setHSL(0.26 + (idx % 5) * 0.015, 0.52, 0.32 + (idx % 3) * 0.05);
+      tuftColor.setHSL(0.255 + (idx % 5) * 0.015, 0.56, 0.30 + (idx % 3) * 0.055);
       tuftInst.setColorAt(idx, tuftColor);
     });
     tuftInst.instanceMatrix.needsUpdate = true;
@@ -1172,6 +1185,143 @@ export function buildBudaiWorld(
     }
   }
   flushMergedPlanes(narrowAlleyGeos, narrowAlleyMat);
+
+  // Budai Dedicated Pedestrian Streets (布袋行人徒步街道: 紅磚石板步道 + 防車石柱車阻 + 休閒木椅 + 暖光街燈)
+  if (BUDAI_PEDESTRIAN_STREETS.length > 0) {
+    const pedWalkMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xb45309,
+        normalMap: paverNormalTex,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughness: 0.86,
+        envMapIntensity: 0.2,
+      })
+    );
+    const pedCurbMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        normalMap: concreteNormalTex,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughness: 0.82,
+      })
+    );
+    const bollardMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        metalness: 0.78,
+        roughness: 0.32,
+      })
+    );
+    const bollardReflectMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.35,
+        roughness: 0.4,
+      })
+    );
+    const benchWoodMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x78350f,
+        normalMap: woodNormalTex,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.76,
+      })
+    );
+    const pedLanternMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xfbbf24,
+        emissiveIntensity: 1.35,
+        roughness: 0.28,
+      })
+    );
+
+    const bollardGeo = track(new THREE.CylinderGeometry(0.14, 0.16, 0.85, 8));
+    const bollardBandGeo = track(new THREE.CylinderGeometry(0.146, 0.146, 0.14, 8));
+    const benchSeatGeo = track(new THREE.BoxGeometry(1.7, 0.14, 0.56));
+    const benchLegGeo = track(new THREE.BoxGeometry(0.12, 0.42, 0.48));
+    const lanternPostGeo = track(new THREE.CylinderGeometry(0.07, 0.09, 3.6, 8));
+    const lanternGlobeGeo = track(new THREE.SphereGeometry(0.24, 10, 8));
+
+    BUDAI_PEDESTRIAN_STREETS.forEach((ps) => {
+      const len = ps.max - ps.min;
+      const isEw = ps.axis === 'ew';
+      const cx = isEw ? (ps.min + ps.max) * 0.5 : ps.coord;
+      const cz = isEw ? ps.coord : (ps.min + ps.max) * 0.5;
+      const sw = isEw ? len : ps.width;
+      const sd = isEw ? ps.width : len;
+
+      const deck = new THREE.Mesh(track(new THREE.BoxGeometry(sw, 0.08, sd)), pedWalkMat);
+      deck.position.set(cx, 0.04, cz);
+      deck.receiveShadow = true;
+      scene.add(deck);
+
+      // Side curb trims
+      [-1, 1].forEach((side) => {
+        const curb = new THREE.Mesh(
+          track(new THREE.BoxGeometry(isEw ? len : 0.28, 0.12, isEw ? 0.28 : len)),
+          pedCurbMat
+        );
+        curb.position.set(
+          isEw ? cx : ps.coord + side * (ps.width * 0.5 - 0.14),
+          0.06,
+          isEw ? ps.coord + side * (ps.width * 0.5 - 0.14) : cz
+        );
+        curb.receiveShadow = true;
+        scene.add(curb);
+      });
+
+      // Entry anti-vehicle bollards at both ends (2.1m spacing lets players walk/squeeze cleanly)
+      [ps.min + 1.2, ps.max - 1.2].forEach((endCoord) => {
+        for (let off = -ps.width * 0.36; off <= ps.width * 0.36 + 0.01; off += 1.65) {
+          const bx = isEw ? endCoord : ps.coord + off;
+          const bz = isEw ? ps.coord + off : endCoord;
+          const post = new THREE.Mesh(bollardGeo, bollardMat);
+          post.position.set(bx, 0.44, bz);
+          post.castShadow = true;
+          const band = new THREE.Mesh(bollardBandGeo, bollardReflectMat);
+          band.position.set(bx, 0.72, bz);
+          scene.add(post, band);
+          colliders.push({
+            minX: bx - 0.2,
+            maxX: bx + 0.2,
+            minZ: bz - 0.2,
+            maxZ: bz + 0.2,
+            maxY: 1.0,
+          });
+        }
+      });
+
+      // Street benches & pedestrian warm lanterns every ~18m along both edges
+      const edgeOff = ps.width * 0.5 - 0.75;
+      for (let p = ps.min + 10; p <= ps.max - 10; p += 18) {
+        const side = Math.round((p - ps.min) / 18) % 2 === 0 ? -1 : 1;
+        const fx = isEw ? p : ps.coord + side * edgeOff;
+        const fz = isEw ? ps.coord + side * edgeOff : p;
+
+        const benchGrp = new THREE.Group();
+        benchGrp.position.set(fx, 0.08, fz);
+        benchGrp.rotation.y = isEw ? 0 : Math.PI / 2;
+        const seat = new THREE.Mesh(benchSeatGeo, benchWoodMat);
+        seat.position.y = 0.44;
+        const legL = new THREE.Mesh(benchLegGeo, bollardMat);
+        legL.position.set(-0.68, 0.21, 0);
+        const legR = new THREE.Mesh(benchLegGeo, bollardMat);
+        legR.position.set(0.68, 0.21, 0);
+        benchGrp.add(seat, legL, legR);
+        scene.add(benchGrp);
+
+        const lx = isEw ? p + 2.4 : ps.coord - side * edgeOff;
+        const lz = isEw ? ps.coord - side * edgeOff : p + 2.4;
+        const lPost = new THREE.Mesh(lanternPostGeo, bollardMat);
+        lPost.position.set(lx, 1.84, lz);
+        const lGlobe = new THREE.Mesh(lanternGlobeGeo, pedLanternMat);
+        lGlobe.position.set(lx, 3.74, lz);
+        scene.add(lPost, lGlobe);
+      }
+    });
+  }
 
   // Hwy 61 Ground Single-Line Connector Roads ("一條線道路連接幹道") - merged with ramp surfaces later
   for (const conn of HWY61_CONNECTORS) {
@@ -4155,8 +4305,8 @@ export function buildBudaiWorld(
     }
   });
 
-  // Place ~280 road-edge houses cleanly aligned along town & village sidewalks!
-  const roadEdgeHouses = resolveRoadEdgeBuildingPlacements(buildingFootprints, 280);
+  // Place ~380 road-edge houses tightly aligned along town & village roads!
+  const roadEdgeHouses = resolveRoadEdgeBuildingPlacements(buildingFootprints, 380);
   const townHouseCache = createTownHouseAssetCache(
     bCtx,
     houseStyles,
@@ -4216,16 +4366,16 @@ export function buildBudaiWorld(
     });
   });
 
-  // --- 6A-2. SPARSE TAIWANESE COUNTRYSIDE HOMESTEADS (空曠鄉下民宅 + 前院 + 雙開大鐵門路口) ---
-  const ruralHomesteads = resolveSparseRuralHomesteads(buildingFootprints, 16);
+  // --- 6A-2. SPARSE TAIWANESE COUNTRYSIDE 透天厝 (空曠鄉下多層透天厝 + 前院 + 鐵柵欄與雙開鐵門) ---
+  const ruralHomesteads = resolveSparseRuralHomesteads(buildingFootprints, 20);
   if (ruralHomesteads.length > 0) {
     const yardFloorMat = track(
       new THREE.MeshStandardMaterial({
         color: 0xcbd5e1,
         normalMap: paverNormalTex,
-        normalScale: new THREE.Vector2(0.4, 0.4),
-        roughness: 0.9,
-        envMapIntensity: 0.16,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.88,
+        envMapIntensity: 0.18,
       })
     );
     const lowWallMat = track(
@@ -4233,37 +4383,39 @@ export function buildBudaiWorld(
         color: 0xe2e8f0,
         normalMap: concreteNormalTex,
         normalScale: new THREE.Vector2(0.35, 0.35),
-        roughness: 0.84,
+        roughness: 0.82,
       })
     );
     const pillarCapMat = track(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72 }));
     const ironGateMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x1e293b,
-        metalness: 0.72,
-        roughness: 0.38,
-        envMapIntensity: 0.55,
+        metalness: 0.78,
+        roughness: 0.34,
+        envMapIntensity: 0.62,
       })
     );
     const gateLampMat = track(
       new THREE.MeshStandardMaterial({
         color: 0xfef3c7,
         emissive: 0xf59e0b,
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.65,
         roughness: 0.3,
       })
     );
     const ruralDoorMat = track(new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.72 }));
     const ruralWinMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.18, metalness: 0.42 })
     );
+    const planterSoilMat = track(new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.92 }));
+    const planterFoliageMat = track(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }));
 
     const buildIronGateLeaf = (leafW: number, leafH: number): THREE.Group => {
       const leaf = new THREE.Group();
       const topRail = new THREE.Mesh(track(new THREE.BoxGeometry(leafW, 0.08, 0.07)), ironGateMat);
       topRail.position.set(leafW * 0.5, leafH - 0.1, 0);
       const midRail = new THREE.Mesh(track(new THREE.BoxGeometry(leafW, 0.06, 0.06)), ironGateMat);
-      midRail.position.set(leafW * 0.5, leafH * 0.46, 0);
+      midRail.position.set(leafW * 0.5, leafH * 0.48, 0);
       const botRail = new THREE.Mesh(track(new THREE.BoxGeometry(leafW, 0.09, 0.07)), ironGateMat);
       botRail.position.set(leafW * 0.5, 0.14, 0);
       const hingeStile = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, leafH, 0.08)), ironGateMat);
@@ -4272,14 +4424,31 @@ export function buildBudaiWorld(
       lockStile.position.set(leafW - 0.04, leafH * 0.5, 0);
       leaf.add(topRail, midRail, botRail, hingeStile, lockStile);
 
-      const picketCount = 6;
+      const picketCount = 8;
       for (let pi = 1; pi < picketCount; pi++) {
         const px = (pi / picketCount) * leafW;
-        const bar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.022, leafH - 0.08, 6)), ironGateMat);
-        bar.position.set(px, leafH * 0.5 + 0.02, 0);
+        const bar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.022, leafH + 0.06, 6)), ironGateMat);
+        bar.position.set(px, leafH * 0.5 + 0.04, 0);
         leaf.add(bar);
       }
       return leaf;
+    };
+
+    const buildIronFenceSpan = (spanLen: number, fenceH: number): THREE.Group => {
+      const span = new THREE.Group();
+      const topBar = new THREE.Mesh(track(new THREE.BoxGeometry(spanLen, 0.05, 0.05)), ironGateMat);
+      topBar.position.y = fenceH - 0.08;
+      const botBar = new THREE.Mesh(track(new THREE.BoxGeometry(spanLen, 0.05, 0.05)), ironGateMat);
+      botBar.position.y = 0.06;
+      span.add(topBar, botBar);
+      const bars = Math.max(3, Math.round(spanLen / 0.34));
+      for (let bi = 0; bi <= bars; bi++) {
+        const bx = -spanLen * 0.5 + (bi / bars) * spanLen;
+        const picket = new THREE.Mesh(track(new THREE.CylinderGeometry(0.018, 0.018, fenceH, 5)), ironGateMat);
+        picket.position.set(bx, fenceH * 0.5, 0);
+        span.add(picket);
+      }
+      return span;
     };
 
     ruralHomesteads.forEach((rh, idx) => {
@@ -4308,49 +4477,86 @@ export function buildBudaiWorld(
 
       const wallMat = villageWallMats[rh.styleIdx % villageWallMats.length];
       const roofMat = villageRoofMats[rh.styleIdx % villageRoofMats.length];
+      const floors = rh.houseH >= 11 ? 3 : 2;
 
-      // 1) Farmhouse main body + pitched gable roof + porch canopy
+      // 1) Multi-story Taiwanese 透天厝 body + floor cornices + 2F/3F windows + balcony + rooftop water tank
       const body = new THREE.Mesh(track(new THREE.BoxGeometry(hFront, rh.houseH, hDepth)), wallMat);
       body.position.set(0, rh.houseH * 0.5, houseCenterZ);
       body.castShadow = true;
       body.receiveShadow = true;
       group.add(body);
 
-      const roofShape = new THREE.Shape();
-      roofShape.moveTo(-hDepth * 0.5 - 0.65, 0);
-      roofShape.lineTo(hDepth * 0.5 + 0.65, 0);
-      roofShape.lineTo(0, 1.85);
-      roofShape.closePath();
-      const roofGeo = track(new THREE.ExtrudeGeometry(roofShape, { depth: hFront + 1.1, bevelEnabled: false }));
-      roofGeo.rotateY(Math.PI / 2);
-      roofGeo.translate(-(hFront + 1.1) * 0.5, rh.houseH, houseCenterZ);
-      const roof = new THREE.Mesh(roofGeo, roofMat);
-      roof.castShadow = true;
-      group.add(roof);
-
       const frontFaceZ = houseCenterZ + hDepth * 0.5;
-      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.7, 0.14, 1.75)), houseCanopyMat);
-      canopy.position.set(0, 2.85, frontFaceZ + 0.88);
-      const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 2.25, 0.1)), ruralDoorMat);
-      door.position.set(0, 1.125, frontFaceZ + 0.04);
-      const winL = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.15, 0.09)), ruralWinMat);
-      winL.position.set(-hFront * 0.28, 1.65, frontFaceZ + 0.04);
-      const winR = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.15, 0.09)), ruralWinMat);
-      winR.position.set(hFront * 0.28, 1.65, frontFaceZ + 0.04);
-      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.45, 1.3, 10)), villageTankMat);
-      tank.position.set(hFront * 0.34, rh.houseH + 1.15, houseCenterZ - hDepth * 0.2);
-      const ac = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.56, 0.36)), houseAcMat);
-      ac.position.set(-hFront * 0.35, 2.1, frontFaceZ + 0.18);
-      group.add(canopy, door, winL, winR, tank, ac);
 
-      // 2) Front courtyard slab (房子前面的院子)
+      // Floor slab cornice trims & rooftop parapet
+      for (let fl = 1; fl <= floors; fl++) {
+        const yTrim = Math.min(rh.houseH, fl * 3.4);
+        const trim = new THREE.Mesh(track(new THREE.BoxGeometry(hFront + 0.24, 0.22, hDepth + 0.24)), lowWallMat);
+        trim.position.set(0, yTrim, houseCenterZ);
+        group.add(trim);
+      }
+      // Rooftop stair penthouse & sloped tile roof accent
+      const penthouseW = hFront * 0.42;
+      const penthouseD = hDepth * 0.44;
+      const penthouse = new THREE.Mesh(track(new THREE.BoxGeometry(penthouseW, 2.35, penthouseD)), wallMat);
+      penthouse.position.set(-hFront * 0.16, rh.houseH + 1.15, houseCenterZ - hDepth * 0.12);
+      penthouse.castShadow = true;
+      const penthouseRoof = new THREE.Mesh(track(new THREE.BoxGeometry(penthouseW + 0.4, 0.24, penthouseD + 0.4)), roofMat);
+      penthouseRoof.position.set(-hFront * 0.16, rh.houseH + 2.4, houseCenterZ - hDepth * 0.12);
+      group.add(penthouse, penthouseRoof);
+
+      // Ground floor canopy, main glass/wood double entry & windows
+      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.82, 0.16, 1.9)), houseCanopyMat);
+      canopy.position.set(0, 3.05, frontFaceZ + 0.95);
+      const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 2.4, 0.1)), ruralDoorMat);
+      door.position.set(0, 1.2, frontFaceZ + 0.04);
+      const winL = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 1.25, 0.09)), ruralWinMat);
+      winL.position.set(-hFront * 0.3, 1.7, frontFaceZ + 0.04);
+      const winR = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 1.25, 0.09)), ruralWinMat);
+      winR.position.set(hFront * 0.3, 1.7, frontFaceZ + 0.04);
+      group.add(canopy, door, winL, winR);
+
+      // 2F & 3F upper-floor windows + traditional Taiwanese balcony & black iron balustrade
+      for (let fl = 2; fl <= floors; fl++) {
+        const baseY = (fl - 1) * 3.4;
+        const balSlab = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.68, 0.18, 1.35)), lowWallMat);
+        balSlab.position.set(0, baseY + 0.08, frontFaceZ + 0.68);
+        const balRail = buildIronFenceSpan(hFront * 0.66, 0.95);
+        balRail.position.set(0, baseY + 0.18, frontFaceZ + 1.32);
+        const uWinC = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 1.85, 0.09)), ruralWinMat);
+        uWinC.position.set(0, baseY + 1.25, frontFaceZ + 0.04);
+        const uWinL = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.35, 0.09)), ruralWinMat);
+        uWinL.position.set(-hFront * 0.33, baseY + 1.55, frontFaceZ + 0.04);
+        const uWinR = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.35, 0.09)), ruralWinMat);
+        uWinR.position.set(hFront * 0.33, baseY + 1.55, frontFaceZ + 0.04);
+        group.add(balSlab, balRail, uWinC, uWinL, uWinR);
+      }
+
+      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.55, 0.55, 1.55, 10)), villageTankMat);
+      tank.position.set(hFront * 0.3, rh.houseH + 0.85, houseCenterZ - hDepth * 0.22);
+      const ac = new THREE.Mesh(track(new THREE.BoxGeometry(0.88, 0.58, 0.38)), houseAcMat);
+      ac.position.set(-hFront * 0.35, 4.35, frontFaceZ + 0.2);
+      group.add(tank, ac);
+
+      // 2) Front courtyard slab (透天厝前方大院子 + 花圃植栽)
       const yardSlab = new THREE.Mesh(track(new THREE.BoxGeometry(frontW, 0.14, yDepth)), yardFloorMat);
       yardSlab.position.set(0, 0.07, yardCenterZ);
       yardSlab.receiveShadow = true;
       group.add(yardSlab);
 
-      // 3) Courtyard side & front perimeter walls flanking the iron gate entrance
-      const wallH = 1.18;
+      [-1, 1].forEach((side) => {
+        const planter = new THREE.Mesh(track(new THREE.BoxGeometry(2.4, 0.38, 1.5)), lowWallMat);
+        planter.position.set(side * (frontW * 0.33), 0.24, yardCenterZ - yDepth * 0.18);
+        const soil = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 0.08, 1.2)), planterSoilMat);
+        soil.position.set(side * (frontW * 0.33), 0.42, yardCenterZ - yDepth * 0.18);
+        const shrub = new THREE.Mesh(track(new THREE.SphereGeometry(0.55, 7, 6)), planterFoliageMat);
+        shrub.position.set(side * (frontW * 0.33), 0.72, yardCenterZ - yDepth * 0.18);
+        group.add(planter, soil, shrub);
+      });
+
+      // 3) Courtyard perimeter low brick/concrete base walls + black iron grille fences on top (矮牆 + 鐵柵欄圍籬)
+      const wallH = 0.78;
+      const ironFenceH = 0.96;
       const wallT = 0.26;
       const sideWallL = new THREE.Mesh(track(new THREE.BoxGeometry(wallT, wallH, yDepth)), lowWallMat);
       sideWallL.position.set(-frontW * 0.5 + wallT * 0.5, wallH * 0.5, yardCenterZ);
@@ -4358,24 +4564,36 @@ export function buildBudaiWorld(
       sideWallR.position.set(frontW * 0.5 - wallT * 0.5, wallH * 0.5, yardCenterZ);
       group.add(sideWallL, sideWallR);
 
+      const sideFenceL = buildIronFenceSpan(yDepth - 0.4, ironFenceH);
+      sideFenceL.rotation.y = Math.PI / 2;
+      sideFenceL.position.set(-frontW * 0.5 + wallT * 0.5, wallH, yardCenterZ);
+      const sideFenceR = buildIronFenceSpan(yDepth - 0.4, ironFenceH);
+      sideFenceR.rotation.y = Math.PI / 2;
+      sideFenceR.position.set(frontW * 0.5 - wallT * 0.5, wallH, yardCenterZ);
+      group.add(sideFenceL, sideFenceR);
+
       const frontSegW = Math.max(1.2, (frontW - rh.gateWidth - 1.2) * 0.5);
       const frontSegOffset = rh.gateWidth * 0.5 + 0.56 + frontSegW * 0.5;
       const frontWallL = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, wallH, wallT)), lowWallMat);
       frontWallL.position.set(-frontSegOffset, wallH * 0.5, gateEdgeZ - wallT * 0.5);
       const frontWallR = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, wallH, wallT)), lowWallMat);
       frontWallR.position.set(frontSegOffset, wallH * 0.5, gateEdgeZ - wallT * 0.5);
-      group.add(frontWallL, frontWallR);
+      const frontFenceL = buildIronFenceSpan(frontSegW - 0.2, ironFenceH);
+      frontFenceL.position.set(-frontSegOffset, wallH, gateEdgeZ - wallT * 0.5);
+      const frontFenceR = buildIronFenceSpan(frontSegW - 0.2, ironFenceH);
+      frontFenceR.position.set(frontSegOffset, wallH, gateEdgeZ - wallT * 0.5);
+      group.add(frontWallL, frontWallR, frontFenceL, frontFenceR);
 
-      // 4) Brick gate pillars + top lantern caps + double wrought-iron gate leaves (鐵門路口)
+      // 4) Brick gate pillars + top lantern caps + double wrought-iron grille gate leaves (鐵柵欄大門口)
       const pillarOffset = rh.gateWidth * 0.5 + 0.28;
       [-1, 1].forEach((side) => {
-        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.56, 2.05, 0.56)), lowWallMat);
-        pillar.position.set(side * pillarOffset, 1.025, gateEdgeZ - 0.28);
+        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.56, 2.08, 0.56)), lowWallMat);
+        pillar.position.set(side * pillarOffset, 1.04, gateEdgeZ - 0.28);
         pillar.castShadow = true;
         const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 0.14, 0.68)), pillarCapMat);
-        cap.position.set(side * pillarOffset, 2.12, gateEdgeZ - 0.28);
+        cap.position.set(side * pillarOffset, 2.15, gateEdgeZ - 0.28);
         const lamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.24, 0.24)), gateLampMat);
-        lamp.position.set(side * pillarOffset, 2.31, gateEdgeZ - 0.28);
+        lamp.position.set(side * pillarOffset, 2.34, gateEdgeZ - 0.28);
         group.add(pillar, cap, lamp);
       });
 
@@ -4387,23 +4605,23 @@ export function buildBudaiWorld(
       group.add(thresholdTrack);
 
       const leafW = rh.gateWidth * 0.46;
-      const leafL = buildIronGateLeaf(leafW, 1.66);
+      const leafL = buildIronGateLeaf(leafW, 1.72);
       leafL.position.set(-rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.28);
-      leafL.rotation.y = Math.PI * 0.38; // swung inward into courtyard to frame the road entrance
-      const leafR = buildIronGateLeaf(leafW, 1.66);
+      leafL.rotation.y = Math.PI * 0.4; // swung inward into courtyard so entrance is clear & prominent
+      const leafR = buildIronGateLeaf(leafW, 1.72);
       leafR.position.set(rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.28);
-      leafR.rotation.y = Math.PI - Math.PI * 0.38;
+      leafR.rotation.y = Math.PI - Math.PI * 0.4;
       group.add(leafL, leafR);
 
       scene.add(group);
 
-      // Register colliders on house + flanking front wall segments (leaving gate opening navigable!)
+      // Register colliders on house + flanking front fence wall segments (leaving gate opening navigable!)
       colliders.push({
         minX: rh.houseX - rh.houseW * 0.5,
         maxX: rh.houseX + rh.houseW * 0.5,
         minZ: rh.houseZ - rh.houseD * 0.5,
         maxZ: rh.houseZ + rh.houseD * 0.5,
-        maxY: rh.houseH + 1.5,
+        maxY: rh.houseH + 2.5,
       });
 
       const cosR = Math.cos(rh.rotY);
@@ -4425,13 +4643,13 @@ export function buildBudaiWorld(
       });
 
       if (idx % 3 === 0) {
-        addInteriorAction(bCtx, `${rh.id}_yard`, rh.yardX, rh.yardZ, `造訪${rh.name}前院（鐵門老宅）`, 'house_rest', 0xf59e0b);
+        addInteriorAction(bCtx, `${rh.id}_yard`, rh.yardX, rh.yardZ, `造訪${rh.name}前院（鐵柵欄透天）`, 'house_rest', 0xf59e0b);
       }
     });
   }
 
   // --- 6B. INSTANCED DENSE SURROUNDING NEIGHBORHOOD BUILDINGS (透天厝 / 三合院 / 公寓 / 街廓民宅) ---
-  const denseHouses = resolveDenseNeighborhoodBuildings(buildingFootprints, 1550);
+  const denseHouses = resolveDenseNeighborhoodBuildings(buildingFootprints, 1950);
   if (denseHouses.length > 0) {
     const denseWallTex = track(createTaiwanWallTileTexture(0xffffff, maxAnisotropy, 3, 2));
     const denseWallMat = track(

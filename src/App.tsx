@@ -115,6 +115,9 @@ const INITIAL_HUD: HudSnapshot = {
   platform: detectInitialPlatform(),
   timeOfDay: 'sunset',
   worldHour: 18,
+  autoTimeCycle: true,
+  timeCycleSpeed: 1,
+  timePhaseLabel: '布袋黃金夕陽',
   weather: 'clear',
   weatherLabel: '晴朗',
   roadWetness: 0,
@@ -785,13 +788,23 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
       {hud.phase === 'playing' && showAaaShowcase && (
         <AaaShowcaseDock
           stats={hud.aaaStats}
+          perfMetrics={hud.perfMetrics}
           bloomEnabled={hud.bloomEnabled}
+          worldHour={hud.worldHour}
+          autoTimeCycle={hud.autoTimeCycle}
+          timeCycleSpeed={hud.timeCycleSpeed}
+          timePhaseLabel={hud.timePhaseLabel}
           catalog={hud.aaaShowcaseCatalog}
           customModels={hud.customModels}
           onSetQuality={(preset) => engineRef.current?.setAaaQualityPreset(preset)}
           onToggleBloom={() => engineRef.current?.toggleBloom()}
           onToggleSsao={() => engineRef.current?.toggleSsao()}
           onOptimizeMaterials={() => engineRef.current?.optimizeAaaMaterials('auto', false)}
+          onToggleAutoTimeCycle={() =>
+            engineRef.current?.setAutoTimeCycle(!hud.autoTimeCycle)
+          }
+          onSetTimeCycleSpeed={(speed) => engineRef.current?.setTimeCycleSpeed(speed)}
+          onSetWorldHour={(hour) => engineRef.current?.setWorldHour(hour)}
           onTeleportShowcase={(id) => engineRef.current?.teleportToAaaShowcase(id)}
           onSpawnNear={(id) => engineRef.current?.spawnAaaPrefabNearPlayer(id)}
           onClearSpawned={() => engineRef.current?.clearSpawnedAaaProps()}

@@ -6,16 +6,37 @@ import type { TimeOfDay, WeatherState } from '../types/game';
 //    不在每幀重建 PMREM 環境貼圖，只插值顏色／強度（貼圖由 engine 節流更新）
 // ---------------------------------------------------------------------------
 
+/** 24 真實分鐘完成一個完整的 24 小時日夜循環（1 分鐘 = 1 遊戲小時） */
+export const GAME_DAY_MINUTES = 24;
+export const DAY_HOURS_PER_SEC = 24 / (GAME_DAY_MINUTES * 60);
+
+export function formatTimePhaseLabel(hourRaw: number): string {
+  const h = ((hourRaw % 24) + 24) % 24;
+  if (h < 5.0 || h >= 20.5) return '港灣霓虹夜色';
+  if (h < 6.5) return '海港黎明破曉';
+  if (h < 9.5) return '晨曦海風上午';
+  if (h < 15.5) return '嘉義海風正午';
+  if (h < 17.5) return '暖金海岸午後';
+  if (h < 19.2) return '布袋黃金夕陽';
+  return '暮色華燈初上';
+}
+
 export interface SkyFrame {
   sunPos: THREE.Vector3;
   sunColor: THREE.Color;
   sunIntensity: number;
+  sunElevation: number;
   hemiSky: THREE.Color;
   hemiGround: THREE.Color;
   hemiIntensity: number;
   fogColor: THREE.Color;
   fogDensity: number;
   domeTint: THREE.Color;
+  skyZenith: THREE.Color;
+  skyHorizon: THREE.Color;
+  skyGround: THREE.Color;
+  starIntensity: number;
+  exposureScale: number;
   waterBase: THREE.Color;
   waterSun: THREE.Color;
   waterDeep: THREE.Color;
@@ -35,6 +56,11 @@ interface PaletteDef {
   hemiIntensity: number;
   fog: number;
   fogDensity: number;
+  skyZenith: number;
+  skyHorizon: number;
+  skyGround: number;
+  star: number;
+  exposure: number;
   waterBase: number;
   waterSun: number;
   waterDeep: number;
@@ -53,6 +79,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0x7c9ad8, sunIntensity: 0.85, sunPos: [-80, 90, -50],
       hemiSky: 0x263b68, hemiGround: 0x0f172a, hemiIntensity: 0.65,
       fog: 0x0b1529, fogDensity: 0.00102,
+      skyZenith: 0x040918, skyHorizon: 0x16294b, skyGround: 0x080e1a, star: 1.0, exposure: 0.96,
       waterBase: 0x062438, waterSun: 0x88b4f0, waterDeep: 0x041626, waterShallow: 0x0a3b52,
       lamp: 3.1, sign: 1.45, facade: 0.92, bloom: 0.44,
     },
@@ -63,6 +90,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0x7c9ad8, sunIntensity: 0.85, sunPos: [-80, 90, -50],
       hemiSky: 0x263b68, hemiGround: 0x0f172a, hemiIntensity: 0.65,
       fog: 0x0b1529, fogDensity: 0.00102,
+      skyZenith: 0x050b1d, skyHorizon: 0x1b3158, skyGround: 0x0a111f, star: 0.9, exposure: 0.96,
       waterBase: 0x062438, waterSun: 0x88b4f0, waterDeep: 0x041626, waterShallow: 0x0a3b52,
       lamp: 3.1, sign: 1.45, facade: 0.92, bloom: 0.44,
     },
@@ -73,6 +101,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xffb37a, sunIntensity: 1.25, sunPos: [155, 22, -40],
       hemiSky: 0x7691b8, hemiGround: 0x262220, hemiIntensity: 0.72,
       fog: 0x9b7970, fogDensity: 0.00095,
+      skyZenith: 0x1c3159, skyHorizon: 0xd98f72, skyGround: 0x222026, star: 0.25, exposure: 1.02,
       waterBase: 0x09384e, waterSun: 0xffc490, waterDeep: 0x052034, waterShallow: 0x146572,
       lamp: 2.1, sign: 0.88, facade: 0.36, bloom: 0.34,
     },
@@ -83,6 +112,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xffcf9a, sunIntensity: 1.82, sunPos: [145, 45, -40],
       hemiSky: 0xaad0ed, hemiGround: 0x413a32, hemiIntensity: 0.82,
       fog: 0xcca894, fogDensity: 0.0008,
+      skyZenith: 0x2b629e, skyHorizon: 0xe8bc9b, skyGround: 0x2e353d, star: 0.0, exposure: 1.05,
       waterBase: 0x0c4f69, waterSun: 0xffd7ab, waterDeep: 0x072f46, waterShallow: 0x198591,
       lamp: 0, sign: 0.25, facade: 0.05, bloom: 0.22,
     },
@@ -93,6 +123,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xfff1d6, sunIntensity: 2.1, sunPos: [110, 90, -30],
       hemiSky: 0x9bd2f8, hemiGround: 0x4a5248, hemiIntensity: 0.85,
       fog: 0x9fd3ef, fogDensity: 0.0006,
+      skyZenith: 0x1e66ab, skyHorizon: 0xbfe2f7, skyGround: 0x354346, star: 0.0, exposure: 1.05,
       waterBase: 0x0a5e8a, waterSun: 0xfff8e6, waterDeep: 0x083e63, waterShallow: 0x16a3a8,
       lamp: 0, sign: 0.12, facade: 0.02, bloom: 0.15,
     },
@@ -103,6 +134,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xfff6e5, sunIntensity: 2.15, sunPos: [70, 125, 60],
       hemiSky: 0x9bd2f8, hemiGround: 0x4a5248, hemiIntensity: 0.85,
       fog: 0x99cef0, fogDensity: 0.00056,
+      skyZenith: 0x185fa6, skyHorizon: 0xcbe8fa, skyGround: 0x344348, star: 0.0, exposure: 1.04,
       waterBase: 0x0a5e8a, waterSun: 0xfff8e6, waterDeep: 0x083e63, waterShallow: 0x16a3a8,
       lamp: 0, sign: 0.08, facade: 0, bloom: 0.14,
     },
@@ -113,6 +145,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xffe3b8, sunIntensity: 1.9, sunPos: [-40, 110, 70],
       hemiSky: 0x9ccbe9, hemiGround: 0x4a4a3e, hemiIntensity: 0.82,
       fog: 0x9ecbe6, fogDensity: 0.00062,
+      skyZenith: 0x205d9b, skyHorizon: 0xcfe0eb, skyGround: 0x383e3b, star: 0.0, exposure: 1.06,
       waterBase: 0x0a5e8a, waterSun: 0xffe2b0, waterDeep: 0x083e63, waterShallow: 0x16a3a8,
       lamp: 0, sign: 0.12, facade: 0.02, bloom: 0.15,
     },
@@ -123,6 +156,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xffc78a, sunIntensity: 1.85, sunPos: [-110, 62, 76],
       hemiSky: 0x90b6da, hemiGround: 0x423830, hemiIntensity: 0.8,
       fog: 0xbd9478, fogDensity: 0.00074,
+      skyZenith: 0x244675, skyHorizon: 0xe6ab80, skyGround: 0x2e2928, star: 0.0, exposure: 1.08,
       waterBase: 0x0b4c68, waterSun: 0xffd29a, waterDeep: 0x072f46, waterShallow: 0x148290,
       lamp: 0, sign: 0.22, facade: 0.05, bloom: 0.18,
     },
@@ -133,6 +167,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xffb56b, sunIntensity: 2.08, sunPos: [-140, 48, 80],
       hemiSky: 0x88b0d8, hemiGround: 0x3a322c, hemiIntensity: 0.78,
       fog: 0xc98468, fogDensity: 0.00082,
+      skyZenith: 0x1e3557, skyHorizon: 0xf0ab76, skyGround: 0x24262c, star: 0.08, exposure: 1.11,
       waterBase: 0x0b435c, waterSun: 0xffcb8c, waterDeep: 0x072b42, waterShallow: 0x137d8c,
       lamp: 1.48, sign: 0.68, facade: 0.38, bloom: 0.27,
     },
@@ -143,6 +178,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0xd98a7a, sunIntensity: 1.1, sunPos: [-140, 30, 60],
       hemiSky: 0x6f86b0, hemiGround: 0x2f2a2a, hemiIntensity: 0.62,
       fog: 0x7d6478, fogDensity: 0.00095,
+      skyZenith: 0x111d3a, skyHorizon: 0x7c586d, skyGround: 0x171824, star: 0.65, exposure: 1.0,
       waterBase: 0x0a3350, waterSun: 0xe89a8a, waterDeep: 0x061a2e, waterShallow: 0x135870,
       lamp: 2.45, sign: 1.15, facade: 0.68, bloom: 0.36,
     },
@@ -153,6 +189,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0x7c9ad8, sunIntensity: 0.85, sunPos: [-80, 90, -50],
       hemiSky: 0x263b68, hemiGround: 0x0f172a, hemiIntensity: 0.65,
       fog: 0x0b1529, fogDensity: 0.00102,
+      skyZenith: 0x040918, skyHorizon: 0x16294b, skyGround: 0x080e1a, star: 1.0, exposure: 0.96,
       waterBase: 0x062438, waterSun: 0x88b4f0, waterDeep: 0x041626, waterShallow: 0x0a3b52,
       lamp: 3.1, sign: 1.45, facade: 0.92, bloom: 0.44,
     },
@@ -163,6 +200,7 @@ const KEYS_DEF: Array<{ hour: number; p: PaletteDef }> = [
       sunColor: 0x7c9ad8, sunIntensity: 0.85, sunPos: [-80, 90, -50],
       hemiSky: 0x263b68, hemiGround: 0x0f172a, hemiIntensity: 0.65,
       fog: 0x0b1529, fogDensity: 0.00102,
+      skyZenith: 0x040918, skyHorizon: 0x16294b, skyGround: 0x080e1a, star: 1.0, exposure: 0.96,
       waterBase: 0x062438, waterSun: 0x88b4f0, waterDeep: 0x041626, waterShallow: 0x0a3b52,
       lamp: 3.1, sign: 1.45, facade: 0.92, bloom: 0.44,
     },
@@ -179,6 +217,11 @@ interface KeyColors {
   hemiIntensity: number;
   fog: THREE.Color;
   fogDensity: number;
+  skyZenith: THREE.Color;
+  skyHorizon: THREE.Color;
+  skyGround: THREE.Color;
+  star: number;
+  exposure: number;
   waterBase: THREE.Color;
   waterSun: THREE.Color;
   waterDeep: THREE.Color;
@@ -199,6 +242,11 @@ const KEYS: KeyColors[] = KEYS_DEF.map(({ hour, p }) => ({
   hemiIntensity: p.hemiIntensity,
   fog: new THREE.Color(p.fog),
   fogDensity: p.fogDensity,
+  skyZenith: new THREE.Color(p.skyZenith),
+  skyHorizon: new THREE.Color(p.skyHorizon),
+  skyGround: new THREE.Color(p.skyGround),
+  star: p.star,
+  exposure: p.exposure,
   waterBase: new THREE.Color(p.waterBase),
   waterSun: new THREE.Color(p.waterSun),
   waterDeep: new THREE.Color(p.waterDeep),
@@ -214,18 +262,26 @@ const HAZE_FOG = new THREE.Color(0x9a9384);
 const HAZE_SKY = new THREE.Color(0xaba393);
 const WHITE = new THREE.Color(0xffffff);
 const DARK_WATER = new THREE.Color(0x0a1a24);
+const _daySunVec = new THREE.Vector3();
+const _moonSunVec = new THREE.Vector3(-80, 92, -48);
 
 export function createSkyFrame(): SkyFrame {
   return {
     sunPos: new THREE.Vector3(),
     sunColor: new THREE.Color(),
     sunIntensity: 1,
+    sunElevation: 0.4,
     hemiSky: new THREE.Color(),
     hemiGround: new THREE.Color(),
     hemiIntensity: 1,
     fogColor: new THREE.Color(),
     fogDensity: 0.0008,
     domeTint: new THREE.Color(1, 1, 1),
+    skyZenith: new THREE.Color(0x1e3557),
+    skyHorizon: new THREE.Color(0xf0ab76),
+    skyGround: new THREE.Color(0x24262c),
+    starIntensity: 0,
+    exposureScale: 1.0,
     waterBase: new THREE.Color(),
     waterSun: new THREE.Color(),
     waterDeep: new THREE.Color(),
@@ -263,7 +319,23 @@ export function sampleSky(
   const t = THREE.MathUtils.clamp((hour - a.hour) / span, 0, 1);
   const e = t * t * (3 - 2 * t); // smoothstep 讓過渡更自然
 
-  out.sunPos.lerpVectors(a.sunPos, b.sunPos, e);
+  // 連續太陽軌道角（06:00 東升 → 12:00 天頂 → 18:00 西落 → 00:00 子夜）
+  const sunAngle = ((hour - 6) / 24) * Math.PI * 2;
+  const sinElev = Math.sin(sunAngle);
+  out.sunElevation = sinElev;
+  const dayArcBlend = THREE.MathUtils.smoothstep(sinElev, -0.22, 0.12);
+  _daySunVec.set(
+    Math.cos(sunAngle) * 168,
+    Math.max(14, sinElev * 136),
+    42 + Math.sin(sunAngle * 0.5 + 0.5) * 44
+  );
+  _moonSunVec.set(
+    -Math.cos(sunAngle) * 95,
+    92 + Math.cos(sunAngle) * 18,
+    -48
+  );
+  out.sunPos.lerpVectors(_moonSunVec, _daySunVec, dayArcBlend);
+
   out.sunColor.lerpColors(a.sunColor, b.sunColor, e);
   const baseSun = THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, e);
   out.hemiSky.lerpColors(a.hemiSky, b.hemiSky, e);
@@ -271,6 +343,11 @@ export function sampleSky(
   const baseHemi = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, e);
   out.fogColor.lerpColors(a.fog, b.fog, e);
   const baseFog = THREE.MathUtils.lerp(a.fogDensity, b.fogDensity, e);
+  out.skyZenith.lerpColors(a.skyZenith, b.skyZenith, e);
+  out.skyHorizon.lerpColors(a.skyHorizon, b.skyHorizon, e);
+  out.skyGround.lerpColors(a.skyGround, b.skyGround, e);
+  const baseStar = THREE.MathUtils.lerp(a.star, b.star, e);
+  out.exposureScale = THREE.MathUtils.lerp(a.exposure, b.exposure, e);
   out.waterBase.lerpColors(a.waterBase, b.waterBase, e);
   out.waterSun.lerpColors(a.waterSun, b.waterSun, e);
   out.waterDeep.lerpColors(a.waterDeep, b.waterDeep, e);
@@ -288,16 +365,26 @@ export function sampleSky(
   out.hemiIntensity = Math.max(0.25, baseHemi * (1 - 0.04 * c - 0.16 * r - 0.26 * s - 0.1 * h)) + flash * 1.15;
   out.fogDensity = baseFog * (1 + 0.72 * c + 1.05 * r + 1.45 * s + 3.6 * h);
   out.bloom = baseBloom * (1 - 0.45 * Math.max(r, s) - 0.2 * h);
+  out.starIntensity = Math.max(0, baseStar * (1 - Math.min(1, 0.85 * c + r + s + 0.65 * h)));
 
   out.sunColor.lerp(GREY, desat * 0.55);
   out.hemiSky.lerp(GREY, desat * 0.45);
   out.fogColor.lerp(GREY, Math.min(0.8, desat * 0.9));
+  out.skyZenith.lerp(GREY, Math.min(0.75, desat * 0.85));
+  out.skyHorizon.lerp(GREY, Math.min(0.78, desat * 0.88));
+  out.skyGround.lerp(GREY, Math.min(0.65, desat * 0.7));
   if (h > 0.01) {
     out.fogColor.lerp(HAZE_FOG, Math.min(0.72, h * 0.72));
+    out.skyHorizon.lerp(HAZE_FOG, Math.min(0.62, h * 0.62));
+    out.skyZenith.lerp(HAZE_SKY, Math.min(0.5, h * 0.5));
     out.hemiSky.lerp(HAZE_SKY, Math.min(0.5, h * 0.5));
     out.sunColor.lerp(HAZE_SKY, Math.min(0.45, h * 0.45));
   }
-  if (flash > 0) out.fogColor.lerp(WHITE, flash * 0.38);
+  if (flash > 0) {
+    out.fogColor.lerp(WHITE, flash * 0.38);
+    out.skyZenith.lerp(WHITE, flash * 0.32);
+    out.skyHorizon.lerp(WHITE, flash * 0.42);
+  }
 
   out.domeTint.setRGB(
     1 - desat * 0.32 - h * 0.08,

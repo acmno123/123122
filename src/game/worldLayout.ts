@@ -138,6 +138,37 @@ export const BUDAI_NARROW_ROADS: NarrowRoadDef[] = [
   { id: 'alley_haomei', name: '好美漁村小巷', axis: 'ns', coord: -1340, min: 4380, max: 4560, width: NARROW_ROAD_WIDTH },
 ];
 
+export interface PedestrianStreetDef {
+  id: string;
+  name: string;
+  axis: 'ns' | 'ew';
+  coord: number;
+  min: number;
+  max: number;
+  width: number;
+}
+
+/** 布袋鎮專屬行人徒步街道（紅磚石板鋪面、車阻柱擋車、街燈座椅與兩側商圈行道樹） */
+export const BUDAI_PEDESTRIAN_STREETS: PedestrianStreetDef[] = [
+  { id: 'ped_fishmarket', name: '布袋觀光魚市海鮮徒步街', axis: 'ew', coord: -11, min: -128, max: -78, width: 6.8 },
+  { id: 'ped_zhongshan', name: '布袋中山文創行人徒步巷', axis: 'ns', coord: 250, min: 30, max: 142, width: 6.2 },
+  { id: 'ped_taiping', name: '布袋海風美食行人徒步街', axis: 'ew', coord: 238, min: 356, max: 544, width: 6.2 },
+  { id: 'ped_guogou', name: '過溝老街行人徒步區', axis: 'ew', coord: -3930, min: 1085, max: 1310, width: 5.8 },
+];
+
+export const BUDAI_PEDESTRIAN_WALK_ROUTES: Array<[number, number, number, number]> =
+  BUDAI_PEDESTRIAN_STREETS.flatMap((ps) =>
+    ps.axis === 'ew'
+      ? ([
+          [ps.min + 6, ps.coord - 1.3, ps.max - 6, ps.coord - 1.3],
+          [ps.max - 6, ps.coord + 1.3, ps.min + 6, ps.coord + 1.3],
+        ] as Array<[number, number, number, number]>)
+      : ([
+          [ps.coord - 1.3, ps.min + 6, ps.coord - 1.3, ps.max - 6],
+          [ps.coord + 1.3, ps.max - 6, ps.coord + 1.3, ps.min + 6],
+        ] as Array<[number, number, number, number]>)
+  );
+
 export interface Hwy61InterchangeDef {
   id: string;
   name: string;
@@ -359,6 +390,46 @@ export function getAllSignalIntersections(): RoadIntersection[] {
   return [...getRoadIntersections(), ...getInterchangeSignalJunctions()];
 }
 
+let _cachedAllSignalIntersections: RoadIntersection[] | null = null;
+function getCachedSignalIntersections(): RoadIntersection[] {
+  if (!_cachedAllSignalIntersections) {
+    _cachedAllSignalIntersections = getAllSignalIntersections();
+  }
+  return _cachedAllSignalIntersections;
+}
+
+/**
+ * 判斷路口是否為「主要幹道大路口」：
+ * - 任一方向為 4 線道（台17線、中山路/172縣道、商港大道等）
+ * - 台61線交流道匝道口
+ * - 布袋市區漁市／中心核心十字路口
+ * 大路口深夜維持正常紅黃綠三色循環，僅偏僻／小型支線路口進入休眠閃燈模式。
+ */
+export function isMajorSignalIntersection(
+  inter: Pick<RoadIntersection, 'x' | 'z' | 'nsLanes' | 'ewLanes' | 'isInterchange'>
+): boolean {
+  if (inter.isInterchange) return true;
+  if (inter.nsLanes === 4 || inter.ewLanes === 4) return true;
+  // 布袋鎮中心核心街區（龍宮／漁市／中山／新興一帶）維持正常運作
+  if (inter.x >= -220 && inter.x <= 560 && inter.z >= -110 && inter.z <= 170) return true;
+  return false;
+}
+
+/**
+ * 判斷小路口的幹道方向（休眠時幹道閃紅燈、支線閃黃燈）。
+ */
+export function getIntersectionTrunkAxis(
+  inter: Pick<RoadIntersection, 'x' | 'z' | 'nsLanes' | 'ewLanes'>
+): 'ns' | 'ew' {
+  if (inter.nsLanes > inter.ewLanes) return 'ns';
+  if (inter.ewLanes > inter.nsLanes) return 'ew';
+  // 嘉29海岸公路 (x=160)、南鯤鯓/北門濱海路 (x=-1480) 等南北向聯絡要道優先為幹道
+  if (Math.abs(inter.x - 160) < 4 || Math.abs(inter.x - -1480) < 4) {
+    return 'ns';
+  }
+  return 'ew';
+}
+
 export const TRAFFIC_SIGNAL_GREEN_SEC = 20;
 export const TRAFFIC_SIGNAL_YELLOW_SEC = 4;
 export const TRAFFIC_SIGNAL_ARROW_SEC = 5;
@@ -372,10 +443,16 @@ export const TRAFFIC_SIGNAL_CYCLE_SEC =
   TRAFFIC_SIGNAL_YELLOW_SEC +
   TRAFFIC_SIGNAL_RED_SEC; // 48s cycle for both 3-light (20G+4Y+24R) and 4-light (20G+3Y+5LA+20R)
 
-export type SignalPhaseKind = 'green' | 'yellow' | 'red_arrow' | 'red' | 'flashing_yellow';
+export type SignalPhaseKind =
+  | 'green'
+  | 'yellow'
+  | 'red_arrow'
+  | 'red'
+  | 'flashing_yellow'
+  | 'flashing_red';
 export type SignalTimingMode = 'standard_3' | 'arrow_4_primary' | 'arrow_4_cross';
 
-/** 深夜時段（20:00 至 05:30，與夜色 preset 對齊）交通號誌轉為閃黃燈警戒模式 */
+/** 深夜時段（20:00 至 05:30，與夜色 preset 對齊）偏僻小路口轉為休眠閃燈模式 */
 export function isNightTrafficCautionHour(worldHour: number): boolean {
   const h = ((worldHour % 24) + 24) % 24;
   return h >= 20 || h < 5.5;
@@ -413,6 +490,8 @@ export interface SignalEvaluation {
 
 /**
  * Deterministic 48-second traffic signal evaluation:
+ * - Night sleep mode (small/remote intersections only):
+ *   Alternating 2.0s cycle -> [0.0..0.9s] Trunk flashes RED -> [1.0..1.9s] Branch flashes YELLOW -> repeat
  * - 'standard_3': 20s Green -> 4s Yellow -> 24s Red (cross road offset by 24s)
  * - 'arrow_4_primary': 20s Green -> 3s Yellow -> 5s Red+LeftArrow -> 20s Red
  * - 'arrow_4_cross': 28s Red (during primary 20G+3Y+5LA) -> 17s Green -> 3s Yellow
@@ -424,16 +503,24 @@ export function evaluateTrafficSignal(
   timeSec: number,
   nightCaution = false
 ): SignalEvaluation {
-  if (nightCaution) {
+  const interList = getCachedSignalIntersections();
+  const inter = interList[interIndex];
+  const shouldSleep = nightCaution && Boolean(inter) && !isMajorSignalIntersection(inter);
+
+  if (shouldSleep && inter) {
     const safeT = Math.max(0, timeSec);
-    const phaseSec = ((safeT % 1.0) + 1.0) % 1.0;
-    const blinkOn = Math.floor(safeT * 2.1) % 2 === 0;
+    const trunkAxis = getIntersectionTrunkAxis(inter);
+    const isTrunk = axis === trunkAxis;
+    // 2.0 秒交互循環：先幹道亮紅燈（0.0~0.9s），熄滅後換支線亮黃燈（1.0~1.9s），以此類推
+    const cycle = ((safeT % 2.0) + 2.0) % 2.0;
+    const trunkRedOn = cycle < 0.9;
+    const branchYellowOn = cycle >= 1.0 && cycle < 1.9;
     return {
-      phaseKind: 'flashing_yellow',
-      phaseSec,
+      phaseKind: isTrunk ? 'flashing_red' : 'flashing_yellow',
+      phaseSec: cycle,
       greenOn: false,
-      yellowOn: blinkOn,
-      redOn: false,
+      yellowOn: isTrunk ? false : branchYellowOn,
+      redOn: isTrunk ? trunkRedOn : false,
       leftArrowOn: false,
       countdownSec: null,
       tileIdx: 0,
@@ -620,6 +707,7 @@ export interface PedestrianSignalEvaluation {
 
 /**
  * Pedestrian signal strictly tracks traffic light phase:
+ * - Sleep mode (flashing_red / flashing_yellow) -> Pedestrian Red flashes ON/OFF
  * - Red traffic light -> Pedestrian Red ON
  * - Green traffic light -> Pedestrian Green ON
  * - Yellow traffic light -> Pedestrian Green blinks on/off until Red starts
@@ -630,8 +718,10 @@ export function evaluatePedestrianSignal(
   },
   timeSec: number
 ): PedestrianSignalEvaluation {
-  if (signal.phaseKind === 'flashing_yellow') {
-    return { redOn: false, greenOn: false, blinking: false };
+  if (signal.phaseKind === 'flashing_yellow' || signal.phaseKind === 'flashing_red') {
+    const safeT = Math.max(0, timeSec);
+    const blinkOn = (((safeT % 1.0) + 1.0) % 1.0) < 0.6;
+    return { redOn: blinkOn, greenOn: false, blinking: true };
   }
   if (signal.redOn) {
     return { redOn: true, greenOn: false, blinking: false };
@@ -1268,13 +1358,23 @@ export interface GrasslandDef {
 
 export const BUDAI_GRASSLANDS: GrasslandDef[] = [
   { id: 'grass_guogou_east', name: '過溝東側草地', cx: 1920, cz: -4140, w: 380, d: 260 },
+  { id: 'grass_guogou_north', name: '過溝北畔綠草地', cx: 1290, cz: -4320, w: 320, d: 110 },
   { id: 'grass_salt_north', name: '洲南鹽場北草地', cx: 880, cz: -1020, w: 280, d: 220 },
+  { id: 'grass_salt_east', name: '鹽田東側大草原', cx: 1320, cz: -1450, w: 320, d: 440 },
   { id: 'grass_daliao_nw', name: '大寮青草坡', cx: 1920, cz: -160, w: 260, d: 240 },
+  { id: 'grass_daliao_north', name: '大寮北野草原', cx: 2920, cz: -410, w: 540, d: 340 },
+  { id: 'grass_daliao_south', name: '貴林南側牧草地', cx: 2920, cz: 320, w: 540, d: 240 },
   { id: 'grass_jingshan_south', name: '景山牧草田園', cx: 3420, cz: -180, w: 380, d: 280 },
+  { id: 'grass_budai_south_park', name: '布袋南郊綠草地', cx: 520, cz: 720, w: 380, d: 240 },
   { id: 'grass_xincen_meadow', name: '新岑綠野草地', cx: 430, cz: 2180, w: 240, d: 240 },
+  { id: 'grass_xincen_east', name: '新岑東野草坡', cx: 740, cz: 2100, w: 300, d: 420 },
+  { id: 'grass_xinwen_south', name: '新塭南畔青草地', cx: 640, cz: 3760, w: 460, d: 420 },
   { id: 'grass_haomeili_east', name: '好美寮濕地草坡', cx: -860, cz: 4220, w: 460, d: 240 },
+  { id: 'grass_bazhang_north', name: '八掌溪北草原坡', cx: 560, cz: 6350, w: 620, d: 680 },
+  { id: 'grass_beimen_north', name: '北門鹽海北草地', cx: -520, cz: 9100, w: 720, d: 540 },
   { id: 'grass_beimen_east', name: '北門濱海牧草地', cx: 580, cz: 11750, w: 460, d: 480 },
   { id: 'grass_beimen_west', name: '北門田園綠地', cx: -920, cz: 10240, w: 320, d: 260 },
+  { id: 'grass_jingzijiao_east', name: '井仔腳南綠草坪', cx: -420, cz: 12550, w: 620, d: 460 },
 ];
 
 export type RoadEdgeHouseKind = 'shophouse' | 'gable' | 'shed' | 'townhouse' | 'sanheyuan' | 'apartment';
@@ -1508,6 +1608,20 @@ export function classifyDrivingSurface(x: number, z: number, y = 0): DrivingSurf
     }
   }
 
+  // Budai pedestrian brick promenades (paved walkway)
+  for (const ps of BUDAI_PEDESTRIAN_STREETS) {
+    const half = ps.width / 2 + 0.4;
+    if (ps.axis === 'ns') {
+      if (Math.abs(x - ps.coord) <= half && z >= ps.min - 1 && z <= ps.max + 1) {
+        return 'asphalt';
+      }
+    } else {
+      if (Math.abs(z - ps.coord) <= half && x >= ps.min - 1 && x <= ps.max + 1) {
+        return 'asphalt';
+      }
+    }
+  }
+
   // Hwy 61 single-lane ground connectors
   for (const conn of HWY61_CONNECTORS) {
     const half = conn.width / 2 + 0.6;
@@ -1531,14 +1645,14 @@ export function classifyDrivingSurface(x: number, z: number, y = 0): DrivingSurf
 }
 
 /**
- * Deterministically aligns roadside shophouses and village houses flush against road/sidewalk edges,
- * facing the street cleanly without overlapping roads, intersections, water, campuses, or landmarks.
+ * Deterministically aligns roadside shophouses and village houses tight against road edges (~0.95m curb setback),
+ * facing the street cleanly without overlapping roads, pedestrian streets, intersections, water, campuses, or landmarks.
  */
-export const ROAD_EDGE_SCOOTER_SETBACK = 1.95;
+export const ROAD_EDGE_SCOOTER_SETBACK = 0.95;
 
 export function resolveRoadEdgeBuildingPlacements(
   existingFootprints: OccupiedFootprint[] = [],
-  maxHouses = 320
+  maxHouses = 380
 ): RoadEdgeBuildingSpec[] {
   const occupied: OccupiedFootprint[] = existingFootprints.map((f) => ({ ...f }));
   const placed: RoadEdgeBuildingSpec[] = [];
@@ -1554,18 +1668,19 @@ export function resolveRoadEdgeBuildingPlacements(
   };
 
   const canPlace = (hx: number, hz: number, hw: number, hd: number): boolean => {
-    const x0 = hx - hw / 2 - 0.8;
-    const x1 = hx + hw / 2 + 0.8;
-    const z0 = hz - hd / 2 - 0.8;
-    const z1 = hz + hd / 2 + 0.8;
+    const x0 = hx - hw / 2 - 0.5;
+    const x1 = hx + hw / 2 + 0.5;
+    const z0 = hz - hd / 2 - 0.5;
+    const z1 = hz + hd / 2 + 0.5;
 
     if (isWaterPure(hx, hz) || isWaterPure(x0, z0) || isWaterPure(x1, z1) || isWaterPure(x0, z1) || isWaterPure(x1, z0)) {
       return false;
     }
     if (z1 > -88 && z0 < -12 && x0 < 2480) return false;
+    if (Math.hypot(hx - -96, hz - 12) < 25) return false;
     if (x1 > HWY61_X - 28 && x0 < HWY61_X + 28) return false;
     for (const conn of HWY61_CONNECTORS) {
-      const ch = conn.width / 2 + 1.2;
+      const ch = conn.width / 2 + 1.0;
       if (conn.axis === 'ns') {
         if (x1 > conn.coord - ch && x0 < conn.coord + ch && z1 > conn.min - 2 && z0 < conn.max + 2) return false;
       } else {
@@ -1574,7 +1689,7 @@ export function resolveRoadEdgeBuildingPlacements(
     }
 
     for (const span of ROAD_SPANS) {
-      const roadHalf = span.width / 2 + 0.6;
+      const roadHalf = span.width / 2 + 0.4;
       if (span.axis === 'ns') {
         if (x1 > span.coord - roadHalf && x0 < span.coord + roadHalf && z1 > span.min - 4 && z0 < span.max + 4) {
           return false;
@@ -1586,11 +1701,19 @@ export function resolveRoadEdgeBuildingPlacements(
       }
     }
     for (const nr of BUDAI_NARROW_ROADS) {
-      const nh = nr.width / 2 + 0.8;
+      const nh = nr.width / 2 + 0.5;
       if (nr.axis === 'ns') {
         if (x1 > nr.coord - nh && x0 < nr.coord + nh && z1 > nr.min - 2 && z0 < nr.max + 2) return false;
       } else {
         if (z1 > nr.coord - nh && z0 < nr.coord + nh && x1 > nr.min - 2 && x0 < nr.max + 2) return false;
+      }
+    }
+    for (const ps of BUDAI_PEDESTRIAN_STREETS) {
+      const ph = ps.width / 2 + 0.6;
+      if (ps.axis === 'ns') {
+        if (x1 > ps.coord - ph && x0 < ps.coord + ph && z1 > ps.min - 2 && z0 < ps.max + 2) return false;
+      } else {
+        if (z1 > ps.coord - ph && z0 < ps.coord + ph && x1 > ps.min - 2 && x0 < ps.max + 2) return false;
       }
     }
     for (const st of BUDAI_SMALL_STREAMS) {
@@ -1616,7 +1739,7 @@ export function resolveRoadEdgeBuildingPlacements(
       }
     }
     for (const fp of occupied) {
-      if (x1 > fp.x - fp.w / 2 - 1.2 && x0 < fp.x + fp.w / 2 + 1.2 && z1 > fp.z - fp.d / 2 - 1.2 && z0 < fp.z + fp.d / 2 + 1.2) {
+      if (x1 > fp.x - fp.w / 2 - 0.7 && x0 < fp.x + fp.w / 2 + 0.7 && z1 > fp.z - fp.d / 2 - 0.7 && z0 < fp.z + fp.d / 2 + 0.7) {
         return false;
       }
     }
@@ -1626,9 +1749,10 @@ export function resolveRoadEdgeBuildingPlacements(
   let idx = 0;
   for (const span of ROAD_SPANS) {
     if (placed.length >= maxHouses) break;
-    const step = 16;
+    const isBudaiCoreRoad = span.coord >= -220 && span.coord <= 1060 && span.min <= 520 && span.max >= -300;
+    const step = isBudaiCoreRoad ? 13.5 : 15.5;
 
-    for (let pos = span.min + 12; pos <= span.max - 12; pos += step) {
+    for (let pos = span.min + 11; pos <= span.max - 11; pos += step) {
       if (placed.length >= maxHouses) break;
       for (const sideSign of [-1, 1] as const) {
         if (placed.length >= maxHouses) break;
@@ -1760,10 +1884,10 @@ export function resolveDenseNeighborhoodBuildings(
   for (const f of existingFootprints) insertGrid(f);
 
   const hasOverlapInGrid = (hx: number, hz: number, hw: number, hd: number): boolean => {
-    const x0 = hx - hw / 2 - 1.3;
-    const x1 = hx + hw / 2 + 1.3;
-    const z0 = hz - hd / 2 - 1.3;
-    const z1 = hz + hd / 2 + 1.3;
+    const x0 = hx - hw / 2 - 0.75;
+    const x1 = hx + hw / 2 + 0.75;
+    const z0 = hz - hd / 2 - 0.75;
+    const z1 = hz + hd / 2 + 0.75;
     const gx0 = Math.floor(x0 / CELL);
     const gx1 = Math.floor(x1 / CELL);
     const gz0 = Math.floor(z0 / CELL);
@@ -1783,10 +1907,10 @@ export function resolveDenseNeighborhoodBuildings(
   };
 
   const canPlace = (hx: number, hz: number, hw: number, hd: number): boolean => {
-    const x0 = hx - hw / 2 - 1.0;
-    const x1 = hx + hw / 2 + 1.0;
-    const z0 = hz - hd / 2 - 1.0;
-    const z1 = hz + hd / 2 + 1.0;
+    const x0 = hx - hw / 2 - 0.85;
+    const x1 = hx + hw / 2 + 0.85;
+    const z0 = hz - hd / 2 - 0.85;
+    const z1 = hz + hd / 2 + 0.85;
 
     if (
       isWaterPure(hx, hz) ||
@@ -1799,7 +1923,7 @@ export function resolveDenseNeighborhoodBuildings(
     }
     // Keep Longgong Creek & starter spawn zone completely open
     if (z1 > -88 && z0 < -12 && x0 < 2480) return false;
-    if (Math.hypot(hx - -96, hz - 12) < 22) return false;
+    if (Math.hypot(hx - -96, hz - 12) < 25) return false;
     // Keep Hwy 61 corridor & interchange ramps clear
     if (x1 > HWY61_X - 30 && x0 < HWY61_X + 30) return false;
     for (const conn of HWY61_CONNECTORS) {
@@ -1819,7 +1943,7 @@ export function resolveDenseNeighborhoodBuildings(
     }
 
     for (const span of ROAD_SPANS) {
-      const roadHalf = span.width / 2 + 0.85;
+      const roadHalf = span.width / 2 + 0.75;
       if (span.axis === 'ns') {
         if (x1 > span.coord - roadHalf && x0 < span.coord + roadHalf && z1 > span.min - 4 && z0 < span.max + 4) {
           return false;
@@ -1831,11 +1955,19 @@ export function resolveDenseNeighborhoodBuildings(
       }
     }
     for (const nr of BUDAI_NARROW_ROADS) {
-      const nh = nr.width / 2 + 0.9;
+      const nh = nr.width / 2 + 0.85;
       if (nr.axis === 'ns') {
         if (x1 > nr.coord - nh && x0 < nr.coord + nh && z1 > nr.min - 2 && z0 < nr.max + 2) return false;
       } else {
         if (z1 > nr.coord - nh && z0 < nr.coord + nh && x1 > nr.min - 2 && x0 < nr.max + 2) return false;
+      }
+    }
+    for (const ps of BUDAI_PEDESTRIAN_STREETS) {
+      const ph = ps.width / 2 + 0.8;
+      if (ps.axis === 'ns') {
+        if (x1 > ps.coord - ph && x0 < ps.coord + ph && z1 > ps.min - 2 && z0 < ps.max + 2) return false;
+      } else {
+        if (z1 > ps.coord - ph && z0 < ps.coord + ph && x1 > ps.min - 2 && x0 < ps.max + 2) return false;
       }
     }
 
@@ -1925,14 +2057,15 @@ export function resolveDenseNeighborhoodBuildings(
     idx++;
   };
 
-  // Pass 1: Dense multi-row roadside ribbons (Row 1..4 behind roads)
+  // Pass 1: Dense multi-row roadside ribbons (Row 1..4 behind roads, tighter in Budai core)
   for (const span of ROAD_SPANS) {
     if (placed.length >= maxHouses) break;
-    const step = 14.0;
+    const isBudaiCoreRoad = span.coord >= -220 && span.coord <= 1060 && span.min <= 520 && span.max >= -300;
+    const step = isBudaiCoreRoad ? 12.4 : 14.0;
     for (const row of [0, 1, 2, 3]) {
-      const lotFront = 11.2 + (row % 2) * 1.6;
-      const lotDepth = 9.8 + (row % 2) * 1.2;
-      const offset = span.width / 2 + ROAD_EDGE_SCOOTER_SETBACK + lotDepth / 2 + row * 15.0;
+      const lotFront = 11.0 + (row % 2) * 1.4;
+      const lotDepth = 9.6 + (row % 2) * 1.1;
+      const offset = span.width / 2 + ROAD_EDGE_SCOOTER_SETBACK + lotDepth / 2 + row * (isBudaiCoreRoad ? 12.8 : 14.8);
 
       for (let pos = span.min + 10; pos <= span.max - 10; pos += step) {
         if (placed.length >= maxHouses) break;
@@ -1969,18 +2102,18 @@ export function resolveDenseNeighborhoodBuildings(
     }
   }
 
-  // Pass 2: Inner-block neighborhood grid fill inside dense downtown, Guogou, Haomeili & Beimen blocks
+  // Pass 2: Dense inner-block neighborhood grid fill inside Budai downtown, Guogou, Haomeili & Beimen blocks
   const blockFillZones: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; stepX: number; stepZ: number; bias: RoadEdgeHouseKind }> = [
-    { minX: -50, maxX: 1030, minZ: 34, maxZ: 465, stepX: 16.5, stepZ: 16.5, bias: 'shophouse' },
-    { minX: 16, maxX: 1020, minZ: -220, maxZ: -115, stepX: 17, stepZ: 17, bias: 'apartment' },
-    { minX: 380, maxX: 1030, minZ: 34, maxZ: 460, stepX: 18, stepZ: 18, bias: 'apartment' },
-    { minX: 920, maxX: 1540, minZ: -4240, maxZ: -3800, stepX: 18, stepZ: 18, bias: 'shophouse' },
-    { minX: 540, maxX: 1030, minZ: -700, maxZ: -310, stepX: 19, stepZ: 19, bias: 'gable' },
-    { minX: 80, maxX: 440, minZ: 1020, maxZ: 3240, stepX: 22, stepZ: 22, bias: 'gable' },
-    { minX: -1650, maxX: -1220, minZ: 4280, maxZ: 4540, stepX: 18, stepZ: 18, bias: 'gable' },
-    { minX: 2040, maxX: 2340, minZ: -640, maxZ: 160, stepX: 21, stepZ: 21, bias: 'gable' },
-    { minX: -1680, maxX: -1080, minZ: 9920, maxZ: 13100, stepX: 22, stepZ: 22, bias: 'townhouse' },
-    { minX: 820, maxX: 1220, minZ: 9880, maxZ: 10680, stepX: 22, stepZ: 22, bias: 'townhouse' },
+    { minX: -50, maxX: 1030, minZ: 34, maxZ: 465, stepX: 13.6, stepZ: 13.6, bias: 'shophouse' },
+    { minX: 16, maxX: 1020, minZ: -225, maxZ: -115, stepX: 14.0, stepZ: 14.0, bias: 'apartment' },
+    { minX: 380, maxX: 1030, minZ: 34, maxZ: 460, stepX: 15.0, stepZ: 15.0, bias: 'apartment' },
+    { minX: 920, maxX: 1540, minZ: -4240, maxZ: -3800, stepX: 16.5, stepZ: 16.5, bias: 'shophouse' },
+    { minX: 540, maxX: 1030, minZ: -700, maxZ: -310, stepX: 17.5, stepZ: 17.5, bias: 'gable' },
+    { minX: 80, maxX: 440, minZ: 1020, maxZ: 3240, stepX: 21, stepZ: 21, bias: 'gable' },
+    { minX: -1650, maxX: -1220, minZ: 4280, maxZ: 4540, stepX: 17, stepZ: 17, bias: 'gable' },
+    { minX: 2040, maxX: 2340, minZ: -640, maxZ: 160, stepX: 20, stepZ: 20, bias: 'gable' },
+    { minX: -1680, maxX: -1080, minZ: 9920, maxZ: 13100, stepX: 21, stepZ: 21, bias: 'townhouse' },
+    { minX: 820, maxX: 1220, minZ: 9880, maxZ: 10680, stepX: 21, stepZ: 21, bias: 'townhouse' },
   ];
   for (const bz of blockFillZones) {
     if (placed.length >= maxHouses) break;
@@ -1988,8 +2121,8 @@ export function resolveDenseNeighborhoodBuildings(
       if (placed.length >= maxHouses) break;
       for (let z = bz.minZ; z <= bz.maxZ; z += bz.stepZ) {
         if (placed.length >= maxHouses) break;
-        const w = 10.6 + (idx % 3) * 1.1;
-        const d = 10.0 + ((idx + 1) % 3) * 1.1;
+        const w = 10.2 + (idx % 3) * 1.0;
+        const d = 9.6 + ((idx + 1) % 3) * 1.0;
         const rotY = ((idx % 4) * Math.PI) / 2;
         tryAdd(x, z, w, d, bz.bias, rotY);
       }
@@ -2207,7 +2340,7 @@ export interface SparseRuralHomesteadSpec {
  */
 export function resolveSparseRuralHomesteads(
   existingFootprints: OccupiedFootprint[] = [],
-  maxHomesteads = 16
+  maxHomesteads = 20
 ): SparseRuralHomesteadSpec[] {
   const occupied: OccupiedFootprint[] = existingFootprints.map((f) => ({ ...f }));
   const placed: SparseRuralHomesteadSpec[] = [];
@@ -2223,37 +2356,37 @@ export function resolveSparseRuralHomesteads(
   }
 
   const candidates: RuralCandidate[] = [
-    // 東側大寮 / 景山曠野農路
-    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 1860, sideSign: 1, name: '布袋東郊磚瓦農舍' },
-    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 2560, sideSign: -1, name: '振寮田野鐵門宅院' },
-    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 3180, sideSign: 1, name: '景山北坡鄉村古厝' },
-    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 2580, sideSign: 1, name: '大寮東段鄉間平房' },
-    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 3020, sideSign: -1, name: '縣道172旁農家庭院' },
-    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 3420, sideSign: 1, name: '景山路口鄉下民宅' },
-    { roadAxis: 'ew', roadCoord: 480, roadWidth: 12, roadName: '布袋南外環路', pos: 1320, sideSign: 1, name: '南外環田邊鐵門老宅' },
-    { roadAxis: 'ew', roadCoord: 480, roadWidth: 12, roadName: '布袋南外環路', pos: 1860, sideSign: -1, name: '大寮南畔紅磚瓦舍' },
+    // 東側大寮 / 景山曠野農路 — 2~3 層台灣鄉間透天厝 + 前院 + 鐵柵欄門口
+    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 1860, sideSign: 1, name: '布袋東郊雙層透天厝' },
+    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 2560, sideSign: -1, name: '振寮鐵柵欄庭院透天' },
+    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 3180, sideSign: 1, name: '景山北坡鄉村透天宅' },
+    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 2580, sideSign: 1, name: '大寮東段雙層透天厝' },
+    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 3020, sideSign: -1, name: '縣道172旁獨棟透天庭院' },
+    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 3420, sideSign: 1, name: '景山路口三層透天民宅' },
+    { roadAxis: 'ew', roadCoord: 480, roadWidth: 12, roadName: '布袋南外環路', pos: 1320, sideSign: 1, name: '南外環田邊鐵門透天' },
+    { roadAxis: 'ew', roadCoord: 480, roadWidth: 12, roadName: '布袋南外環路', pos: 1860, sideSign: -1, name: '大寮南畔紅磚透天宅' },
     // 過溝—鹽田開闊台17線北段
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -3350, sideSign: 1, name: '過溝南郊水產宅院' },
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -2620, sideSign: 1, name: '海風鹽田守望農舍' },
-    { roadAxis: 'ew', roadCoord: -1800, roadWidth: 12, roadName: '漁電共生聯絡道', pos: 1280, sideSign: -1, name: '漁電平原獨棟平房' },
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -1280, sideSign: 1, name: '洲南鹽路旁鄉下古宅' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -3350, sideSign: 1, name: '過溝南郊水產透天院落' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -2620, sideSign: 1, name: '海風鹽田守望透天厝' },
+    { roadAxis: 'ew', roadCoord: -1800, roadWidth: 12, roadName: '漁電共生聯絡道', pos: 1280, sideSign: -1, name: '漁電平原獨棟透天宅' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -1280, sideSign: 1, name: '洲南鹽路旁台式透天厝' },
     // 龍江—新岑—新塭—好美里開闊公路
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 1420, sideSign: 1, name: '永安魚塭路邊農宅' },
-    { roadAxis: 'ew', roadCoord: 2540, roadWidth: 12, roadName: '新岑漁村路', pos: 640, sideSign: -1, name: '新岑平原院落鐵門宅' },
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 3720, sideSign: 1, name: '新塭東側養殖人家' },
-    { roadAxis: 'ew', roadCoord: 4380, roadWidth: 22, roadName: '好美里交流道聯外道', pos: 520, sideSign: -1, name: '好美東郊鄉下平房' },
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 5650, sideSign: 1, name: '八掌溪北岸鄉村宅院' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 1420, sideSign: 1, name: '永安魚塭路邊透天住宅' },
+    { roadAxis: 'ew', roadCoord: 2540, roadWidth: 12, roadName: '新岑漁村路', pos: 640, sideSign: -1, name: '新岑平原院落鐵門透天' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 3720, sideSign: 1, name: '新塭東側養殖人家透天' },
+    { roadAxis: 'ew', roadCoord: 4380, roadWidth: 22, roadName: '好美里交流道聯外道', pos: 520, sideSign: -1, name: '好美東郊鄉下透天厝' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 5650, sideSign: 1, name: '八掌溪北岸庭院透天宅' },
     // 台南北門空曠鄉間路段
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線北門段', pos: 8920, sideSign: 1, name: '北門北郊鐵門磚房' },
-    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線北門段', pos: 11260, sideSign: 1, name: '鹽鄉台17旁鄉村老屋' },
-    { roadAxis: 'ew', roadCoord: 13040, roadWidth: 12, roadName: '井仔腳瓦盤鹽田大道', pos: -420, sideSign: -1, name: '井仔腳東側海風平房' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線北門段', pos: 8920, sideSign: 1, name: '北門北郊鐵柵門透天厝' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線北門段', pos: 11260, sideSign: 1, name: '鹽鄉台17旁二樓半透天' },
+    { roadAxis: 'ew', roadCoord: 13040, roadWidth: 12, roadName: '井仔腳瓦盤鹽田大道', pos: -420, sideSign: -1, name: '井仔腳東側海風透天厝' },
   ];
 
   const isClear = (cx: number, cz: number, tw: number, td: number): boolean => {
-    const x0 = cx - tw / 2 - 1.5;
-    const x1 = cx + tw / 2 + 1.5;
-    const z0 = cz - td / 2 - 1.5;
-    const z1 = cz + td / 2 + 1.5;
+    const x0 = cx - tw / 2 - 1.2;
+    const x1 = cx + tw / 2 + 1.2;
+    const z0 = cz - td / 2 - 1.2;
+    const z1 = cz + td / 2 + 1.2;
 
     if (!isSparseRuralStreetZone(cx, cz)) return false;
     if (isWaterPure(cx, cz) || isWaterPure(x0, z0) || isWaterPure(x1, z1) || isWaterPure(x0, z1) || isWaterPure(x1, z0)) {
@@ -2271,7 +2404,7 @@ export function resolveSparseRuralHomesteads(
       }
     }
     for (const span of ROAD_SPANS) {
-      const roadHalf = span.width / 2 + 1.4;
+      const roadHalf = span.width / 2 + 0.9;
       if (span.axis === 'ns') {
         if (x1 > span.coord - roadHalf && x0 < span.coord + roadHalf && z1 > span.min - 4 && z0 < span.max + 4) return false;
       } else {
@@ -2279,7 +2412,7 @@ export function resolveSparseRuralHomesteads(
       }
     }
     for (const nr of BUDAI_NARROW_ROADS) {
-      const nh = nr.width / 2 + 1.4;
+      const nh = nr.width / 2 + 1.2;
       if (nr.axis === 'ns') {
         if (x1 > nr.coord - nh && x0 < nr.coord + nh && z1 > nr.min - 2 && z0 < nr.max + 2) return false;
       } else {
@@ -2316,11 +2449,11 @@ export function resolveSparseRuralHomesteads(
   candidates.forEach((cand, idx) => {
     if (placed.length >= maxHomesteads) return;
 
-    const frontMargin = 2.6; // roadside shoulder setback before iron gate
-    const yardFront = 15.6 + (idx % 3) * 1.4; // width parallel to road
-    const yardDepth = 8.4 + (idx % 2) * 1.0; // courtyard depth from gate to house front
-    const houseFront = 11.4 + (idx % 2) * 1.4;
-    const houseDepth = 8.2 + (idx % 2) * 0.8;
+    const frontMargin = 1.15; // 鐵柵欄圍牆與門柱緊貼路緣約 1.15m
+    const yardFront = 16.0 + (idx % 3) * 1.4; // width parallel to road
+    const yardDepth = 8.6 + (idx % 2) * 1.0; // courtyard depth from gate to house front
+    const houseFront = 11.8 + (idx % 2) * 1.4;
+    const houseDepth = 8.6 + (idx % 2) * 0.8;
     const totalDepth = yardDepth + houseDepth;
     const totalFront = yardFront;
 
@@ -2379,14 +2512,14 @@ export function resolveSparseRuralHomesteads(
       houseZ,
       houseW,
       houseD,
-      houseH: 5.2 + (idx % 3) * 0.55,
+      houseH: 8.6 + (idx % 3) * 1.65,
       yardX,
       yardZ,
       yardW,
       yardD,
       gateX,
       gateZ,
-      gateWidth: 4.4,
+      gateWidth: 4.8,
       doorSide,
       rotY,
       styleIdx: idx % 6,

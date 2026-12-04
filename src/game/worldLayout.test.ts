@@ -6,11 +6,14 @@ import {
   ANCHOR_WORLD_X,
   ANCHOR_WORLD_Z,
   BUDAI_FISHPONDS,
+  BUDAI_GRASSLANDS,
   BUDAI_LANDMARKS,
   BUDAI_NARROW_ROADS,
   BUDAI_PADDY_FIELDS,
+  BUDAI_PEDESTRIAN_STREETS,
   BUDAI_SCHOOL_CAMPUSES,
   BUDAI_SMALL_STREAMS,
+  classifyDrivingSurface,
   computeHwy61DeckOrRampHeight,
   createInitialMultiplayerState,
   evaluatePedestrianSignal,
@@ -21,12 +24,14 @@ import {
   getInterchangeSignalJunctions,
   getIntersectionAxisSignalMode,
   getIntersectionPedestrianSignals,
+  getIntersectionTrunkAxis,
   getRoadIntersections,
   HWY61_DECK_Y,
   HWY61_INTERCHANGES,
   HWY61_RAMP_WIDTH,
   HWY61_RAMPS,
   HWY61_X,
+  isMajorSignalIntersection,
   isNightTrafficCautionHour,
   isOnFourLaneMedian,
   isWaterPure,
@@ -131,19 +136,19 @@ describe('Road-Edge Building Placement', () => {
     const houses = resolveRoadEdgeBuildingPlacements([], 160);
     assert.ok(houses.length >= 100);
 
-    assert.ok(ROAD_EDGE_SCOOTER_SETBACK >= 1.5 && ROAD_EDGE_SCOOTER_SETBACK <= 2.3);
+    assert.ok(ROAD_EDGE_SCOOTER_SETBACK >= 0.7 && ROAD_EDGE_SCOOTER_SETBACK <= 1.25);
 
     for (const h of houses) {
-      // Must sit close to road edge while reserving a scooter parking space (~1.95m)
+      // Must sit tightly against road edge (~1cm / fingernail width scaled to game meters)
       const nearRoad = ROAD_SPANS.some((span) => {
         if (span.axis === 'ns') {
           const gap = Math.abs(h.x - span.coord) - (span.width / 2 + h.w / 2);
-          return h.z >= span.min && h.z <= span.max && gap >= 1.5 && gap <= 2.4;
+          return h.z >= span.min && h.z <= span.max && gap >= 0.7 && gap <= 1.35;
         }
         const gap = Math.abs(h.z - span.coord) - (span.width / 2 + h.d / 2);
-        return h.x >= span.min && h.x <= span.max && gap >= 1.5 && gap <= 2.4;
+        return h.x >= span.min && h.x <= span.max && gap >= 0.7 && gap <= 1.35;
       });
-      assert.ok(nearRoad, `House at (${h.x}, ${h.z}) is not positioned with scooter space near a road edge`);
+      assert.ok(nearRoad, `House at (${h.x}, ${h.z}) is not positioned tight against a road edge`);
 
       // Must not overlap any school campus
       for (const sc of BUDAI_SCHOOL_CAMPUSES) {
@@ -355,30 +360,63 @@ describe('Traffic Signal Intersections, Hwy 61 Connectors & Streams/Grasslands',
     assert.equal(arrowRedPed.greenOn, false);
   });
 
-  it('switches intersections to flashing yellow caution mode at night and turns pedestrian lights dark', () => {
+  it('keeps major intersections on normal R/Y/G cycle at night while remote intersections alternate flashing red (trunk) and flashing yellow (branch) with flashing-red pedestrian signals', () => {
     assert.equal(isNightTrafficCautionHour(22), true);
     assert.equal(isNightTrafficCautionHour(3.5), true);
     assert.equal(isNightTrafficCautionHour(14), false);
     assert.equal(isNightTrafficCautionHour(18.5), false);
 
-    const flashOn = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 0.1, true);
-    const flashOff = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 0.55, true);
-    assert.equal(flashOn.phaseKind, 'flashing_yellow');
-    assert.equal(flashOn.yellowOn, true);
-    assert.equal(flashOn.greenOn, false);
-    assert.equal(flashOn.redOn, false);
-    assert.equal(flashOn.leftArrowOn, false);
-    assert.equal(flashOn.allowStraight, true);
-    assert.equal(flashOn.allowLeftTurn, true);
+    const all = getAllSignalIntersections();
+    const majorIdx = all.findIndex((inter) => isMajorSignalIntersection(inter));
+    const remoteIdx = all.findIndex((inter) => !isMajorSignalIntersection(inter));
+    assert.ok(majorIdx >= 0, 'expected at least one major intersection');
+    assert.ok(remoteIdx >= 0, 'expected at least one remote/small intersection');
 
-    assert.equal(flashOff.phaseKind, 'flashing_yellow');
-    assert.equal(flashOff.yellowOn, false);
-    assert.equal(flashOff.allowStraight, true);
+    // Major intersection stays on standard 48s R/Y/G cycle even at night
+    const majorNight = evaluateTrafficSignal(majorIdx, 'ns', 'arrow_4_primary', 1.0, true);
+    assert.notEqual(majorNight.phaseKind, 'flashing_yellow');
+    assert.notEqual(majorNight.phaseKind, 'flashing_red');
 
-    const pedNight = evaluatePedestrianSignal(flashOn, 0.1);
-    assert.equal(pedNight.redOn, false);
-    assert.equal(pedNight.greenOn, false);
-    assert.equal(pedNight.blinking, false);
+    // Remote intersection enters alternating 2.0s sleep mode: trunk flashing_red (0..0.9s) -> branch flashing_yellow (1.0..1.9s)
+    const remoteInter = all[remoteIdx];
+    const trunkAxis = getIntersectionTrunkAxis(remoteInter);
+    const branchAxis = trunkAxis === 'ns' ? 'ew' : 'ns';
+
+    const trunkT0 = evaluateTrafficSignal(remoteIdx, trunkAxis, 'standard_3', 0.25, true);
+    const branchT0 = evaluateTrafficSignal(remoteIdx, branchAxis, 'standard_3', 0.25, true);
+    assert.equal(trunkT0.phaseKind, 'flashing_red');
+    assert.equal(trunkT0.redOn, true);
+    assert.equal(trunkT0.yellowOn, false);
+    assert.equal(branchT0.phaseKind, 'flashing_yellow');
+    assert.equal(branchT0.yellowOn, false);
+    assert.equal(branchT0.redOn, false);
+
+    const trunkT1 = evaluateTrafficSignal(remoteIdx, trunkAxis, 'standard_3', 1.25, true);
+    const branchT1 = evaluateTrafficSignal(remoteIdx, branchAxis, 'standard_3', 1.25, true);
+    assert.equal(trunkT1.redOn, false);
+    assert.equal(branchT1.yellowOn, true);
+    assert.equal(branchT1.allowStraight, true);
+
+    // Pedestrian signals in sleep mode flash Red ON/OFF
+    const pedFlashOn = evaluatePedestrianSignal(trunkT0, 0.2);
+    const pedFlashOff = evaluatePedestrianSignal(trunkT0, 0.8);
+    assert.equal(pedFlashOn.redOn, true);
+    assert.equal(pedFlashOn.greenOn, false);
+    assert.equal(pedFlashOn.blinking, true);
+    assert.equal(pedFlashOff.redOn, false);
+    assert.equal(pedFlashOff.greenOn, false);
+    assert.equal(pedFlashOff.blinking, true);
+  });
+
+  it('defines Budai pedestrian streets as paved dry walkways and expands coastal grasslands', () => {
+    assert.ok(BUDAI_PEDESTRIAN_STREETS.length >= 4);
+    assert.ok(BUDAI_GRASSLANDS.length >= 15);
+    for (const ps of BUDAI_PEDESTRIAN_STREETS) {
+      const midX = ps.axis === 'ns' ? ps.coord : (ps.min + ps.max) / 2;
+      const midZ = ps.axis === 'ns' ? (ps.min + ps.max) / 2 : ps.coord;
+      assert.equal(isWaterPure(midX, midZ), false, `pedestrian street ${ps.id} must be on dry land`);
+      assert.equal(classifyDrivingSurface(midX, midZ), 'asphalt');
+    }
   });
 
   it('orients pedestrian signals at intersection corners directly across all 4 zebra crosswalks', () => {

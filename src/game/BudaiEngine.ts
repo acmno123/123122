@@ -72,6 +72,7 @@ import {
   WorldRefs,
 } from './budaiWorld';
 import {
+  BUDAI_PEDESTRIAN_WALK_ROUTES,
   BUDAI_WATERFRONT_WALK_ROUTES,
   DrivingSurfaceKind,
   classifyDrivingSurface,
@@ -119,11 +120,13 @@ import {
   createSmokeParticleTexture,
 } from './textures';
 import {
+  DAY_HOURS_PER_SEC,
   RainSystem,
   SkyFrame,
   WEATHER_LABEL,
   WeatherDirector,
   createSkyFrame,
+  formatTimePhaseLabel,
   hourForPreset,
   presetForHour,
   sampleSky,
@@ -178,6 +181,7 @@ import {
   GovernorHysteresisState,
   IdleAnimationManager,
   MissionCutscenePreset,
+  ObbOverlapResult,
   PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
   PedestrianIdleActivity,
   PedestrianReactionKind,
@@ -187,6 +191,8 @@ import {
   WANTED_COOLDOWN_MAX_SEC,
   WEAPON_CATALOG,
   buildMissionCutscenePreset,
+  checkVehicleObbOverlap,
+  checkVehicleObbVsAabb,
   TrafficObstacleProbe,
   TrafficSpawnOccupiedVehicle,
   computeCrashDamageAndExplosion,
@@ -207,6 +213,7 @@ import {
   findSafeTrafficRespawnAlongCoord,
   generateRepeatableJob,
   getHornReactionRangeMeters,
+  getVehicleHalfExtents,
   getVehiclePhysicsProfile,
   pickChiayiHornReactionLine,
   resolveMissionTaskConfig,
@@ -218,14 +225,14 @@ import {
 const BudaiCoastalShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uContrast: { value: 1.08 },
-    uSaturation: { value: 1.14 },
-    uWarmth: { value: 0.045 },
-    uVignette: { value: 0.36 },
+    uContrast: { value: 1.11 },
+    uSaturation: { value: 1.16 },
+    uWarmth: { value: 0.048 },
+    uVignette: { value: 0.34 },
     uSlipBlur: { value: 0.0 },
     uSlipTime: { value: 0.0 },
     uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
-    uSharpen: { value: 0.42 },
+    uSharpen: { value: 0.48 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -388,6 +395,24 @@ interface VehicleEntity {
   aiLanes?: 2 | 4;
   aiBraking?: boolean;
   aiTurnCooldown?: number;
+  aiTurnArc?: {
+    fromX: number;
+    fromZ: number;
+    ctrlX: number;
+    ctrlZ: number;
+    toX: number;
+    toZ: number;
+    nextAxis: 'x' | 'z';
+    nextDir: 1 | -1;
+    nextBaseRoute: number;
+    nextRouteMin: number;
+    nextRouteMax: number;
+    nextLanes: 2 | 4;
+    nextLaneCoord: number;
+    t: number;
+    arcLen: number;
+    steerAngle: number;
+  };
   occupiedByPlayer: boolean;
   driverRemoved: boolean;
   isParkedLocked?: boolean;
@@ -863,8 +888,6 @@ const PARTICLE_POOL_SIZE = 256;
 const BULLET_POOL_SIZE = 64;
 const STREET_LIGHT_POOL_SIZE = 6;
 
-// 真實 1 分鐘 = 遊戲 1 小時（約 24 分鐘一天）
-const DAY_HOURS_PER_SEC = 1 / 60;
 // 自適應解析度下限：畫質幾乎無感，但能保住 60FPS
 const MIN_RENDER_SCALE = 0.7;
 // 目標畫面間隔：固定 60FPS 節奏（高刷新螢幕會略過多餘的幀）
@@ -912,7 +935,7 @@ export class BudaiEngine {
   private pmremGenerator!: THREE.PMREMGenerator;
   private currentEnvMap: THREE.Texture | null = null;
   private skyDome!: THREE.Mesh;
-  private skyDomeMat!: THREE.MeshBasicMaterial;
+  private skyDomeMat!: THREE.ShaderMaterial;
   private currentSkyTex: THREE.Texture | null = null;
 
   private composer: EffectComposer | null = null;
@@ -1017,6 +1040,8 @@ export class BudaiEngine {
   private bloomEnabled = false;
   private timeOfDay: TimeOfDay = 'sunset';
   private worldHour = 18;
+  private autoTimeCycle = true;
+  private timeCycleSpeed = 1;
   private skyFrame: SkyFrame = createSkyFrame();
   private weather = new WeatherDirector();
   private rain!: RainSystem;
@@ -1282,6 +1307,7 @@ export class BudaiEngine {
   private readonly scratchTrafficOccupied: TrafficSpawnOccupiedVehicle[] = [];
   private readonly scratchKeepMpIds = new Set<string>();
   private readonly scratchRemoveMpIds: string[] = [];
+  private readonly scratchObbHit: ObbOverlapResult = { hit: false, nx: 0, nz: 0, overlap: 0 };
   private stageTrafficMs = 0;
   private stagePedsMs = 0;
   private stageStreamerMs = 0;
@@ -1411,13 +1437,111 @@ export class BudaiEngine {
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.pmremGenerator.compileEquirectangularShader();
 
-    this.skyDomeMat = new THREE.MeshBasicMaterial({
+    this.skyDomeMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       fog: false,
       depthWrite: false,
-      transparent: true,
+      uniforms: {
+        uZenithColor: { value: new THREE.Color(0x1e3557) },
+        uHorizonColor: { value: new THREE.Color(0xf0ab76) },
+        uGroundColor: { value: new THREE.Color(0x24262c) },
+        uSunDir: { value: new THREE.Vector3(-140, 48, 80).normalize() },
+        uSunColor: { value: new THREE.Color(0xffb56b) },
+        uSunElevation: { value: 0.25 },
+        uStarIntensity: { value: 0.08 },
+        uCloudDesat: { value: 0 },
+        uFlash: { value: 0 },
+        uTime: { value: 0 },
+      },
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenithColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uGroundColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunElevation;
+        uniform float uStarIntensity;
+        uniform float uCloudDesat;
+        uniform float uFlash;
+        uniform float uTime;
+        varying vec3 vWorldDir;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(234.34, 435.345));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise2(p);
+            p *= 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float y = dir.y;
+          float above = clamp(y, 0.0, 1.0);
+          float below = clamp(-y * 3.0, 0.0, 1.0);
+
+          vec3 sky = mix(uHorizonColor, uZenithColor, pow(above, 0.56));
+          sky = mix(sky, uGroundColor, below);
+
+          float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
+          float horizonGlow = pow(1.0 - above, 3.2) * pow(sunCos, 2.2) * (1.0 - uCloudDesat * 0.65);
+          float corona = pow(sunCos, 18.0) * 0.42 * (1.0 - uCloudDesat * 0.72);
+          float disc = smoothstep(0.9982, 0.9994, sunCos) * (1.0 - uCloudDesat * 0.85);
+          sky += uSunColor * (horizonGlow * 0.55 + corona + disc * 1.35);
+
+          if (y > 0.02) {
+            vec2 uv = dir.xz / (y + 0.24) * 1.15 + vec2(uTime * 0.008, uTime * 0.003);
+            float n = fbm(uv);
+            float cloudDensity = mix(0.46, 0.78, uCloudDesat);
+            float cloudMask = smoothstep(0.56 - uCloudDesat * 0.26, 0.84, n) * smoothstep(0.02, 0.26, y);
+            vec3 cloudTint = mix(uHorizonColor * 0.7 + vec3(0.28), uZenithColor * 0.85 + uSunColor * 0.28, 0.45);
+            cloudTint = mix(cloudTint, vec3(0.42, 0.46, 0.52), uCloudDesat * 0.65);
+            sky = mix(sky, cloudTint, cloudMask * cloudDensity);
+          }
+
+          if (uStarIntensity > 0.01 && y > 0.08) {
+            vec2 starUv = floor(vec2(atan(dir.z, dir.x), asin(clamp(dir.y, -1.0, 1.0))) * vec2(160.0, 95.0));
+            float h = hash21(starUv);
+            if (h > 0.9945) {
+              float twinkle = 0.55 + 0.45 * sin(uTime * 2.2 + h * 120.0);
+              float elevFade = smoothstep(0.08, 0.38, y);
+              sky += vec3(0.88, 0.93, 1.0) * uStarIntensity * twinkle * elevFade * 0.95;
+            }
+          }
+
+          sky += vec3(0.85, 0.9, 1.0) * (uFlash * 0.35);
+          gl_FragColor = vec4(sky, 1.0);
+        }
+      `,
     });
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(720, 24, 12), this.skyDomeMat);
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(720, 32, 16), this.skyDomeMat);
     this.scene.add(this.skyDome);
 
     this.hemiLight = new THREE.HemisphereLight(0x9ac8eb, 0x3b352c, 0.82);
@@ -2166,6 +2290,7 @@ export class BudaiEngine {
       [-1500, 11912, -1440, 11912],
       [2172, -28, 2172, 68],
       ...BUDAI_WATERFRONT_WALK_ROUTES,
+      ...BUDAI_PEDESTRIAN_WALK_ROUTES,
     ];
     const shirts = ['#0369a1', '#be123c', '#0f766e', '#b45309', '#475569', '#15803d', '#ca8a04'];
     const skins = ['#e5b699', '#d89f7c', '#ecc6ae', '#d49d79'];
@@ -3755,6 +3880,32 @@ export class BudaiEngine {
     }
   }
 
+  public setAutoTimeCycle(enabled: boolean): void {
+    this.autoTimeCycle = enabled;
+    this.showToast(
+      enabled
+        ? `日夜自動循環已啟用（24 分鐘一輪 · ${this.timeCycleSpeed}x）`
+        : '日夜自動循環已暫停（手動定格目前光影）'
+    );
+    this.pushHudSnapshot();
+  }
+
+  public setTimeCycleSpeed(speed: number): void {
+    const clamped = Math.max(0.25, Math.min(120, speed));
+    this.timeCycleSpeed = clamped;
+    this.autoTimeCycle = true;
+    this.showToast(`時間推進倍率：${clamped}x${clamped === 1 ? '（真實 24 分鐘 = 24 小時）' : ''}`);
+    this.pushHudSnapshot();
+  }
+
+  public setWorldHour(hour: number): void {
+    const normalized = ((hour % 24) + 24) % 24;
+    this.hourTarget = null;
+    this.worldHour = normalized;
+    this.syncDayPhase(false, 0);
+    this.pushHudSnapshot();
+  }
+
   /** 切換動態天氣（晴朗 → 多雲時陰 → 雷陣雨 → 霧霾 → 晴朗，平滑漸變過場） */
   public cycleWeather(): WeatherState {
     const i = WEATHER_ORDER.indexOf(this.weather.state);
@@ -3800,8 +3951,7 @@ export class BudaiEngine {
       }
     }
 
-    this.scene.environmentIntensity = this.envFade;
-    this.skyDomeMat.opacity = this.envFade;
+    this.scene.environmentIntensity = 0.6 + 0.4 * this.envFade;
 
     sampleSky(this.skyFrame, this.worldHour, this.weather.levels, this.weather.flash);
     this.applySkyFrame();
@@ -3816,8 +3966,6 @@ export class BudaiEngine {
     this.scene.environment = this.currentEnvMap;
     this.currentSkyTex?.dispose();
     this.currentSkyTex = skyTex;
-    this.skyDomeMat.map = skyTex;
-    this.skyDomeMat.needsUpdate = true;
     this.envBucket = tod;
     this.envCooldown = 2.5;
   }
@@ -3826,6 +3974,10 @@ export class BudaiEngine {
     const f = this.skyFrame;
     this.sunLight.color.copy(f.sunColor);
     this.sunLight.intensity = f.sunIntensity;
+    const refX = this.currentVehicle ? this.currentVehicle.x : this.playerX;
+    const refZ = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
+    this.sunLight.position.set(refX + f.sunPos.x, f.sunPos.y, refZ + f.sunPos.z);
+
     if (this.rimLight) {
       this.rimLight.color.copy(f.hemiSky).lerp(f.waterShallow, 0.38);
       this.rimLight.intensity =
@@ -3835,6 +3987,10 @@ export class BudaiEngine {
     this.hemiLight.groundColor.copy(f.hemiGround);
     this.hemiLight.intensity = f.hemiIntensity;
 
+    const aaaCfg = getAaaQualityConfig(this.aaaPreset, this.isSoftwareGl);
+    const baseExposure = this.platform === 'desktop' ? aaaCfg.toneMappingExposure : 1.08;
+    this.renderer.toneMappingExposure = Number((baseExposure * f.exposureScale).toFixed(3));
+
     if (!(this.scene.background instanceof THREE.Color)) {
       this.scene.background = new THREE.Color();
     }
@@ -3843,7 +3999,21 @@ export class BudaiEngine {
     fog.color.copy(f.fogColor);
     const farCompensation = this.platform === 'mobile' ? 1.3 : this.platform === 'tablet' ? 1.15 : 1.02;
     fog.density = f.fogDensity * farCompensation;
-    this.skyDomeMat.color.copy(f.domeTint);
+
+    const skyUniforms = this.skyDomeMat.uniforms;
+    skyUniforms.uZenithColor.value.copy(f.skyZenith);
+    skyUniforms.uHorizonColor.value.copy(f.skyHorizon);
+    skyUniforms.uGroundColor.value.copy(f.skyGround);
+    skyUniforms.uSunDir.value.copy(f.sunPos).normalize();
+    skyUniforms.uSunColor.value.copy(f.sunColor);
+    skyUniforms.uSunElevation.value = f.sunElevation;
+    skyUniforms.uStarIntensity.value = f.starIntensity;
+    skyUniforms.uCloudDesat.value = Math.min(
+      1,
+      0.45 * this.weather.levels.cloud + 0.55 * this.weather.levels.storm + 0.35 * this.weather.levels.haze
+    );
+    skyUniforms.uFlash.value = this.weather.flash;
+    skyUniforms.uTime.value = this.engineElapsedSec;
 
     this.world.waterMaterial.color.copy(f.waterBase);
     this.world.waterUniforms.uSunDir.value.copy(f.sunPos).normalize();
@@ -3934,13 +4104,16 @@ export class BudaiEngine {
     this.cameraMode = order[(order.indexOf(this.cameraMode) + 1) % order.length];
     const labels: Record<CameraMode, string> = {
       chase: '第三人稱追焦視角',
-      cockpit: '第一人稱駕駛艙視角',
+      cockpit: this.currentVehicle ? '第一人稱駕駛艙視角' : '第一人稱視角',
       hood: '車頭極速視角',
       cinematic: '電影遠景視角',
     };
-    const inCockpit = Boolean(this.currentVehicle && this.cameraMode === 'cockpit');
-    this.playerVisual.head.visible = !inCockpit;
-    this.playerVisual.root.visible = !inCockpit;
+    const inFirstPerson = this.cameraMode === 'cockpit';
+    this.playerVisual.head.visible = !inFirstPerson;
+    this.playerVisual.root.visible = !inFirstPerson;
+    if (!inFirstPerson && this.camPitchOffset < 0.08) {
+      this.camPitchOffset = 0.14;
+    }
     this.showToast(`攝影機：${labels[this.cameraMode]}`);
     this.pushHudSnapshot();
   }
@@ -5013,7 +5186,8 @@ export class BudaiEngine {
     } else {
       this.freeCamYaw -= dx * 0.0055;
     }
-    this.camPitchOffset = THREE.MathUtils.clamp(this.camPitchOffset + dy * 0.004, 0.08, 0.72);
+    const minPitch = this.cameraMode === 'cockpit' ? -0.45 : 0.08;
+    this.camPitchOffset = THREE.MathUtils.clamp(this.camPitchOffset + dy * 0.004, minPitch, 0.72);
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -5187,8 +5361,9 @@ export class BudaiEngine {
         } else {
           this.worldHour += Math.sign(diff) * step;
         }
+      } else if (this.autoTimeCycle) {
+        this.worldHour = (this.worldHour + dt * DAY_HOURS_PER_SEC * this.timeCycleSpeed + 24) % 24;
       }
-      this.worldHour = (this.worldHour + dt * DAY_HOURS_PER_SEC + 24) % 24;
     }
     this.signalTime += dt;
     const nightCaution =
@@ -5680,6 +5855,8 @@ export class BudaiEngine {
             engineBrakeLoad: this.currentVehicleEngineBrakeLoad,
             startupRpm: this.currentVehicleStartupRpm,
             startupCranking: this.currentVehicleStartupCranking,
+            isShifting: this.currentVehicleShifting,
+            surface: this.currentSurfaceType,
           }
         : undefined
     );
@@ -6460,9 +6637,12 @@ export class BudaiEngine {
         this.playerX = THREE.MathUtils.clamp(nx, WORLD_BOUNDS.minX + 40, WORLD_BOUNDS.maxX - 40);
         this.playerZ = THREE.MathUtils.clamp(nz, WORLD_BOUNDS.minZ + 40, WORLD_BOUNDS.maxZ - 40);
       }
-      this.playerYaw = worldMoveYaw;
+      this.playerYaw = this.cameraMode === 'cockpit' ? this.freeCamYaw : worldMoveYaw;
       this.walkAnimTime += dt * (sprint ? 12.5 : 8.2);
     } else {
+      if (this.cameraMode === 'cockpit') {
+        this.playerYaw = this.freeCamYaw;
+      }
       this.walkAnimTime += dt * 1.4;
     }
 
@@ -6477,11 +6657,13 @@ export class BudaiEngine {
       this.playerVy = 0;
     }
 
-    this.playerVisual.root.visible = true;
+    const inFootFp = this.cameraMode === 'cockpit';
+    this.playerVisual.head.visible = !inFootFp;
+    this.playerVisual.root.visible = !inFootFp;
     this.playerVisual.root.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerVisual.root.rotation.y = this.playerYaw;
     if (this.playerVisual.contactShadow) {
-      this.playerVisual.contactShadow.visible = true;
+      this.playerVisual.contactShadow.visible = !inFootFp;
     }
 
     this.lastAnimState = inputLen > 0.08 ? (sprint ? 'run' : 'walk') : 'idle';
@@ -6753,6 +6935,7 @@ export class BudaiEngine {
       this.nitro = Math.min(100, this.nitro + 9 * v.nitroRegenMult * dt);
     }
 
+    const prevSpeedForPitch = v.speed;
     const useManualGearCap =
       this.transmissionMode === 'manual' && v.kind !== 'boat' && v.kind !== 'scooter';
     const overallTopSpeed = v.maxSpeed * tireState.topSpeedFactor * boostMult * damageFactor;
@@ -6804,14 +6987,20 @@ export class BudaiEngine {
       useManualGearCap ? Math.max(gearMaxSpeed, v.speed) : overallTopSpeed
     );
 
-    v.steerAngle = THREE.MathUtils.damp(v.steerAngle, steerInput * 0.48, 12 * steerResp, dt);
-    const speedFactor = THREE.MathUtils.clamp(Math.abs(v.speed) / 9, 0.18, 1.0);
+    const longAccelGs = THREE.MathUtils.clamp((v.speed - prevSpeedForPitch) / Math.max(0.008, dt) / 18, -1.0, 1.0);
+
+    // 速度感應漸進式轉向曲線：低速靈活調頭、高速沉穩可控，兼顧過彎貼地手感
+    const absSpeedNow = Math.abs(v.speed);
+    const highSpeedSteerDamp = v.kind === 'scooter' ? 0.52 + 0.48 * Math.exp(-absSpeedNow / 34) : 0.42 + 0.58 * Math.exp(-absSpeedNow / 42);
+    const progressiveSteer = steerInput * highSpeedSteerDamp;
+    v.steerAngle = THREE.MathUtils.damp(v.steerAngle, progressiveSteer * 0.48, 12 * steerResp, dt);
+    const speedFactor = THREE.MathUtils.clamp(absSpeedNow / 8.5, 0.18, 1.0);
     const dirSign = v.speed >= -0.2 ? 1 : -1;
     const driftBoost = handbrake ? 1.48 : 1.0;
     const gripTurnScale = 0.68 + Math.min(1.15, tireState.effectiveGrip * gripMult) * 0.32;
-    if (Math.abs(v.speed) > 0.5) {
+    if (absSpeedNow > 0.5) {
       v.yaw +=
-        steerInput *
+        progressiveSteer *
         v.turnSpeed *
         steerResp *
         speedFactor *
@@ -6822,9 +7011,9 @@ export class BudaiEngine {
     }
 
     // Surface + weather lateral slip angle: sand / wet asphalt induces noticeable rear drift
-    const speedNorm = THREE.MathUtils.clamp(Math.abs(v.speed) / 28, 0, 1);
+    const speedNorm = THREE.MathUtils.clamp(absSpeedNow / 28, 0, 1);
     const targetDrift =
-      Math.abs(v.speed) > 6.5 && Math.abs(steerInput) > 0.1
+      absSpeedNow > 6.5 && Math.abs(steerInput) > 0.1
         ? steerInput *
           (1 - Math.min(0.98, tireState.effectiveGrip)) *
           wetSlip *
@@ -6842,7 +7031,7 @@ export class BudaiEngine {
     const nextZ = v.z + Math.cos(moveYaw) * v.speed * dt;
 
     if (v.kind === 'boat') {
-      if (this.collidesWithBuildings(nextX, nextZ, v.radius, v.y)) {
+      if (this.collidesVehicleObbWithBuildings(nextX, nextZ, moveYaw, v.kind, v.y)) {
         const impact = Math.abs(v.speed);
         if (impact > 8) {
           this.shakeIntensity = Math.min(0.85, impact / 28);
@@ -6864,8 +7053,11 @@ export class BudaiEngine {
       v.vy = 0;
       this.airborneTime = 0;
     } else {
-      if (this.collidesWithBuildings(nextX, nextZ, v.radius, v.y)) {
+      if (this.collidesVehicleObbWithBuildings(nextX, nextZ, moveYaw, v.kind, v.y)) {
         const impact = Math.abs(v.speed);
+        // 允許沿單軸貼牆滑行，避免輕微擦牆卡死
+        const slideXFree = !this.collidesVehicleObbWithBuildings(nextX, v.z, moveYaw, v.kind, v.y) && !this.world.isWaterAt(nextX, v.z);
+        const slideZFree = !this.collidesVehicleObbWithBuildings(v.x, nextZ, moveYaw, v.kind, v.y) && !this.world.isWaterAt(v.x, nextZ);
         if (impact > 9) {
           this.shakeIntensity = Math.min(1.2, impact / 24);
           this.hitstopTimer = 0.04;
@@ -6883,8 +7075,16 @@ export class BudaiEngine {
             if (v.exploded) return 0;
           }
         }
-        v.speed = -v.speed * 0.35;
-      } else if (v.y < 0.8 && isOnFourLaneMedian(nextX, nextZ, v.radius * 0.35)) {
+        if (slideXFree && Math.abs(nextX - v.x) > 0.01) {
+          v.x = THREE.MathUtils.clamp(nextX, WORLD_BOUNDS.minX + 40, WORLD_BOUNDS.maxX - 40);
+          v.speed *= 0.72;
+        } else if (slideZFree && Math.abs(nextZ - v.z) > 0.01) {
+          v.z = THREE.MathUtils.clamp(nextZ, WORLD_BOUNDS.minZ + 40, WORLD_BOUNDS.maxZ - 40);
+          v.speed *= 0.72;
+        } else {
+          v.speed = -v.speed * 0.35;
+        }
+      } else if (v.y < 0.8 && isOnFourLaneMedian(nextX, nextZ, 0.55)) {
         // Raised central median curb deflection / bump on 4-lane roads
         if (Math.abs(v.speed) > 20) {
           // High-speed hop over median with slight curb kick
@@ -6993,7 +7193,7 @@ export class BudaiEngine {
       v.visual.bodyPivot.rotation.z,
       steerInput *
         (Math.abs(v.speed) / v.maxSpeed) *
-        (v.kind === 'scooter' ? 0.22 : v.kind === 'boat' ? 0.16 : 0.065) *
+        (v.kind === 'scooter' ? 0.22 : v.kind === 'boat' ? 0.16 : 0.068) *
         rollScale +
         damageTilt +
         startupEnv.torqueRollKick,
@@ -7008,14 +7208,11 @@ export class BudaiEngine {
           : brake
             ? 0.035
             : 0
-        : effectiveThrottle
-          ? -0.025
-          : brake
-            ? 0.04
-            : 0) +
+        : -longAccelGs * 0.036 +
+          (effectiveThrottle ? -0.012 : brake ? 0.018 : 0)) +
         rpmState.shiftPitchImpulse) *
         pitchScale,
-      10,
+      11,
       dt
     );
 
@@ -7240,7 +7437,23 @@ export class BudaiEngine {
         }
         if (this.currentVehicle) {
           const cv = this.currentVehicle;
-          if (Math.hypot(cv.x - rb.x, cv.z - rb.z) < cv.radius + rb.radius && Math.abs(cv.y - rb.group.position.y) < 3.0) {
+          const cvExt = getVehicleHalfExtents(cv.kind);
+          const rbHit = checkVehicleObbOverlap(
+            cv.x,
+            cv.z,
+            cv.yaw,
+            cvExt.halfW,
+            cvExt.halfL,
+            rb.x,
+            rb.z,
+            rb.group.rotation.y,
+            3.65,
+            0.55,
+            this.scratchObbHit
+          );
+          if (rbHit.hit && Math.abs(cv.y - rb.group.position.y) < 3.0) {
+            cv.x += rbHit.nx * rbHit.overlap * 0.85;
+            cv.z += rbHit.nz * rbHit.overlap * 0.85;
             const impact = Math.abs(cv.speed);
             if (impact > 6) {
               this.audio.playImpact(Math.min(1, impact / 24));
@@ -7480,13 +7693,57 @@ export class BudaiEngine {
 
           const dx = goalX - v.x;
           const dz = goalZ - v.z;
-          const targetYaw = Math.atan2(dx, dz);
+          let targetYaw = Math.atan2(dx, dz);
+
+          // 雙前瞻障礙感測（提前繞過建築牆角、護欄與水域，避免警車卡牆）
+          const probeDistNear = 7.5;
+          const probeDistFar = 13.5;
+          const fX = v.x + Math.sin(v.yaw) * probeDistNear;
+          const fZ = v.z + Math.cos(v.yaw) * probeDistNear;
+          const fBlocked =
+            this.collidesVehicleObbWithBuildings(fX, fZ, v.yaw, v.kind, v.y) ||
+            this.world.isWaterAt(fX, fZ);
+          if (fBlocked) {
+            const leftYaw = v.yaw - 0.52;
+            const rightYaw = v.yaw + 0.52;
+            const lx1 = v.x + Math.sin(leftYaw) * probeDistNear;
+            const lz1 = v.z + Math.cos(leftYaw) * probeDistNear;
+            const lx2 = v.x + Math.sin(leftYaw) * probeDistFar;
+            const lz2 = v.z + Math.cos(leftYaw) * probeDistFar;
+            const rx1 = v.x + Math.sin(rightYaw) * probeDistNear;
+            const rz1 = v.z + Math.cos(rightYaw) * probeDistNear;
+            const rx2 = v.x + Math.sin(rightYaw) * probeDistFar;
+            const rz2 = v.z + Math.cos(rightYaw) * probeDistFar;
+            const leftBlocked =
+              this.collidesVehicleObbWithBuildings(lx1, lz1, leftYaw, v.kind, v.y) ||
+              this.collidesVehicleObbWithBuildings(lx2, lz2, leftYaw, v.kind, v.y) ||
+              this.world.isWaterAt(lx1, lz1);
+            const rightBlocked =
+              this.collidesVehicleObbWithBuildings(rx1, rz1, rightYaw, v.kind, v.y) ||
+              this.collidesVehicleObbWithBuildings(rx2, rz2, rightYaw, v.kind, v.y) ||
+              this.world.isWaterAt(rx1, rz1);
+            if (!leftBlocked && rightBlocked) {
+              targetYaw = v.yaw - 0.85;
+            } else if (!rightBlocked && leftBlocked) {
+              targetYaw = v.yaw + 0.85;
+            } else {
+              targetYaw = v.yaw + (v.id % 2 === 0 ? 1.15 : -1.15);
+            }
+            targetCruiseSpeed = Math.min(targetCruiseSpeed, 14.5);
+          }
+
           let diff = targetYaw - v.yaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
 
-          v.yaw += THREE.MathUtils.clamp(diff, -2.4 * wantedPlan.pursuitAggression * dt, 2.4 * wantedPlan.pursuitAggression * dt);
-          v.speed = THREE.MathUtils.damp(v.speed, targetCruiseSpeed, 3, dt);
+          const yawStep = THREE.MathUtils.clamp(
+            diff,
+            -2.65 * wantedPlan.pursuitAggression * dt,
+            2.65 * wantedPlan.pursuitAggression * dt
+          );
+          v.yaw += yawStep;
+          v.steerAngle = THREE.MathUtils.clamp(diff * 0.45, -0.45, 0.45);
+          v.speed = THREE.MathUtils.damp(v.speed, targetCruiseSpeed, 3.2, dt);
 
           const svx = Math.sin(v.yaw) * v.speed;
           const svz = Math.cos(v.yaw) * v.speed;
@@ -7500,12 +7757,14 @@ export class BudaiEngine {
 
           const nx = v.x + svx * dt;
           const nz = v.z + svz * dt;
-          if (!this.collidesWithBuildings(nx, nz, v.radius, v.y) && !this.world.isWaterAt(nx, nz)) {
+          if (!this.collidesVehicleObbWithBuildings(nx, nz, v.yaw, v.kind, v.y) && !this.world.isWaterAt(nx, nz)) {
             v.x = nx;
             v.z = nz;
             this.world.checkVehicleKnockdown(v.x, v.y, v.z, v.radius, svx, svz);
           } else {
-            v.yaw += 1.45 * dt;
+            // 若仍遇阻，沿開放側平滑倒退轉向脫困
+            v.yaw += (v.id % 2 === 0 ? 1.75 : -1.75) * dt;
+            v.speed = Math.max(4, v.speed * 0.72);
           }
         }
       } else if (!v.isParkedLocked && !v.driverRemoved) {
@@ -7514,28 +7773,144 @@ export class BudaiEngine {
         const laneHalf = isHwy61 ? 7.0 : Math.abs(v.aiLaneCoord - v.aiBaseRoute);
         v.aiTurnCooldown = Math.max(0, (v.aiTurnCooldown ?? 0) - dt);
 
-        // Taiwan 48-second traffic signal compliance, night flashing yellow caution, & intersection turning
         let signalSpeedLimit = cruiseSpeed;
         let turnedAtSignal = false;
+        if (v.aiTurnArc) {
+          const arc = v.aiTurnArc;
+          const cornerSpeed = Math.max(6.2, Math.min(cruiseSpeed * 0.72, 11.5));
+          v.speed = THREE.MathUtils.damp(v.speed, cornerSpeed, 4.0, dt);
+          arc.t = Math.min(1, arc.t + (v.speed * dt) / Math.max(5.0, arc.arcLen));
+          const u = 1 - arc.t;
+          const bx = u * u * arc.fromX + 2 * u * arc.t * arc.ctrlX + arc.t * arc.t * arc.toX;
+          const bz = u * u * arc.fromZ + 2 * u * arc.t * arc.ctrlZ + arc.t * arc.t * arc.toZ;
+          const dxdt = 2 * u * (arc.ctrlX - arc.fromX) + 2 * arc.t * (arc.toX - arc.ctrlX);
+          const dzdt = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * u * arc.t * (arc.toZ - arc.ctrlZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ) - 2 * u * arc.t * (arc.toZ - arc.ctrlZ);
+          void dzdt;
+          const tanZ = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ);
+          v.x = bx;
+          v.z = bz;
+          if (Math.hypot(dxdt, tanZ) > 0.05) {
+            v.yaw = Math.atan2(dxdt, tanZ);
+          }
+          v.steerAngle = arc.steerAngle * Math.sin(arc.t * Math.PI);
+          v.aiBraking = false;
+          if (arc.t >= 1) {
+            v.aiAxis = arc.nextAxis;
+            v.aiDir = arc.nextDir;
+            v.aiBaseRoute = arc.nextBaseRoute;
+            v.aiRouteMin = arc.nextRouteMin;
+            v.aiRouteMax = arc.nextRouteMax;
+            v.aiLanes = arc.nextLanes;
+            v.aiLaneOffset = 0;
+            v.aiLaneCoord = arc.nextLaneCoord;
+            v.x = arc.toX;
+            v.z = arc.toZ;
+            v.yaw =
+              arc.nextAxis === 'z'
+                ? arc.nextDir > 0
+                  ? 0
+                  : Math.PI
+                : arc.nextDir > 0
+                  ? Math.PI / 2
+                  : -Math.PI / 2;
+            v.steerAngle = 0;
+            v.aiTurnArc = undefined;
+          }
+          turnedAtSignal = true;
+        }
+
+        // Taiwan 48-second traffic signal compliance, night sleep mode (trunk flashing red -> branch flashing yellow), & smooth corner turning
         const nightCaution =
           this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
-        if (!isHwy61 && v.y < 3.0) {
+        const startSmoothTurn = (
+          crossSpan: (typeof ROAD_SPANS)[number],
+          interX: number,
+          interZ: number,
+          fromAxis: 'x' | 'z',
+          nextDir: 1 | -1
+        ) => {
+          const nextAxis: 'x' | 'z' = fromAxis === 'z' ? 'x' : 'z';
+          const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
+          const nextLaneCoord =
+            nextAxis === 'x' ? crossSpan.coord + nextDir * nextLane : crossSpan.coord - nextDir * nextLane;
+          let ctrlX = v.x;
+          let ctrlZ = v.z;
+          let toX = v.x;
+          let toZ = v.z;
+          if (fromAxis === 'z') {
+            ctrlX = v.x;
+            ctrlZ =
+              v.aiDir > 0
+                ? Math.max(v.z + 2.5, nextLaneCoord)
+                : Math.min(v.z - 2.5, nextLaneCoord);
+            toX = interX + nextDir * 9.5;
+            toZ = nextLaneCoord;
+          } else {
+            ctrlX =
+              v.aiDir > 0
+                ? Math.max(v.x + 2.5, nextLaneCoord)
+                : Math.min(v.x - 2.5, nextLaneCoord);
+            ctrlZ = v.z;
+            toX = nextLaneCoord;
+            toZ = interZ + nextDir * 9.5;
+          }
+          const arcLen =
+            Math.hypot(ctrlX - v.x, ctrlZ - v.z) + Math.hypot(toX - ctrlX, toZ - ctrlZ);
+          const targetYaw =
+            nextAxis === 'z' ? (nextDir > 0 ? 0 : Math.PI) : nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          let yawDiff = targetYaw - v.yaw;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          v.aiTurnArc = {
+            fromX: v.x,
+            fromZ: v.z,
+            ctrlX,
+            ctrlZ,
+            toX,
+            toZ,
+            nextAxis,
+            nextDir,
+            nextBaseRoute: crossSpan.coord,
+            nextRouteMin: crossSpan.min + 12,
+            nextRouteMax: crossSpan.max - 12,
+            nextLanes: crossSpan.lanes,
+            nextLaneCoord,
+            t: 0,
+            arcLen: Math.max(7.5, arcLen),
+            steerAngle: Math.sign(yawDiff) * 0.42,
+          };
+          v.aiTurnCooldown = 10 + (v.id % 6);
+          turnedAtSignal = true;
+        };
+
+        if (!turnedAtSignal && !isHwy61 && v.y < 3.0) {
           for (let ii = 0; ii < this.signalIntersections.length; ii++) {
             const inter = this.signalIntersections[ii];
             if (Math.abs(v.x - inter.x) > 42 || Math.abs(v.z - inter.z) > 42) continue;
             if (v.aiAxis === 'z' && Math.abs(v.aiBaseRoute - inter.x) < 2.0) {
               const stopLineZ = inter.z - v.aiDir * (inter.d * 0.5 + 3.6);
               const distToStop = (stopLineZ - v.z) * v.aiDir;
-              if (distToStop > -3.2 && distToStop < 20) {
+              if (distToStop > -5.5 && distToStop < 20) {
                 const mode = getIntersectionAxisSignalMode(inter, 'ns');
                 const sig = evaluateTrafficSignal(ii, 'ns', mode, this.signalTime, nightCaution);
-                if (sig.phaseKind === 'flashing_yellow') {
-                  if (distToStop > 0.5 && distToStop < 15) {
-                    signalSpeedLimit = Math.min(signalSpeedLimit, Math.max(7.2, cruiseSpeed * 0.68));
+                if (sig.phaseKind === 'flashing_red' || sig.phaseKind === 'flashing_yellow') {
+                  if (sig.phaseKind === 'flashing_red') {
+                    // 閃紅燈（幹道休眠）：停車線前減速停車再開
+                    if (distToStop > 0.35 && distToStop < 11) {
+                      signalSpeedLimit = Math.min(
+                        signalSpeedLimit,
+                        distToStop < 2.2 ? 0.5 : Math.max(2.5, cruiseSpeed * (distToStop / 11) * 0.55)
+                      );
+                    }
+                  } else if (distToStop > 0.5 && distToStop < 15) {
+                    // 閃黃燈（支線休眠）：減速警戒通過
+                    signalSpeedLimit = Math.min(signalSpeedLimit, Math.max(6.8, cruiseSpeed * 0.65));
                   }
+                  const approachZ = (inter.z - v.z) * v.aiDir;
                   if (
                     v.aiTurnCooldown <= 0 &&
-                    Math.abs(v.z - inter.z) < 2.2 &&
+                    approachZ >= 1.0 &&
+                    approachZ <= 6.2 &&
                     ((v.id + ii) % 5 === 0)
                   ) {
                     const crossSpan = ROAD_SPANS.find(
@@ -7546,33 +7921,20 @@ export class BudaiEngine {
                         inter.x <= sp.max - 30
                     );
                     if (crossSpan) {
-                      const nextDir: 1 | -1 = v.aiDir > 0 ? -1 : 1; // 靠右右轉
-                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
-                      v.aiAxis = 'x';
-                      v.aiDir = nextDir;
-                      v.aiBaseRoute = crossSpan.coord;
-                      v.aiRouteMin = crossSpan.min + 12;
-                      v.aiRouteMax = crossSpan.max - 12;
-                      v.aiLanes = crossSpan.lanes;
-                      v.aiLaneOffset = 0;
-                      v.aiLaneCoord = crossSpan.coord + nextDir * nextLane;
-                      v.x = inter.x;
-                      v.z = v.aiLaneCoord;
-                      v.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-                      v.aiTurnCooldown = 10 + (v.id % 6);
-                      turnedAtSignal = true;
+                      startSmoothTurn(crossSpan, inter.x, inter.z, 'z', v.aiDir > 0 ? -1 : 1);
                     }
                   }
                   break;
                 }
                 const wantsLeftTurn = mode === 'arrow_4_primary' && !inter.isInterchange && (v.id % 3 === 0);
                 const wantsRightTurn = !wantsLeftTurn && v.aiTurnCooldown <= 0 && ((v.id + ii) % 5 === 1);
+                const approachZ = (inter.z - v.z) * v.aiDir;
                 if (wantsLeftTurn) {
                   if (!sig.allowLeftTurn) {
                     if (distToStop > -0.2) {
                       signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
                     }
-                  } else if (Math.abs(v.z - inter.z) < 2.2) {
+                  } else if (approachZ >= 0.5 && approachZ <= 5.5) {
                     const crossSpan = ROAD_SPANS.find(
                       (sp) =>
                         sp.axis === 'ew' &&
@@ -7581,26 +7943,12 @@ export class BudaiEngine {
                         inter.x <= sp.max - 25
                     );
                     if (crossSpan) {
-                      const nextDir = v.aiDir;
-                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
-                      v.aiAxis = 'x';
-                      v.aiDir = nextDir;
-                      v.aiBaseRoute = crossSpan.coord;
-                      v.aiRouteMin = crossSpan.min + 12;
-                      v.aiRouteMax = crossSpan.max - 12;
-                      v.aiLanes = crossSpan.lanes;
-                      v.aiLaneOffset = 0;
-                      v.aiLaneCoord = crossSpan.coord + nextDir * nextLane;
-                      v.x = inter.x;
-                      v.z = v.aiLaneCoord;
-                      v.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-                      v.aiTurnCooldown = 10 + (v.id % 6);
-                      turnedAtSignal = true;
+                      startSmoothTurn(crossSpan, inter.x, inter.z, 'z', v.aiDir);
                     }
                   }
                 } else if (!sig.allowStraight && distToStop > -0.2) {
                   signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
-                } else if (wantsRightTurn && sig.allowStraight && Math.abs(v.z - inter.z) < 2.2) {
+                } else if (wantsRightTurn && sig.allowStraight && approachZ >= 1.2 && approachZ <= 6.5) {
                   const crossSpan = ROAD_SPANS.find(
                     (sp) =>
                       sp.axis === 'ew' &&
@@ -7609,21 +7957,7 @@ export class BudaiEngine {
                       inter.x <= sp.max - 30
                   );
                   if (crossSpan) {
-                    const nextDir: 1 | -1 = v.aiDir > 0 ? -1 : 1;
-                    const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
-                    v.aiAxis = 'x';
-                    v.aiDir = nextDir;
-                    v.aiBaseRoute = crossSpan.coord;
-                    v.aiRouteMin = crossSpan.min + 12;
-                    v.aiRouteMax = crossSpan.max - 12;
-                    v.aiLanes = crossSpan.lanes;
-                    v.aiLaneOffset = 0;
-                    v.aiLaneCoord = crossSpan.coord + nextDir * nextLane;
-                    v.x = inter.x;
-                    v.z = v.aiLaneCoord;
-                    v.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-                    v.aiTurnCooldown = 10 + (v.id % 6);
-                    turnedAtSignal = true;
+                    startSmoothTurn(crossSpan, inter.x, inter.z, 'z', v.aiDir > 0 ? -1 : 1);
                   }
                 }
                 break;
@@ -7631,16 +7965,25 @@ export class BudaiEngine {
             } else if (v.aiAxis === 'x' && Math.abs(v.aiBaseRoute - inter.z) < 2.0) {
               const stopLineX = inter.x - v.aiDir * (inter.w * 0.5 + 3.6);
               const distToStop = (stopLineX - v.x) * v.aiDir;
-              if (distToStop > -3.2 && distToStop < 20) {
+              if (distToStop > -5.5 && distToStop < 20) {
                 const mode = getIntersectionAxisSignalMode(inter, 'ew');
                 const sig = evaluateTrafficSignal(ii, 'ew', mode, this.signalTime, nightCaution);
-                if (sig.phaseKind === 'flashing_yellow') {
-                  if (distToStop > 0.5 && distToStop < 15) {
-                    signalSpeedLimit = Math.min(signalSpeedLimit, Math.max(7.2, cruiseSpeed * 0.68));
+                if (sig.phaseKind === 'flashing_red' || sig.phaseKind === 'flashing_yellow') {
+                  if (sig.phaseKind === 'flashing_red') {
+                    if (distToStop > 0.35 && distToStop < 11) {
+                      signalSpeedLimit = Math.min(
+                        signalSpeedLimit,
+                        distToStop < 2.2 ? 0.5 : Math.max(2.5, cruiseSpeed * (distToStop / 11) * 0.55)
+                      );
+                    }
+                  } else if (distToStop > 0.5 && distToStop < 15) {
+                    signalSpeedLimit = Math.min(signalSpeedLimit, Math.max(6.8, cruiseSpeed * 0.65));
                   }
+                  const approachX = (inter.x - v.x) * v.aiDir;
                   if (
                     v.aiTurnCooldown <= 0 &&
-                    Math.abs(v.x - inter.x) < 2.2 &&
+                    approachX >= 1.0 &&
+                    approachX <= 6.2 &&
                     ((v.id + ii) % 5 === 0)
                   ) {
                     const crossSpan = ROAD_SPANS.find(
@@ -7651,33 +7994,20 @@ export class BudaiEngine {
                         inter.z <= sp.max - 30
                     );
                     if (crossSpan) {
-                      const nextDir: 1 | -1 = v.aiDir > 0 ? 1 : -1; // 靠右右轉
-                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
-                      v.aiAxis = 'z';
-                      v.aiDir = nextDir;
-                      v.aiBaseRoute = crossSpan.coord;
-                      v.aiRouteMin = crossSpan.min + 12;
-                      v.aiRouteMax = crossSpan.max - 12;
-                      v.aiLanes = crossSpan.lanes;
-                      v.aiLaneOffset = 0;
-                      v.aiLaneCoord = crossSpan.coord - nextDir * nextLane;
-                      v.x = v.aiLaneCoord;
-                      v.z = inter.z;
-                      v.yaw = nextDir > 0 ? 0 : Math.PI;
-                      v.aiTurnCooldown = 10 + (v.id % 6);
-                      turnedAtSignal = true;
+                      startSmoothTurn(crossSpan, inter.x, inter.z, 'x', v.aiDir > 0 ? 1 : -1);
                     }
                   }
                   break;
                 }
                 const wantsLeftTurn = mode === 'arrow_4_primary' && !inter.isInterchange && (v.id % 3 === 0);
                 const wantsRightTurn = !wantsLeftTurn && v.aiTurnCooldown <= 0 && ((v.id + ii) % 5 === 1);
+                const approachX = (inter.x - v.x) * v.aiDir;
                 if (wantsLeftTurn) {
                   if (!sig.allowLeftTurn) {
                     if (distToStop > -0.2) {
                       signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
                     }
-                  } else if (Math.abs(v.x - inter.x) < 2.2) {
+                  } else if (approachX >= 0.5 && approachX <= 5.5) {
                     const crossSpan = ROAD_SPANS.find(
                       (sp) =>
                         sp.axis === 'ns' &&
@@ -7686,26 +8016,12 @@ export class BudaiEngine {
                         inter.z <= sp.max - 25
                     );
                     if (crossSpan) {
-                      const nextDir: 1 | -1 = v.aiDir > 0 ? -1 : 1;
-                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
-                      v.aiAxis = 'z';
-                      v.aiDir = nextDir;
-                      v.aiBaseRoute = crossSpan.coord;
-                      v.aiRouteMin = crossSpan.min + 12;
-                      v.aiRouteMax = crossSpan.max - 12;
-                      v.aiLanes = crossSpan.lanes;
-                      v.aiLaneOffset = 0;
-                      v.aiLaneCoord = crossSpan.coord - nextDir * nextLane;
-                      v.x = v.aiLaneCoord;
-                      v.z = inter.z;
-                      v.yaw = nextDir > 0 ? 0 : Math.PI;
-                      v.aiTurnCooldown = 10 + (v.id % 6);
-                      turnedAtSignal = true;
+                      startSmoothTurn(crossSpan, inter.x, inter.z, 'x', v.aiDir > 0 ? -1 : 1);
                     }
                   }
                 } else if (!sig.allowStraight && distToStop > -0.2) {
                   signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
-                } else if (wantsRightTurn && sig.allowStraight && Math.abs(v.x - inter.x) < 2.2) {
+                } else if (wantsRightTurn && sig.allowStraight && approachX >= 1.2 && approachX <= 6.5) {
                   const crossSpan = ROAD_SPANS.find(
                     (sp) =>
                       sp.axis === 'ns' &&
@@ -7714,21 +8030,7 @@ export class BudaiEngine {
                       inter.z <= sp.max - 30
                   );
                   if (crossSpan) {
-                    const nextDir: 1 | -1 = v.aiDir > 0 ? 1 : -1;
-                    const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
-                    v.aiAxis = 'z';
-                    v.aiDir = nextDir;
-                    v.aiBaseRoute = crossSpan.coord;
-                    v.aiRouteMin = crossSpan.min + 12;
-                    v.aiRouteMax = crossSpan.max - 12;
-                    v.aiLanes = crossSpan.lanes;
-                    v.aiLaneOffset = 0;
-                    v.aiLaneCoord = crossSpan.coord - nextDir * nextLane;
-                    v.x = v.aiLaneCoord;
-                    v.z = inter.z;
-                    v.yaw = nextDir > 0 ? 0 : Math.PI;
-                    v.aiTurnCooldown = 10 + (v.id % 6);
-                    turnedAtSignal = true;
+                    startSmoothTurn(crossSpan, inter.x, inter.z, 'x', v.aiDir > 0 ? 1 : -1);
                   }
                 }
                 break;
@@ -7861,7 +8163,7 @@ export class BudaiEngine {
         }
 
         // Spatial NPC recycling: 動態於玩家周邊活躍街區安全補車（無重疊且不突兀閃現於鏡頭前）
-        if (this.phase === 'playing' && !v.isParkedLocked && Math.hypot(v.x - px, v.z - pz) > 920) {
+        if (!turnedAtSignal && this.phase === 'playing' && !v.isParkedLocked && Math.hypot(v.x - px, v.z - pz) > 920) {
           const nearbySpans = this.scratchNearbySpans;
           nearbySpans.length = 0;
           for (let sIdx = 0; sIdx < ROAD_SPANS.length; sIdx++) {
@@ -7973,27 +8275,37 @@ export class BudaiEngine {
         });
       }
 
-      if (this.currentVehicle) {
+      if (this.currentVehicle && Math.abs(this.currentVehicle.y - v.y) < 3.2) {
         const cv = this.currentVehicle;
-        const dx = cv.x - v.x;
-        const dz = cv.z - v.z;
-        const minDist = cv.radius + v.radius;
-        const dist = Math.hypot(dx, dz);
-        if (dist < minDist && dist > 0.01) {
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const overlap = minDist - dist;
-          cv.x += nx * overlap * 0.6;
-          cv.z += nz * overlap * 0.6;
-          v.x -= nx * overlap * 0.4;
-          v.z -= nz * overlap * 0.4;
+        const cvExt = getVehicleHalfExtents(cv.kind);
+        const vExt = getVehicleHalfExtents(v.kind);
+        const obbHit = checkVehicleObbOverlap(
+          cv.x,
+          cv.z,
+          cv.yaw,
+          cvExt.halfW,
+          cvExt.halfL,
+          v.x,
+          v.z,
+          v.yaw,
+          vExt.halfW,
+          vExt.halfL,
+          this.scratchObbHit
+        );
+        if (obbHit.hit && obbHit.overlap > 0.002) {
+          cv.x += obbHit.nx * obbHit.overlap * 0.62;
+          cv.z += obbHit.nz * obbHit.overlap * 0.62;
+          v.x -= obbHit.nx * obbHit.overlap * 0.38;
+          v.z -= obbHit.nz * obbHit.overlap * 0.38;
 
-          const relSpeed = Math.abs(cv.speed);
-          if (relSpeed > 8.5) {
-            this.audio.playImpact(relSpeed / 30);
+          const relSpeed = Math.abs(cv.speed - v.speed * (Math.sin(cv.yaw) * Math.sin(v.yaw) + Math.cos(cv.yaw) * Math.cos(v.yaw)));
+          if (relSpeed > 7.5) {
+            this.audio.playImpact(Math.min(1.2, relSpeed / 28));
             this.shakeIntensity = Math.min(1.05, relSpeed / 28);
             this.hitstopTimer = 0.032;
-            this.spawnParticles(v.x, v.y + 0.8, v.z, 8, 0xfbbf24, 5.5);
+            const contactX = (cv.x + v.x) * 0.5;
+            const contactZ = (cv.z + v.z) * 0.5;
+            this.spawnParticles(contactX, v.y + 0.8, contactZ, 8, 0xfbbf24, 5.5);
             if (relSpeed > 22) {
               this.damagePlayer(Math.round((relSpeed - 18) * 0.45), false);
             }
@@ -8006,29 +8318,29 @@ export class BudaiEngine {
                 cv.z
               );
             }
-            // 撞車不觸發警方通緝，僅在較重碰撞時對雙方車輛累積結構損壞，避免輕擦即爆
+            // 撞車不觸發警方通緝，僅在真正車體碰撞且相對速度較高時累積結構損壞
             if (this.gtaFlags.vehicleHandling && relSpeed > 15.5) {
               this.applyVehicleCrashDamage(
                 v,
                 relSpeed * 0.88,
-                v.x,
+                contactX,
                 v.y + 0.8,
-                v.z,
+                contactZ,
                 0.34
               );
               if (!cv.exploded) {
                 this.applyVehicleCrashDamage(
                   cv,
                   relSpeed * 0.92,
-                  cv.x,
+                  contactX,
                   cv.y + 0.85,
-                  cv.z,
+                  contactZ,
                   0.32
                 );
               }
             }
             if (!cv.exploded) {
-              cv.speed *= 0.62;
+              cv.speed *= 0.65;
             }
           }
         }
@@ -9774,6 +10086,24 @@ export class BudaiEngine {
     return false;
   }
 
+  private collidesVehicleObbWithBuildings(
+    x: number,
+    z: number,
+    yaw: number,
+    kind: VehicleKind,
+    entityY = 0
+  ): boolean {
+    const ext = getVehicleHalfExtents(kind);
+    for (const c of this.world.colliders) {
+      const minY = c.minY ?? 0;
+      if (entityY >= c.maxY - 0.5 || entityY + 1.8 <= minY) continue;
+      if (checkVehicleObbVsAabb(x, z, yaw, ext.halfW, ext.halfL, c.minX, c.maxX, c.minZ, c.maxZ)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private getCurrentInteriorZone(x: number, y: number, z: number) {
     for (const iz of this.world.interiorZones) {
       if (x >= iz.minX && x <= iz.maxX && z >= iz.minZ && z <= iz.maxZ && y < iz.ceilingY) {
@@ -9853,11 +10183,13 @@ export class BudaiEngine {
       this.interiorLight.intensity = THREE.MathUtils.damp(this.interiorLight.intensity, 0, 8, dt);
     }
 
-    const inCockpit = Boolean(this.currentVehicle && this.cameraMode === 'cockpit');
-    this.playerVisual.head.visible = !inCockpit;
-    this.playerVisual.root.visible = !inCockpit;
+    const inVehicleCockpit = Boolean(this.currentVehicle && this.cameraMode === 'cockpit');
+    const inFootFirstPerson = !this.currentVehicle && this.cameraMode === 'cockpit';
+    const inFirstPerson = inVehicleCockpit || inFootFirstPerson;
+    this.playerVisual.head.visible = !inFirstPerson;
+    this.playerVisual.root.visible = !inFirstPerson;
 
-    const desiredNear = inCockpit ? 0.16 : 0.65;
+    const desiredNear = inFirstPerson ? 0.14 : 0.65;
     let projectionDirty = false;
     if (Math.abs(desiredNear - this.lastCamNear) > 0.01) {
       this.camera.near = desiredNear;
@@ -9870,14 +10202,21 @@ export class BudaiEngine {
       : 0;
 
     const isPortrait = this.camera.aspect < 0.85;
-    const baseFov = inCockpit
-      ? (isPortrait ? 76 : 68)
-      : isPortrait
-        ? 74
-        : this.platform === 'mobile'
-          ? 66
-          : 58;
-    const targetFov = baseFov + speedRatio * (inCockpit ? 9 : this.platform === 'desktop' ? 14 : 8);
+    const baseFov = inFootFirstPerson
+      ? (isPortrait ? 80 : 75)
+      : inVehicleCockpit
+        ? (isPortrait ? 78 : 71)
+        : isPortrait
+          ? 74
+          : this.platform === 'mobile'
+            ? 66
+            : 58;
+    const footSprintBonus =
+      inFootFirstPerson && this.lastAnimState === 'run' ? 4.5 : 0;
+    const targetFov =
+      baseFov +
+      footSprintBonus +
+      speedRatio * (inVehicleCockpit ? 9 : this.platform === 'desktop' ? 14 : 8);
     const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
     if (Math.abs(nextFov - this.lastCamFov) > 0.08) {
       this.camera.fov = nextFov;
@@ -9889,14 +10228,15 @@ export class BudaiEngine {
     }
 
     let cockpitVibRoll = 0;
-    if (inCockpit && this.currentVehicle) {
+    if (inVehicleCockpit && this.currentVehicle) {
       const v = this.currentVehicle;
       const eye = v.visual.cockpitEyeOffset;
       const cosV = Math.cos(v.yaw);
       const sinV = Math.sin(v.yaw);
+      const turnLeanX = -v.steerAngle * 0.065 * speedRatio;
       // Local (+X left/right, +Z forward) rotated by vehicle yaw around Y
-      const worldOffsetX = eye.x * cosV + eye.z * sinV;
-      const worldOffsetZ = -eye.x * sinV + eye.z * cosV;
+      const worldOffsetX = (eye.x + turnLeanX) * cosV + eye.z * sinV;
+      const worldOffsetZ = -(eye.x + turnLeanX) * sinV + eye.z * cosV;
       const bodyBounce = v.visual.bodyPivot.rotation.x * 0.45;
 
       // 第一人稱駕駛艙引擎啟動劇烈震動 + 怠速／高轉／引擎煞車細微機械震顫
@@ -9904,31 +10244,57 @@ export class BudaiEngine {
       const startupVib = this.currentVehicleStartupVib;
       const idleMechVib = this.currentVehicleStalled
         ? 0.0045
-        : 0.0016 +
-          (this.currentVehicleGearRpm > 0.72 ? (this.currentVehicleGearRpm - 0.72) * 0.006 : 0) +
-          this.currentVehicleEngineBrakeLoad * 0.0025;
+        : 0.0014 +
+          (this.currentVehicleGearRpm > 0.72 ? (this.currentVehicleGearRpm - 0.72) * 0.0055 : 0) +
+          this.currentVehicleEngineBrakeLoad * 0.0024;
       const vibAmp = startupVib * 0.022 + idleMechVib;
       const vibLocalX = (Math.sin(t * 43) * 0.65 + Math.cos(t * 71) * 0.35) * vibAmp;
       const vibLocalY = (Math.cos(t * 53) * 0.7 + Math.sin(t * 89) * 0.3) * vibAmp * 1.15;
       const vibWorldX = vibLocalX * cosV;
       const vibWorldZ = -vibLocalX * sinV;
       cockpitVibRoll =
-        v.visual.bodyPivot.rotation.z * 0.55 +
-        startupVib * Math.sin(t * 49) * 0.0075;
+        v.visual.bodyPivot.rotation.z * 0.52 +
+        startupVib * Math.sin(t * 49) * 0.007;
 
+      const cornerPreviewYaw = yaw + v.steerAngle * 0.1 * speedRatio;
       _vec3B.set(
         targetX + worldOffsetX + vibWorldX,
         targetY + eye.y + bodyBounce + vibLocalY,
         targetZ + worldOffsetZ + vibWorldZ
       );
-      const lookPitchY = -Math.tan(this.camPitchOffset - 0.08) * 14 - v.visual.bodyPivot.rotation.x * 3.5;
+      const lookPitchY = -Math.tan(this.camPitchOffset - 0.08) * 14 - v.visual.bodyPivot.rotation.x * 3.2;
       _vec3C.set(
-        _vec3B.x + Math.sin(yaw) * 18,
-        _vec3B.y - 0.55 + lookPitchY + vibLocalY * 0.65,
-        _vec3B.z + Math.cos(yaw) * 18
+        _vec3B.x + Math.sin(cornerPreviewYaw) * 18,
+        _vec3B.y - 0.52 + lookPitchY + vibLocalY * 0.65,
+        _vec3B.z + Math.cos(cornerPreviewYaw) * 18
       );
       this.camPos.copy(_vec3B);
       this.camLook.copy(_vec3C);
+    } else if (inFootFirstPerson) {
+      const isMoving = this.lastAnimState === 'walk' || this.lastAnimState === 'run';
+      const bobAmp = this.lastAnimState === 'run' ? 0.042 : isMoving ? 0.026 : 0.006;
+      const bobRate = this.lastAnimState === 'run' ? 1.15 : isMoving ? 1.0 : 0;
+      const headBobY = isMoving
+        ? Math.sin(this.walkAnimTime * bobRate) * bobAmp
+        : Math.sin(this.engineElapsedSec * 2.2) * bobAmp;
+      const headSwayX = isMoving ? Math.cos(this.walkAnimTime * bobRate * 0.5) * (bobAmp * 0.6) : 0;
+      const cosF = Math.cos(this.freeCamYaw);
+      const sinF = Math.sin(this.freeCamYaw);
+      _vec3B.set(
+        targetX + headSwayX * cosF,
+        targetY + 1.62 + headBobY,
+        targetZ - headSwayX * sinF
+      );
+      const pitchRad = THREE.MathUtils.clamp((0.14 - this.camPitchOffset) * 1.48, -0.82, 0.88);
+      const horizDist = Math.cos(pitchRad) * 18;
+      _vec3C.set(
+        _vec3B.x + Math.sin(this.freeCamYaw) * horizDist,
+        _vec3B.y + Math.sin(pitchRad) * 18,
+        _vec3B.z + Math.cos(this.freeCamYaw) * horizDist
+      );
+      this.camPos.lerp(_vec3B, 1 - Math.exp(-26 * dt));
+      this.camLook.lerp(_vec3C, 1 - Math.exp(-28 * dt));
+      cockpitVibRoll = isMoving ? Math.sin(this.walkAnimTime * bobRate * 0.5) * 0.008 : 0;
     } else if (this.currentVehicle && this.cameraMode === 'hood') {
       _vec3B.set(
         targetX + Math.sin(yaw) * 1.1,
@@ -9983,7 +10349,7 @@ export class BudaiEngine {
     }
 
     if (this.shakeIntensity > 0.005) {
-      const shakeScale = inCockpit ? 0.45 : 1.0;
+      const shakeScale = inFirstPerson ? 0.45 : 1.0;
       this.camera.position.set(
         this.camPos.x + (Math.random() - 0.5) * this.shakeIntensity * shakeScale,
         this.camPos.y + (Math.random() - 0.5) * this.shakeIntensity * shakeScale,
@@ -9994,7 +10360,7 @@ export class BudaiEngine {
       this.camera.position.copy(this.camPos);
     }
     this.camera.lookAt(this.camLook);
-    if (inCockpit && Math.abs(cockpitVibRoll) > 0.0002) {
+    if (inFirstPerson && Math.abs(cockpitVibRoll) > 0.0002) {
       this.camera.rotateZ(cockpitVibRoll);
     }
   }
@@ -10228,6 +10594,9 @@ export class BudaiEngine {
         platform: this.platform,
         timeOfDay: this.timeOfDay,
         worldHour: this.worldHour,
+        autoTimeCycle: this.autoTimeCycle,
+        timeCycleSpeed: this.timeCycleSpeed,
+        timePhaseLabel: formatTimePhaseLabel(this.worldHour),
         weather: this.weather.state,
         weatherLabel: WEATHER_LABEL[this.weather.state],
         roadWetness: 0,
@@ -10633,6 +11002,9 @@ export class BudaiEngine {
       platform: this.platform,
       timeOfDay: this.timeOfDay,
       worldHour: this.worldHour,
+      autoTimeCycle: this.autoTimeCycle,
+      timeCycleSpeed: this.timeCycleSpeed,
+      timePhaseLabel: formatTimePhaseLabel(this.worldHour),
       weather: this.weather.state,
       weatherLabel: WEATHER_LABEL[this.weather.state],
       roadWetness: phys.roadWetness,

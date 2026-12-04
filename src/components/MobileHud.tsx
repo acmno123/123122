@@ -147,6 +147,17 @@ export const MobileHud: React.FC<MobileHudProps> = ({
   const navDistance = navTarget
     ? Math.round(Math.hypot(hud.playerX - navTarget.x, hud.playerZ - navTarget.z))
     : 0;
+  const navCardinal = navTarget
+    ? (() => {
+        const deg =
+          ((Math.round((Math.atan2(navTarget.x - hud.playerX, navTarget.z - hud.playerZ) * 180) / Math.PI) %
+            360) +
+            360) %
+          360;
+        const dirs = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'];
+        return dirs[Math.round(deg / 45) % 8];
+      })()
+    : '';
 
   const WeatherIcon = WEATHER_ICON[hud.weather] ?? Sun;
 
@@ -297,6 +308,14 @@ export const MobileHud: React.FC<MobileHudProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none">
+      {!hud.inVehicle && hud.cameraMode === 'cockpit' && (
+        <div
+          aria-hidden="true"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none"
+        >
+          <span className="block w-1.5 h-1.5 rounded-full bg-white/85 ring-2 ring-slate-950/70 shadow" />
+        </div>
+      )}
       {hud.hitFlash > 0 && (
         <div
           aria-hidden="true"
@@ -344,7 +363,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           >
             <Navigation className="w-3 h-3 shrink-0" />
             <span className="truncate">{navTarget.label}</span>
-            <span className="font-mono-num text-white shrink-0">{navDistance}m</span>
+            <span className="font-mono-num text-white shrink-0">{navCardinal} {navDistance}m</span>
             {hud.mission.active && (
               <span className="font-mono-num text-amber-200 shrink-0">
                 {Math.max(0, Math.ceil(hud.mission.timeLeft))}s
@@ -830,6 +849,16 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span>拍照 +$350</span>
+                </button>
+              )}
+              {onCycleCamera && (
+                <button
+                  type="button"
+                  onClick={onCycleCamera}
+                  className="h-9 px-3 rounded-lg bg-[#0b111c]/90 border border-white/20 text-slate-100 text-[11px] font-bold flex items-center gap-1 active:scale-95"
+                >
+                  <Camera className="w-3.5 h-3.5 text-sky-300" />
+                  <span>{hud.cameraMode === 'cockpit' ? '第一人稱' : '切換視角'}</span>
                 </button>
               )}
               {showVehicleButton && (

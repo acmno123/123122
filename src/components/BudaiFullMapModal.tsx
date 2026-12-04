@@ -30,7 +30,12 @@ import {
   ROAD_STREETS_Z,
   WORLD_BOUNDS,
 } from '../game/budaiWorld';
-import { BUDAI_NARROW_ROADS, getFourLaneMedianSegments, HWY61_RAMP_OFFSET } from '../game/worldLayout';
+import {
+  BUDAI_NARROW_ROADS,
+  BUDAI_PEDESTRIAN_STREETS,
+  getFourLaneMedianSegments,
+  HWY61_RAMP_OFFSET,
+} from '../game/worldLayout';
 import { LandmarkDef, MinimapBlip, MissionState, StoryState } from '../types/game';
 
 interface BudaiFullMapModalProps {
@@ -550,6 +555,15 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
         drawLine(nr.coord, nr.min, nr.coord, nr.max);
       } else {
         drawLine(nr.min, nr.coord, nr.max, nr.coord);
+      }
+    }
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = Math.max(1.8, 6.2 * pixelsPerMeter);
+    for (const ps of BUDAI_PEDESTRIAN_STREETS) {
+      if (ps.axis === 'ns') {
+        drawLine(ps.coord, ps.min, ps.coord, ps.max);
+      } else {
+        drawLine(ps.min, ps.coord, ps.max, ps.coord);
       }
     }
 

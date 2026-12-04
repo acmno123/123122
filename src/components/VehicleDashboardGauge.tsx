@@ -44,6 +44,7 @@ function describeArc(cx: number, cy: number, r: number, startAngle: number, endA
 }
 
 const MAJOR_TICKS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const SHIFT_LED_THRESHOLDS = [0.48, 0.56, 0.63, 0.70, 0.77, 0.83, 0.88, 0.93];
 
 export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React.memo(({
   vehicleName,
@@ -120,6 +121,19 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
         data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
         className={`w-[196px] rounded-xl bg-[#070b12]/94 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
       >
+        <div className="grid grid-cols-8 gap-1 mb-1.5" aria-hidden="true">
+          {SHIFT_LED_THRESHOLDS.map((thresh, idx) => {
+            const lit = !isBlackedOut && effectiveRpmNorm >= thresh;
+            const colorCls = !lit
+              ? 'bg-slate-800/90'
+              : idx >= 6
+                ? 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]'
+                : idx >= 3
+                  ? 'bg-amber-400 shadow-[0_0_5px_rgba(251,191,36,0.7)]'
+                  : 'bg-emerald-400 shadow-[0_0_5px_rgba(52,211,153,0.7)]';
+            return <span key={thresh} className={`h-1 rounded-full transition-colors duration-75 ${colorCls}`} />;
+          })}
+        </div>
         <div className="flex items-center justify-between gap-2">
           <div className={`relative w-[78px] h-[72px] shrink-0 ${gaugeShakeClass}`}>
             <svg viewBox="0 0 100 92" className="w-full h-full overflow-visible" aria-label="引擎轉速表">
@@ -287,12 +301,34 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
         <span className="text-[11px] font-bold text-slate-300 truncate">{vehicleName}</span>
-        <span className="text-[10px] font-mono-num text-slate-400 shrink-0">
-          耐久 {durabilityPct}%
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isShifting && (
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/60 text-[9px] font-black text-sky-200 leading-none">
+              換檔
+            </span>
+          )}
+          <span className="text-[10px] font-mono-num text-slate-400">
+            耐久 {durabilityPct}%
+          </span>
+        </div>
       </div>
 
-      <div className="mt-2.5 flex items-center gap-3.5">
+      {/* 序列式超轉換檔燈列 (F1 / GT Shift Lights) */}
+      <div className="mt-2 grid grid-cols-8 gap-1.5" aria-hidden="true">
+        {SHIFT_LED_THRESHOLDS.map((thresh, idx) => {
+          const lit = !isBlackedOut && effectiveRpmNorm >= thresh;
+          const colorCls = !lit
+            ? 'bg-slate-800/90 border border-white/5'
+            : idx >= 6
+              ? 'bg-rose-500 border border-rose-300/70 shadow-[0_0_8px_rgba(244,63,94,0.85)]'
+              : idx >= 3
+                ? 'bg-amber-400 border border-amber-200/70 shadow-[0_0_6px_rgba(251,191,36,0.7)]'
+                : 'bg-emerald-400 border border-emerald-200/70 shadow-[0_0_6px_rgba(52,211,153,0.65)]';
+          return <span key={thresh} className={`h-1.5 rounded-full transition-colors duration-75 ${colorCls}`} />;
+        })}
+      </div>
+
+      <div className="mt-2 flex items-center gap-3.5">
         {/* 轉速表圓盤：受損時震動，嚴重損壞或熄火時刻度閃爍／熄滅 */}
         <div className={`relative w-[114px] h-[102px] shrink-0 ${gaugeShakeClass}`}>
           <svg viewBox="0 0 120 108" className="w-full h-full overflow-visible" aria-label="即時引擎轉速表">

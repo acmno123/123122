@@ -1,5 +1,6 @@
 // GTA 化開放世界系統與效能剖析純邏輯模組（繁體中文註解）
 import {
+  FrameTimeSample,
   GtaFeatureFlags,
   HornStyle,
   PerfMetricsSnapshot,
@@ -117,6 +118,7 @@ export function createEmptyPerfMetrics(): PerfMetricsSnapshot {
     triangles: 0,
     geometries: 0,
     textures: 0,
+    frameHistory: [],
   };
 }
 
@@ -126,9 +128,12 @@ export function createEmptyPerfMetrics(): PerfMetricsSnapshot {
 export class FrameProfiler {
   private readonly capacity = 600;
   private readonly samples = new Float32Array(600);
+  private readonly updateSamples = new Float32Array(600);
+  private readonly renderSamples = new Float32Array(600);
   private readonly scratch = new Float32Array(600);
   private count = 0;
   private writeIdx = 0;
+  private totalRecordedFrames = 0;
 
   private sumUpdateMs = 0;
   private sumRenderMs = 0;
@@ -151,8 +156,11 @@ export class FrameProfiler {
   ): void {
     const clampedMs = Math.max(0.2, Math.min(250, frameMs));
     this.samples[this.writeIdx] = clampedMs;
+    this.updateSamples[this.writeIdx] = Math.max(0, Math.min(250, updateMs));
+    this.renderSamples[this.writeIdx] = Math.max(0, Math.min(250, renderMs));
     this.writeIdx = (this.writeIdx + 1) % this.capacity;
     if (this.count < this.capacity) this.count++;
+    this.totalRecordedFrames++;
 
     this.sumUpdateMs += updateMs;
     this.sumRenderMs += renderMs;
@@ -207,6 +215,23 @@ export class FrameProfiler {
     this.cachedSnapshot.triangles = triangles;
     this.cachedSnapshot.geometries = geometries;
     this.cachedSnapshot.textures = textures;
+
+    const historyCount = Math.min(n, 60);
+    const history: FrameTimeSample[] = new Array(historyCount);
+    const oldestSlot = (this.writeIdx - historyCount + this.capacity) % this.capacity;
+    const baseFrameIndex = Math.max(0, this.totalRecordedFrames - historyCount);
+    for (let i = 0; i < historyCount; i++) {
+      const slot = (oldestSlot + i) % this.capacity;
+      const fMs = this.samples[slot];
+      history[i] = {
+        sampleIndex: baseFrameIndex + i + 1,
+        frameMs: Math.round(fMs * 100) / 100,
+        updateMs: Math.round(this.updateSamples[slot] * 100) / 100,
+        renderMs: Math.round(this.renderSamples[slot] * 100) / 100,
+        fps: Math.round((1000 / Math.max(1, fMs)) * 10) / 10,
+      };
+    }
+    this.cachedSnapshot.frameHistory = history;
 
     // 滑動平均每 120 幀平滑重置分段累積，避免數值遲滯過久
     if (this.stageSamples >= 120) {
@@ -1128,11 +1153,19 @@ export function evaluateVehicleGearAndRpm(
       rpm = Math.max(rpm, Math.min(1.04, 0.97 + Math.min(0.07, (overspeedRatio - 0.99) * 0.3)));
     }
     if (upshifted) {
-      // 進檔瞬間離合器結合，轉速落回下一檔對應區間
-      rpm = Math.max(0.36, Math.min(0.76, ratioDrivenRpm * 0.92));
+      // 進檔瞬間離合器切斷並接合下一檔齒比，轉速回落至新檔位有效動力帶
+      const targetRatioRpm = Math.max(0.36, Math.min(0.75, ratioDrivenRpm * 0.84 + 0.04));
+      rpm = targetRatioRpm;
     } else if (downshifted) {
       // 退檔自動補油（Rev-Match Blip），轉速瞬間拉高提供引擎煞車與再加速爆發力
-      rpm = Math.max(rpm, Math.min(0.98, ratioDrivenRpm + 0.16));
+      rpm = Math.max(rpm, Math.min(0.98, ratioDrivenRpm + 0.17));
+    } else if (
+      input.prevRpm !== undefined &&
+      (input.shiftTimer ?? 0) > 0.01
+    ) {
+      // 換檔離合器半接合過渡：平滑銜接上一幀轉速至目標齒比轉速，避免指針瞬間跳針
+      const blend = Math.min(0.72, Math.max(0.18, (input.shiftTimer ?? 0) * 4.2));
+      rpm = input.prevRpm * blend + rpm * (1 - blend);
     }
   } else {
     rpm = Math.max(0.20, Math.min(1.02, 0.22 + speedRatio * 0.68 + (input.throttle ? 0.12 : 0)));
@@ -1144,7 +1177,7 @@ export function evaluateVehicleGearAndRpm(
 
   const shiftActiveTimer = Math.max(0, input.shiftTimer ?? 0);
   const downshiftDragTimer = Math.max(0, input.downshiftDragTimer ?? 0);
-  const shiftDurationSec = upshifted ? 0.16 : downshifted ? 0.12 : 0;
+  const shiftDurationSec = upshifted ? 0.17 : downshifted ? 0.13 : 0;
   const isShifting = !input.stalled && (upshifted || downshifted || shiftActiveTimer > 0.01);
 
   // 真實扭力帶曲線（低轉偏軟、中高速甜區 0.45~0.88 爆發最強、逼近該檔極速時斷油限轉）
@@ -2559,5 +2592,150 @@ export function evaluateTrafficVehicleAi(input: TrafficVehicleAiInput): TrafficV
     avoidingObstacle,
   };
 }
+
+export interface VehicleHalfExtents {
+  halfW: number;
+  halfL: number;
+}
+
+export const VEHICLE_HALF_EXTENTS: Record<VehicleKind, VehicleHalfExtents> = {
+  sedan: { halfW: 0.95, halfL: 2.31 },
+  police: { halfW: 0.96, halfL: 2.32 },
+  sports: { halfW: 0.99, halfL: 2.28 },
+  suv: { halfW: 1.0, halfL: 2.36 },
+  pickup: { halfW: 1.02, halfL: 2.48 },
+  scooter: { halfW: 0.38, halfL: 0.86 },
+  boat: { halfW: 1.06, halfL: 2.74 },
+};
+
+export function getVehicleHalfExtents(kind: VehicleKind): VehicleHalfExtents {
+  return VEHICLE_HALF_EXTENTS[kind] ?? VEHICLE_HALF_EXTENTS.sedan;
+}
+
+export interface ObbOverlapResult {
+  hit: boolean;
+  nx: number;
+  nz: number;
+  overlap: number;
+}
+
+/**
+ * 2D 旋轉矩形（OBB）分離軸定理精確碰撞檢測：
+ * 僅在兩車車體外殼真正接觸時才回傳 hit=true，並給出將車輛 A 推出 B 的最小平移法向量 (nx, nz) 與穿透深度。
+ */
+export function checkVehicleObbOverlap(
+  ax: number,
+  az: number,
+  ayaw: number,
+  ahw: number,
+  ahl: number,
+  bx: number,
+  bz: number,
+  byaw: number,
+  bhw: number,
+  bhl: number,
+  out: ObbOverlapResult = { hit: false, nx: 0, nz: 0, overlap: 0 }
+): ObbOverlapResult {
+  out.hit = false;
+  out.nx = 0;
+  out.nz = 0;
+  out.overlap = 0;
+
+  const dx = ax - bx;
+  const dz = az - bz;
+  const maxReach = Math.hypot(ahw, ahl) + Math.hypot(bhw, bhl);
+  if (dx * dx + dz * dz > maxReach * maxReach) {
+    return out;
+  }
+
+  // 車頭朝向 (+sin(yaw), +cos(yaw)), 車體右側 (+cos(yaw), -sin(yaw))
+  const afx = Math.sin(ayaw);
+  const afz = Math.cos(ayaw);
+  const arx = afz;
+  const arz = -afx;
+
+  const bfx = Math.sin(byaw);
+  const bfz = Math.cos(byaw);
+  const brx = bfz;
+  const brz = -bfx;
+
+  let minOverlap = Infinity;
+  let bestNx = 0;
+  let bestNz = 0;
+
+  // 檢查 4 個分離軸：A 右軸、A 前軸、B 右軸、B 前軸
+  for (let pass = 0; pass < 4; pass++) {
+    const axisX = pass === 0 ? arx : pass === 1 ? afx : pass === 2 ? brx : bfx;
+    const axisZ = pass === 0 ? arz : pass === 1 ? afz : pass === 2 ? brz : bfz;
+
+    const distOnAxis = dx * axisX + dz * axisZ;
+    const projA =
+      Math.abs(arx * axisX + arz * axisZ) * ahw + Math.abs(afx * axisX + afz * axisZ) * ahl;
+    const projB =
+      Math.abs(brx * axisX + brz * axisZ) * bhw + Math.abs(bfx * axisX + bfz * axisZ) * bhl;
+
+    const overlap = projA + projB - Math.abs(distOnAxis);
+    if (overlap <= 0) {
+      return out;
+    }
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      const sign = distOnAxis >= 0 ? 1 : -1;
+      bestNx = axisX * sign;
+      bestNz = axisZ * sign;
+    }
+  }
+
+  out.hit = true;
+  out.nx = bestNx;
+  out.nz = bestNz;
+  out.overlap = minOverlap;
+  return out;
+}
+
+/**
+ * 車輛 2D 旋轉矩形（OBB）與建築物／牆體軸對齊矩形（AABB）精確碰撞檢測
+ */
+export function checkVehicleObbVsAabb(
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfW: number,
+  halfL: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number
+): boolean {
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+  // OBB 在世界 X 與 Z 軸的投影半徑（前 2 個 SAT 軸）
+  const extentX = Math.abs(cosY) * halfW + Math.abs(sinY) * halfL;
+  const extentZ = Math.abs(sinY) * halfW + Math.abs(cosY) * halfL;
+  if (cx + extentX <= minX || cx - extentX >= maxX || cz + extentZ <= minZ || cz - extentZ >= maxZ) {
+    return false;
+  }
+
+  // 後 2 個 SAT 軸：車輛局部右軸與前軸
+  const bx = (minX + maxX) * 0.5;
+  const bz = (minZ + maxZ) * 0.5;
+  const bhw = (maxX - minX) * 0.5;
+  const bhl = (maxZ - minZ) * 0.5;
+  const dx = cx - bx;
+  const dz = cz - bz;
+
+  // 車體右軸 (cosY, -sinY)
+  const projBoxRight = Math.abs(cosY) * bhw + Math.abs(sinY) * bhl;
+  if (Math.abs(dx * cosY - dz * sinY) >= halfW + projBoxRight) {
+    return false;
+  }
+  // 車體前軸 (sinY, cosY)
+  const projBoxFwd = Math.abs(sinY) * bhw + Math.abs(cosY) * bhl;
+  if (Math.abs(dx * sinY + dz * cosY) >= halfL + projBoxFwd) {
+    return false;
+  }
+  return true;
+}
+
 
 

@@ -174,6 +174,8 @@ export class GameAudio {
   private masterGain: GainNode | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
+  private engineIntakeOsc: OscillatorNode | null = null;
+  private engineIntakeGain: GainNode | null = null;
   private engineBassOsc: OscillatorNode | null = null;
   private engineBassGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
@@ -182,6 +184,9 @@ export class GameAudio {
   private exhaustSource: AudioBufferSourceNode | null = null;
   private exhaustFilter: BiquadFilterNode | null = null;
   private exhaustGain: GainNode | null = null;
+  private roadNoiseSource: AudioBufferSourceNode | null = null;
+  private roadNoiseFilter: BiquadFilterNode | null = null;
+  private roadNoiseGain: GainNode | null = null;
   private activeProfileId: EngineSoundProfileId | null = null;
   private smoothedRpmDrive = 0;
 
@@ -353,8 +358,16 @@ export class GameAudio {
       const bassGain = ctx.createGain();
       bassGain.gain.value = 0.45;
 
+      const intakeOsc = ctx.createOscillator();
+      intakeOsc.type = 'sawtooth';
+      intakeOsc.frequency.value = 126;
+      const intakeGain = ctx.createGain();
+      intakeGain.gain.value = 0.14;
+
       osc1.connect(filter);
       osc2.connect(filter);
+      intakeOsc.connect(intakeGain);
+      intakeGain.connect(filter);
       bassOsc.connect(bassGain);
       bassGain.connect(warmth);
       filter.connect(warmth);
@@ -363,10 +376,13 @@ export class GameAudio {
 
       osc1.start();
       osc2.start();
+      intakeOsc.start();
       bassOsc.start();
 
       this.engineOsc = osc1;
       this.engineSubOsc = osc2;
+      this.engineIntakeOsc = intakeOsc;
+      this.engineIntakeGain = intakeGain;
       this.engineBassOsc = bassOsc;
       this.engineBassGain = bassGain;
       this.engineFilter = filter;
@@ -404,6 +420,23 @@ export class GameAudio {
       this.exhaustSource = exSrc;
       this.exhaustFilter = exLp;
       this.exhaustGain = exGain;
+
+      const roadSrc = ctx.createBufferSource();
+      roadSrc.buffer = noiseBuffer;
+      roadSrc.loop = true;
+      const roadFilter = ctx.createBiquadFilter();
+      roadFilter.type = 'lowpass';
+      roadFilter.frequency.value = 260;
+      roadFilter.Q.value = 0.7;
+      const roadGain = ctx.createGain();
+      roadGain.gain.value = 0;
+      roadSrc.connect(roadFilter);
+      roadFilter.connect(roadGain);
+      roadGain.connect(master);
+      roadSrc.start();
+      this.roadNoiseSource = roadSrc;
+      this.roadNoiseFilter = roadFilter;
+      this.roadNoiseGain = roadGain;
 
       const driftSrc = ctx.createBufferSource();
       driftSrc.buffer = noiseBuffer;
@@ -613,6 +646,8 @@ export class GameAudio {
       engineBrakeLoad?: number;
       startupRpm?: number;
       startupCranking?: boolean;
+      isShifting?: boolean;
+      surface?: string;
     }
   ): void {
     if (!this.initialized || !this.ctx) return;
@@ -620,6 +655,8 @@ export class GameAudio {
 
     if (!isPlaying) {
       this.engineGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.exhaustGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.roadNoiseGain?.gain.setTargetAtTime(0, now, 0.08);
       this.driftGain?.gain.setTargetAtTime(0, now, 0.08);
       this.sirenGain?.gain.setTargetAtTime(0, now, 0.08);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.08);
@@ -649,6 +686,7 @@ export class GameAudio {
       const engineBrakeLoad = !stalled ? Math.max(0, Math.min(1.4, syncState?.engineBrakeLoad ?? 0)) : 0;
       const startupCranking = !stalled && Boolean(syncState?.startupCranking);
       const startupRpm = syncState?.startupRpm;
+      const isShifting = !stalled && Boolean(syncState?.isShifting);
 
       let gearRpm = clamped * 0.92;
       if (startupRpm !== undefined) {
@@ -663,13 +701,22 @@ export class GameAudio {
         const gearBandFloor = Math.min(0.65, gearIdx * 0.11);
         gearRpm = gearBandFloor + shiftSoftKnee * (0.48 + clamped * 0.28);
       }
-      const throttleLift = !stalled && !startupCranking && throttleActive ? 0.14 : 0;
+      const throttleLift = !stalled && !startupCranking && throttleActive && !isShifting ? 0.13 : 0;
       const nitroLift = !stalled && !startupCranking && nitroActive ? 0.22 : 0;
-      const overrunLift = !throttleActive && engineBrakeLoad > 0.1 ? engineBrakeLoad * 0.06 : 0;
+      const overrunLift = !throttleActive && engineBrakeLoad > 0.1 ? engineBrakeLoad * 0.075 : 0;
       const targetDrive = stalled
         ? 0.04
         : Math.min(1.45, gearRpm + throttleLift + nitroLift + overrunLift);
-      const smoothRate = stalled ? 0.35 : startupRpm !== undefined ? 0.48 : 0.38;
+      // 換檔降轉與加速爬轉採用非對稱阻尼，讓每次進退檔轉速起伏分明
+      const smoothRate = stalled
+        ? 0.35
+        : startupRpm !== undefined
+          ? 0.48
+          : isShifting
+            ? 0.56
+            : targetDrive > this.smoothedRpmDrive
+              ? 0.42
+              : 0.32;
       this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * smoothRate;
 
       const idlePulse =
@@ -680,7 +727,7 @@ export class GameAudio {
             : engineBrakeLoad > 0.2
               ? Math.sin(now * 44) * (1.2 + engineBrakeLoad * 1.4)
               : clamped < 0.08
-                ? Math.sin(now * 26) * 0.95
+                ? Math.sin(now * 26) * 0.9
                 : dmg > 0.45
                   ? Math.sin(now * 31) * (dmg * 1.9)
                   : 0;
@@ -691,50 +738,86 @@ export class GameAudio {
           this.smoothedRpmDrive * (spec.maxHz - spec.baseHz) +
           idlePulse
       );
-      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.032);
-      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.032);
-      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.032);
+      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.026);
+      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.026);
+      this.engineIntakeOsc?.frequency.setTargetAtTime(baseHz * (spec.harmRatio * 2.0), now, 0.028);
+      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.028);
+
+      const intakeLevel =
+        stalled || startupCranking
+          ? 0.02
+          : (throttleActive ? 0.18 : 0.05) + Math.max(0, this.smoothedRpmDrive - 0.35) * 0.18;
+      this.engineIntakeGain?.gain.setTargetAtTime(
+        Math.min(0.32, isShifting ? intakeLevel * 0.45 : intakeLevel),
+        now,
+        0.035
+      );
 
       const cutoff =
         (stalled ? spec.filterBase * 0.6 : spec.filterBase) +
-        this.smoothedRpmDrive * spec.filterGain +
-        (!stalled && throttleActive ? 280 : 0) +
-        (!stalled && nitroActive ? 420 : 0) +
-        engineBrakeLoad * 190;
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.04);
+        this.smoothedRpmDrive * (spec.filterGain * 1.12) +
+        (!stalled && throttleActive && !isShifting ? 340 : 0) +
+        (!stalled && nitroActive ? 460 : 0) +
+        engineBrakeLoad * 210;
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.035);
       this.engineFilter.Q.setTargetAtTime(
-        spec.q + engineBrakeLoad * 1.25 + (throttleActive ? 0.35 : 0),
+        spec.q + engineBrakeLoad * 1.35 + (throttleActive ? 0.42 : 0),
         now,
-        0.06
+        0.05
       );
       this.engineWarmth?.gain.setTargetAtTime(
-        throttleActive && !stalled ? 7.8 : engineBrakeLoad > 0.2 ? 7.0 : 5.5,
+        throttleActive && !stalled ? 8.2 : engineBrakeLoad > 0.2 ? 7.2 : 5.5,
         now,
-        0.08
+        0.07
       );
 
+      const shiftClutchDip = isShifting ? 0.68 : 1.0;
       const targetVol = stalled
         ? spec.vol * 0.28
         : spec.vol *
-          (0.66 +
-            this.smoothedRpmDrive * 0.42 +
-            clamped * 0.22 +
-            (throttleActive ? 0.28 : 0) +
+          shiftClutchDip *
+          (0.64 +
+            this.smoothedRpmDrive * 0.46 +
+            clamped * 0.2 +
+            (throttleActive ? 0.3 : 0) +
             (nitroActive ? 0.18 : 0) +
-            engineBrakeLoad * 0.16);
-      this.engineGain.gain.setTargetAtTime(Math.min(0.24, targetVol), now, 0.045);
+            engineBrakeLoad * 0.18);
+      this.engineGain.gain.setTargetAtTime(Math.min(0.25, targetVol), now, 0.038);
 
       if (this.exhaustGain && this.exhaustFilter) {
-        const overrunBurble = engineBrakeLoad > 0.2 ? engineBrakeLoad * (0.42 + 0.18 * Math.sin(now * 28)) : 0;
+        const overrunBurble =
+          engineBrakeLoad > 0.18
+            ? engineBrakeLoad * (0.48 + 0.24 * Math.sin(now * 31) + 0.12 * Math.cos(now * 53))
+            : 0;
         const exVol = stalled
           ? 0.008
           : spec.rumbleVol *
-            (0.35 + this.smoothedRpmDrive * 0.55 + clamped * 0.35 + (throttleActive ? 0.42 : 0) + overrunBurble);
-        this.exhaustGain.gain.setTargetAtTime(Math.min(0.125, exVol), now, 0.055);
+            (0.32 +
+              this.smoothedRpmDrive * 0.58 +
+              clamped * 0.34 +
+              (throttleActive && !isShifting ? 0.46 : 0) +
+              overrunBurble);
+        this.exhaustGain.gain.setTargetAtTime(Math.min(0.135, exVol), now, 0.048);
         this.exhaustFilter.frequency.setTargetAtTime(
-          150 + this.smoothedRpmDrive * 420 + engineBrakeLoad * 110,
+          145 + this.smoothedRpmDrive * 460 + engineBrakeLoad * 130,
           now,
-          0.055
+          0.05
+        );
+      }
+
+      if (this.roadNoiseGain && this.roadNoiseFilter) {
+        const isSand = syncState?.surface === 'sand';
+        const isWater = syncState?.surface === 'water' || profileId === 'boat';
+        const rollSpeed = Math.max(0, Math.min(1.2, clamped));
+        const roadVol =
+          rollSpeed > 0.06
+            ? rollSpeed * (isWater ? 0.032 : isSand ? 0.052 : 0.026)
+            : 0;
+        this.roadNoiseGain.gain.setTargetAtTime(roadVol, now, 0.07);
+        this.roadNoiseFilter.frequency.setTargetAtTime(
+          isWater ? 420 + rollSpeed * 380 : isSand ? 560 + rollSpeed * 520 : 210 + rollSpeed * 340,
+          now,
+          0.08
         );
       }
 
@@ -749,6 +832,7 @@ export class GameAudio {
       this.smoothedRpmDrive = 0;
       this.engineGain?.gain.setTargetAtTime(0, now, 0.07);
       this.exhaustGain?.gain.setTargetAtTime(0, now, 0.07);
+      this.roadNoiseGain?.gain.setTargetAtTime(0, now, 0.07);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.06);
       this.nitroWhineGain?.gain.setTargetAtTime(0, now, 0.06);
     }

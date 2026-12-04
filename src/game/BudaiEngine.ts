@@ -21,7 +21,9 @@ import {
   LoadedCustomModelSummary,
   LockpickState,
   MinimapBlip,
+  MissionCutsceneState,
   MissionState,
+  MissionTaskHudState,
   MobileInputState,
   MpChatMessage,
   PaintFinish,
@@ -39,6 +41,7 @@ import {
   StoryDialogue,
   StoryState,
   TimeOfDay,
+  TransmissionMode,
   WeatherState,
   WeaponId,
   WeaponInventoryState,
@@ -168,11 +171,13 @@ import {
 } from './aaaShadowAndCompression';
 import {
   DEFAULT_GTA_FLAGS,
+  ENGINE_STARTUP_DURATION_SEC,
   FrameProfiler,
   GUN_SHOP_ARMOR_GAIN,
   GUN_SHOP_ARMOR_PRICE,
   GovernorHysteresisState,
   IdleAnimationManager,
+  MissionCutscenePreset,
   PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
   PedestrianIdleActivity,
   PedestrianReactionKind,
@@ -181,26 +186,33 @@ import {
   RepeatableJobTemplate,
   WANTED_COOLDOWN_MAX_SEC,
   WEAPON_CATALOG,
-  computeAmbientMix,
+  buildMissionCutscenePreset,
+  TrafficObstacleProbe,
+  TrafficSpawnOccupiedVehicle,
   computeCrashDamageAndExplosion,
   computeExplosionBlastFactor,
   computePedestrianEnvironmentFactor,
   computeSirenDopplerShift,
   computeTrafficDensityMultiplier,
   computeWantedResponsePlan,
+  evaluateEngineStartupEnvelope,
   evaluateGovernorStep,
+  evaluateMissionHoldTask,
   evaluatePedestrianHornOrProximityReaction,
   evaluatePedestrianWaterfrontCycle,
   evaluatePoliceSearchAndThreat,
   evaluateShiftOrBrakeDamageAudio,
+  evaluateTrafficVehicleAi,
   evaluateVehicleGearAndRpm,
+  findSafeTrafficRespawnAlongCoord,
   generateRepeatableJob,
   getHornReactionRangeMeters,
   getVehiclePhysicsProfile,
   pickChiayiHornReactionLine,
+  resolveMissionTaskConfig,
+  selectDiverseTrafficSpawnSpec,
   shouldCleanupPedestrianInteraction,
   shouldPedestrianYieldToPlayer,
-  shouldTrafficYieldToPlayer,
 } from './gtaSystems';
 
 const BudaiCoastalShader = {
@@ -371,6 +383,11 @@ interface VehicleEntity {
   aiBaseRoute: number;
   aiRouteMin: number;
   aiRouteMax: number;
+  aiCruiseSpeed?: number;
+  aiLaneOffset?: number;
+  aiLanes?: 2 | 4;
+  aiBraking?: boolean;
+  aiTurnCooldown?: number;
   occupiedByPlayer: boolean;
   driverRemoved: boolean;
   isParkedLocked?: boolean;
@@ -383,6 +400,11 @@ interface VehicleEntity {
   fireTimer?: number;
   wreckBurnTimer?: number;
   currentGear?: number;
+  manualGear?: number;
+  shiftTimer?: number;
+  downshiftDragTimer?: number;
+  startupTimer?: number;
+  startupDuration?: number;
   engineRpm?: number;
   prevThrottle?: boolean;
   stallTimer?: number;
@@ -1126,6 +1148,17 @@ export class BudaiEngine {
   private storyCompleted = false;
   private activeDialogue: StoryDialogue | null = null;
   private dialogueTimer = 0;
+  private missionCutsceneActive: MissionCutscenePreset | null = null;
+  private missionCutsceneElapsed = 0;
+  private missionTaskProgress = 0;
+  private missionHoldActive = false;
+  private transmissionMode: TransmissionMode = 'auto';
+  private currentVehicleShifting = false;
+  private currentVehicleEngineBrakeLoad = 0;
+  private currentVehicleStartupRpm: number | undefined = undefined;
+  private currentVehicleStartupCranking = false;
+  private currentVehicleStartupVib = 0;
+  private lastCamNear = 0.65;
 
   // Mission & GPS State
   private gpsTarget: { x: number; z: number; name: string } | null = null;
@@ -1245,6 +1278,8 @@ export class BudaiEngine {
   private readonly lampTopIdx = new Int32Array(STREET_LIGHT_POOL_SIZE);
   private readonly lampTopDist = new Float32Array(STREET_LIGHT_POOL_SIZE);
   private readonly scratchNearbySpans: typeof ROAD_SPANS = [];
+  private readonly scratchTrafficObstacles: TrafficObstacleProbe[] = [];
+  private readonly scratchTrafficOccupied: TrafficSpawnOccupiedVehicle[] = [];
   private readonly scratchKeepMpIds = new Set<string>();
   private readonly scratchRemoveMpIds: string[] = [];
   private stageTrafficMs = 0;
@@ -1879,22 +1914,22 @@ export class BudaiEngine {
       });
     });
 
-    // Real-scale Multi-Year Taiwan Street Cars (Toyota Altis / Camry, Nissan Sentra / Teana / Tiida) + Trucks/SUVs/Scooters
-    // 44 active NPC vehicles following Taiwan right-hand-drive lane discipline (靠右行駛)
-    const streetPalette = [0xf8fafc, 0xdbe2ea, 0x94a3b8, 0x334155, 0x0f172a, 0xb91c1c, 0x0369a1, 0x15803d, 0xd97706];
-    const extraKinds: VehicleKind[] = ['suv', 'pickup', 'scooter'];
-    const trafficSpans = ROAD_SPANS.filter((sp) => sp.max - sp.min >= 180);
+    // 多樣化路面交通車流：經典國產轎車／掀背車、台式小黃計程車、外送與通勤機車、都會 SUV、海港與冷凍貨卡、西濱 GT 跑車
+    // 96 輛動態車流依市區／港區與外圍路網加權生成，嚴格遵守台灣靠右行駛與安全車距
+    const allTrafficSpans = ROAD_SPANS.filter((sp) => sp.max - sp.min >= 160);
+    const coreUrbanSpans = allTrafficSpans.filter(
+      (sp) =>
+        (sp.axis === 'ns' && sp.coord >= -900 && sp.coord <= 1150 && sp.min <= 600 && sp.max >= -800) ||
+        (sp.axis === 'ew' && sp.coord >= -750 && sp.coord <= 600 && sp.min <= 1200 && sp.max >= -1900)
+    );
+    const activeCoreSpans = coreUrbanSpans.length > 0 ? coreUrbanSpans : allTrafficSpans;
 
-    for (let i = 0; i < 44; i++) {
+    for (let i = 0; i < 96; i++) {
       const isHwy61Npc = i % 7 === 0;
-      const useTaiwanCar = i % 4 !== 3; // 75% Taiwan street sedans/hatchbacks (Altis, Camry, Sentra, Teana, Tiida)
-      const variant = useTaiwanCar
-        ? TAIWAN_STREET_CAR_VARIANTS[(i * 3 + Math.floor(i / 4)) % TAIWAN_STREET_CAR_VARIANTS.length]
-        : undefined;
-      const kind: VehicleKind = variant ? variant.vehicleKind : extraKinds[i % extraKinds.length];
-      const colorHex = variant
-        ? variant.defaultColors[i % variant.defaultColors.length]
-        : streetPalette[i % streetPalette.length];
+      const spec = selectDiverseTrafficSpawnSpec(i, isHwy61Npc);
+      const kind: VehicleKind = spec.kind;
+      const variant = spec.variant;
+      const colorHex = spec.colorHex;
 
       let axis: 'x' | 'z' = 'z';
       let baseRoute = HWY61_X;
@@ -1902,22 +1937,48 @@ export class BudaiEngine {
       let rMax = 13150;
       let dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
       let laneOffsetMag = 7.0;
+      let lanesCount: 2 | 4 = 4;
 
       if (!isHwy61Npc) {
-        const span = trafficSpans[(i * 5) % trafficSpans.length];
+        // 前 56% 集中於布袋市區、漁市、高跟鞋公園、商港與台17幹道讓街頭顯得繁榮熱鬧，其餘分布於外圍聚落
+        const useCore = (i % 9) < 5;
+        const pool = useCore ? activeCoreSpans : allTrafficSpans;
+        const span = pool[(i * 5 + Math.floor(i / 4) * 3) % pool.length];
         axis = span.axis === 'ns' ? 'z' : 'x';
         baseRoute = span.coord;
         rMin = span.min + 12;
         rMax = span.max - 12;
         dir = Math.floor(i / 2) % 2 === 0 ? 1 : -1;
-        laneOffsetMag = span.lanes === 4 ? (i % 2 === 0 ? 7.2 : 3.6) : 3.2;
+        lanesCount = span.lanes;
+        laneOffsetMag = span.lanes === 4 ? (i % 2 === 0 ? 7.2 : 3.6) : kind === 'scooter' ? 4.35 : 3.2;
+      } else {
+        laneOffsetMag = i % 2 === 0 ? 7.2 : 3.6;
       }
 
       // Taiwan right-hand road traffic (靠右行駛):
       // NS (+Z south -> West/-X, -Z north -> East/+X); EW (+X east -> South/+Z, -X west -> North/-Z)
       const laneCoord = axis === 'z' ? baseRoute - dir * laneOffsetMag : baseRoute + dir * laneOffsetMag;
-      const frac = ((i * 0.273) % 0.85) + 0.08;
-      const posAlong = rMin + (rMax - rMin) * frac;
+      const frac = ((i * 0.173 + Math.floor(i / 11) * 0.083) % 0.88) + 0.06;
+      let posAlong = rMin + (rMax - rMin) * frac;
+
+      // 避免初期生成重疊或直接生成於主角正前方
+      for (let shiftTry = 0; shiftTry < 4; shiftTry++) {
+        const candX = axis === 'z' ? laneCoord : posAlong;
+        const candZ = axis === 'z' ? posAlong : laneCoord;
+        let overlap = Math.hypot(candX - -96, candZ - 12) < 26;
+        if (!overlap) {
+          for (let vi = 0; vi < this.vehicles.length; vi++) {
+            const ev = this.vehicles[vi];
+            if (Math.abs(ev.x - candX) < 16 && Math.abs(ev.z - candZ) < 16) {
+              overlap = true;
+              break;
+            }
+          }
+        }
+        if (!overlap) break;
+        posAlong = rMin + ((posAlong - rMin + 34) % Math.max(40, rMax - rMin));
+      }
+
       const x = axis === 'z' ? laneCoord : posAlong;
       const z = axis === 'z' ? posAlong : laneCoord;
       const yaw = axis === 'z' ? (dir > 0 ? 0 : Math.PI) : dir > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -1935,27 +1996,20 @@ export class BudaiEngine {
       visual.root.rotation.y = yaw;
       this.scene.add(visual.root);
 
-      const tierRank: 0 | 1 | 2 = i < 24 ? 0 : i < 34 ? 1 : 2;
+      const tierRank: 0 | 1 | 2 = i < 48 ? 0 : i < 72 ? 1 : 2;
       const specs = computeUpgradedSpecs(kind, 0, 0, 0, 0);
-      const displayName = variant
-        ? variant.name
-        : kind === 'scooter'
-          ? '布袋街頭機車'
-          : kind === 'pickup'
-            ? '海港漁業貨卡'
-            : '海濱休旅 SUV';
 
       this.vehicles.push({
         id: idCounter++,
         kind,
-        name: displayName,
+        name: spec.name,
         colorHex,
         rimStyle: visual.rimStyle,
         rimColorHex: visual.rimColorHex,
         paintFinish: visual.paintFinish,
         spoilerStyle: visual.spoilerStyle,
         neonColorHex: visual.neonColorHex,
-        hornStyle: kind === 'pickup' ? 'air_horn' : 'standard',
+        hornStyle: kind === 'pickup' ? 'air_horn' : kind === 'sports' ? 'sport' : 'standard',
         accelLevel: 0,
         topSpeedLevel: 0,
         handlingLevel: 0,
@@ -1971,7 +2025,7 @@ export class BudaiEngine {
         z,
         vy: 0,
         yaw,
-        speed: isHwy61Npc ? 26 : 12 + (i % 5) * 2.2,
+        speed: spec.cruiseSpeedMs,
         steerAngle: 0,
         maxSpeed: specs.maxSpeed,
         accel: specs.accel,
@@ -1984,6 +2038,11 @@ export class BudaiEngine {
         aiBaseRoute: baseRoute,
         aiRouteMin: rMin,
         aiRouteMax: rMax,
+        aiCruiseSpeed: spec.cruiseSpeedMs,
+        aiLaneOffset: 0,
+        aiLanes: lanesCount,
+        aiBraking: false,
+        aiTurnCooldown: 3 + (i % 7),
         occupiedByPlayer: false,
         driverRemoved: false,
         tierRank,
@@ -3034,6 +3093,12 @@ export class BudaiEngine {
     this.gpsWaypointMesh.visible = false;
     this.mission.active = false;
     this.mission.id = null;
+    this.mission.missionStage = undefined;
+    this.activeRepeatableJob = null;
+    this.missionTaskProgress = 0;
+    this.missionHoldActive = false;
+    this.missionCutsceneActive = null;
+    this.missionCutsceneElapsed = 0;
     this.missionWaypointMesh.visible = false;
     this.phase = 'title';
     this.startGame(false);
@@ -3166,7 +3231,7 @@ export class BudaiEngine {
     this.pushHudSnapshot();
   }
 
-  private activateStoryChapter(index: number): void {
+  private activateStoryChapter(index: number, withCutscene = false): void {
     if (index >= BUDAI_STORY_CHAPTERS.length) {
       this.storyCompleted = true;
       this.storyWaypointMesh.visible = false;
@@ -3177,6 +3242,19 @@ export class BudaiEngine {
         accentColor: '#34d399',
         line: '從嘉義布袋漁港一路南征至台南北門井仔腳瓦盤鹽田，整條嘉南西濱海岸已經完全由我們掌控！自由模式、曬鹽賺錢與特技挑戰持續開放！',
       });
+      if (withCutscene) {
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('story_chapter', {
+            badge: 'STORY FINALE · 主線全章破關',
+            title: '制霸布袋・嘉南鹽海傳說',
+            targetX: -92,
+            targetZ: 16,
+            speaker: '阿海 & 小嵐',
+            subtitle: '整條嘉南西濱海岸線已盡在掌握，自由駕駛與接單模式持續開放！',
+            accentColor: '#34d399',
+          })
+        );
+      }
       return;
     }
     this.storyChapterIndex = index;
@@ -3189,6 +3267,18 @@ export class BudaiEngine {
     );
     this.storyWaypointMesh.visible = true;
     this.triggerDialogue(ch.dialogue);
+    if (withCutscene) {
+      this.triggerMissionCutscene(
+        buildMissionCutscenePreset('story_chapter', {
+          title: ch.title,
+          targetX: ch.targetX,
+          targetZ: ch.targetZ,
+          speaker: ch.dialogue.speaker,
+          subtitle: ch.objective,
+          accentColor: ch.dialogue.accentColor,
+        })
+      );
+    }
   }
 
   private triggerDialogue(dlg: StoryDialogue): void {
@@ -3665,11 +3755,15 @@ export class BudaiEngine {
     }
   }
 
-  /** 切換動態天氣（晴朗 → 多雲時陰 → 雷陣雨 → 霧霾 → 晴朗） */
+  /** 切換動態天氣（晴朗 → 多雲時陰 → 雷陣雨 → 霧霾 → 晴朗，平滑漸變過場） */
   public cycleWeather(): WeatherState {
     const i = WEATHER_ORDER.indexOf(this.weather.state);
     const next = WEATHER_ORDER[(i + 1) % WEATHER_ORDER.length];
-    this.weather.force(next);
+    if (this.phase === 'playing') {
+      this.weather.transitionTo(next, 5.0);
+    } else {
+      this.weather.force(next);
+    }
     this.syncDayPhase(false, 0);
     this.showToast(`天氣切換：${WEATHER_LABEL[next]}`);
     this.pushHudSnapshot();
@@ -3776,10 +3870,11 @@ export class BudaiEngine {
       this.bloomPass.strength = wantBloom ? f.bloom * cfg.bloomStrengthScale : 0;
     }
 
-    // 動態更新路面反光參數：晴天乾燥消光 ↔ 雷陣雨濕滑積水強反光
+    // 動態更新路面反光參數：晴天乾燥消光 ↔ 多雲轉陰 ↔ 雷陣雨濕滑積水強反光
     const roadSurface = interpolateRoadSurface(
       visualAtmo ? this.weather.levels.wetness : 0,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      visualAtmo ? this.weather.levels.cloud : 0
     );
     for (const rm of this.world.roadMaterials) {
       rm.roughness = roadSurface.roughness;
@@ -3787,6 +3882,9 @@ export class BudaiEngine {
       rm.envMapIntensity = roadSurface.envMapIntensity;
       rm.clearcoat = visualAtmo ? roadSurface.clearcoat : 0;
       rm.clearcoatRoughness = roadSurface.clearcoatRoughness;
+      if (rm.normalMap) {
+        rm.normalScale.set(roadSurface.normalScale, roadSurface.normalScale);
+      }
     }
   }
 
@@ -3832,14 +3930,74 @@ export class BudaiEngine {
   }
 
   public cycleCameraMode(): void {
-    const order: CameraMode[] = ['chase', 'hood', 'cinematic'];
+    const order: CameraMode[] = ['chase', 'cockpit', 'hood', 'cinematic'];
     this.cameraMode = order[(order.indexOf(this.cameraMode) + 1) % order.length];
     const labels: Record<CameraMode, string> = {
       chase: '第三人稱追焦視角',
+      cockpit: '第一人稱駕駛艙視角',
       hood: '車頭極速視角',
       cinematic: '電影遠景視角',
     };
+    const inCockpit = Boolean(this.currentVehicle && this.cameraMode === 'cockpit');
+    this.playerVisual.head.visible = !inCockpit;
+    this.playerVisual.root.visible = !inCockpit;
     this.showToast(`攝影機：${labels[this.cameraMode]}`);
+    this.pushHudSnapshot();
+  }
+
+  public toggleTransmissionMode(): void {
+    this.audio.unlock();
+    this.transmissionMode = this.transmissionMode === 'auto' ? 'manual' : 'auto';
+    if (this.currentVehicle && this.transmissionMode === 'manual') {
+      this.currentVehicle.manualGear = Math.max(1, this.currentVehicle.currentGear ?? 1);
+    }
+    this.showToast(
+      this.transmissionMode === 'manual'
+        ? '已切換為【手排變速箱】([ / ] 或 , / . 進退檔)'
+        : '已切換為【自排變速箱】'
+    );
+    this.pushHudSnapshot();
+  }
+
+  public shiftGearManual(delta: 1 | -1): void {
+    this.audio.unlock();
+    const v = this.currentVehicle;
+    if (!v || v.kind === 'scooter' || v.kind === 'boat') return;
+    if (this.transmissionMode !== 'manual') {
+      this.transmissionMode = 'manual';
+      v.manualGear = Math.max(1, v.currentGear ?? 1);
+    }
+    const maxGears = getEngineGearCount(this.resolveVehicleAudioProfile(v));
+    const cur = v.manualGear ?? v.currentGear ?? 1;
+    const next = Math.max(1, Math.min(maxGears, cur + delta));
+    if (next === cur) return;
+    v.manualGear = next;
+    v.shiftTimer = delta > 0 ? 0.16 : 0.12;
+    if (delta < 0) {
+      v.downshiftDragTimer = 0.45;
+    }
+    this.currentVehicleShifting = true;
+    this.audio.playGearShift(delta > 0, v.kind === 'sports' || v.kind === 'police', false);
+    this.pushHudSnapshot();
+  }
+
+  public setMissionHoldAction(held: boolean): void {
+    this.missionHoldActive = held;
+  }
+
+  public skipMissionCutscene(): void {
+    if (!this.missionCutsceneActive) return;
+    this.missionCutsceneActive = null;
+    this.missionCutsceneElapsed = 0;
+    this.heldKeys.clear();
+    this.pushHudSnapshot();
+  }
+
+  private triggerMissionCutscene(preset: MissionCutscenePreset): void {
+    this.missionCutsceneActive = preset;
+    this.missionCutsceneElapsed = 0;
+    this.missionHoldActive = false;
+    this.audio.playIntroStinger();
     this.pushHudSnapshot();
   }
 
@@ -3908,7 +4066,7 @@ export class BudaiEngine {
       }
     } else if (key === 'spatialAudio' && !enabled) {
       this.audio.setSirenDoppler(1.0, 999, 0, false);
-      this.audio.updateAmbientMix({ oceanWaves: 0, marketChatter: 0, rainPatter: 0 }, false);
+      this.audio.updateSpatialEnvironment(0, 0, 0, '', this.worldHour, 0, false);
     } else if (key === 'visualAtmosphere') {
       this.applySkyFrame();
     }
@@ -3933,6 +4091,7 @@ export class BudaiEngine {
     const tpl = generateRepeatableJob(jobId, this.repeatableJobSeed++);
     this.activeRepeatableJob = tpl;
     this.jobOffVehicleTimer = 0;
+    this.missionTaskProgress = 0;
     this.mission = {
       active: true,
       id: tpl.id,
@@ -3949,7 +4108,15 @@ export class BudaiEngine {
     this.missionWaypointMesh.visible = true;
     this.audio.playPickup();
     this.showToast(`接單成功：${tpl.title}！請先前往「${tpl.pickupLabel}」`);
-    this.pushHudSnapshot();
+    this.triggerMissionCutscene(
+      buildMissionCutscenePreset('mission_start', {
+        title: tpl.title,
+        targetX: tpl.pickupX,
+        targetZ: tpl.pickupZ,
+        speaker: '布袋派單中心',
+        subtitle: `前往「${tpl.pickupLabel}」執行接貨作業，再送達「${tpl.dropoffLabel}」領取 $${tpl.rewardCash.toLocaleString()}`,
+      })
+    );
   }
 
   public cancelActiveMission(): void {
@@ -3968,6 +4135,8 @@ export class BudaiEngine {
     };
     this.activeRepeatableJob = null;
     this.jobOffVehicleTimer = 0;
+    this.missionTaskProgress = 0;
+    this.missionHoldActive = false;
     this.missionWaypointMesh.visible = false;
     this.showToast('已取消目前進行中的任務');
     this.pushHudSnapshot();
@@ -4030,6 +4199,13 @@ export class BudaiEngine {
 
   public triggerAction(): void {
     this.audio.unlock();
+    if (
+      this.mission.active &&
+      (this.handleMissionInstantInteraction('photo_evidence') ||
+        this.handleMissionInstantInteraction('honk_signal'))
+    ) {
+      return;
+    }
     if (this.activeTool === 'camera') {
       this.useCameraPhotoCheckin();
       return;
@@ -4051,6 +4227,9 @@ export class BudaiEngine {
         hornStyle,
         Boolean(this.currentVehicle)
       );
+      if (this.mission.active) {
+        this.handleMissionInstantInteraction('honk_signal');
+      }
     }
   }
 
@@ -4771,6 +4950,12 @@ export class BudaiEngine {
       return;
     }
 
+    if (this.phase === 'playing' && this.missionCutsceneActive && (e.code === 'Space' || e.code === 'Enter')) {
+      e.preventDefault();
+      this.skipMissionCutscene();
+      return;
+    }
+
     if (this.phase === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
       e.preventDefault();
       this.startGame();
@@ -4789,6 +4974,7 @@ export class BudaiEngine {
 
   private onBlur = () => {
     this.heldKeys.clear();
+    this.missionHoldActive = false;
     this.mobileInput = {
       steerX: 0,
       moveY: 0,
@@ -5117,6 +5303,12 @@ export class BudaiEngine {
       return;
     }
 
+    if (this.missionCutsceneActive) {
+      this.updateMissionCutscene(dt);
+      this.justPressed.clear();
+      return;
+    }
+
     if (this.lockpick.active) {
       const moveDir =
         (this.heldKeys.has('ArrowRight') || this.heldKeys.has('KeyD') ? 1 : 0) -
@@ -5176,6 +5368,8 @@ export class BudaiEngine {
       this.audio.updateContinuous(false, 0, false, 0, 0, false);
       if (this.wastedSlowMoTimer <= 0) {
         this.phase = 'wasted';
+        this.playerVisual.head.visible = true;
+        this.playerVisual.root.visible = true;
         this.heldKeys.clear();
         this.pushHudSnapshot();
       }
@@ -5209,10 +5403,21 @@ export class BudaiEngine {
 
     if (this.justPressed.has('KeyF')) this.handleEnterExitVehicle();
     if (this.justPressed.has('KeyE')) {
-      if (this.activeTool === 'camera') this.useCameraPhotoCheckin();
-      else this.tryAcceptNearbyMission();
+      const handledPhotoMission =
+        this.mission.active && this.handleMissionInstantInteraction('photo_evidence');
+      if (!handledPhotoMission) {
+        if (this.activeTool === 'camera') this.useCameraPhotoCheckin();
+        else this.tryAcceptNearbyMission();
+      }
     }
     if (this.justPressed.has('KeyC')) this.cycleCameraMode();
+    if (this.justPressed.has('KeyG')) this.toggleTransmissionMode();
+    if (this.justPressed.has('BracketRight') || this.justPressed.has('Period')) {
+      this.shiftGearManual(1);
+    }
+    if (this.justPressed.has('BracketLeft') || this.justPressed.has('Comma')) {
+      this.shiftGearManual(-1);
+    }
     if (this.justPressed.has('KeyT')) this.cycleTimeOfDay();
     if (this.justPressed.has('KeyY')) this.cycleWeather();
     if (this.justPressed.has('KeyN')) this.toggleMute();
@@ -5472,6 +5677,9 @@ export class BudaiEngine {
             gearRpm: this.currentVehicleGearRpm,
             engineStalled: this.currentVehicleStalled,
             damage: this.currentVehicle.damage ?? 0,
+            engineBrakeLoad: this.currentVehicleEngineBrakeLoad,
+            startupRpm: this.currentVehicleStartupRpm,
+            startupCranking: this.currentVehicleStartupCranking,
           }
         : undefined
     );
@@ -5492,17 +5700,21 @@ export class BudaiEngine {
             )
           : 1.0;
       this.audio.setSirenDoppler(doppler, this.closestPoliceDist, this.wantedLevel, true);
-      const ambient = computeAmbientMix(
+      const listenerYaw = this.currentVehicle
+        ? this.currentVehicle.yaw + this.camYawOffset
+        : this.freeCamYaw;
+      this.audio.updateSpatialEnvironment(
         px,
         pz,
+        listenerYaw,
         this.world.getDistrictAt(px, pz, rainPlayerY),
         this.worldHour,
-        rainAmount
+        rainAmount,
+        true
       );
-      this.audio.updateAmbientMix(ambient, true);
     } else {
       this.audio.setSirenDoppler(1.0, 999, 0, false);
-      this.audio.updateAmbientMix({ oceanWaves: 0, marketChatter: 0, rainPatter: 0 }, false);
+      this.audio.updateSpatialEnvironment(0, 0, 0, '', this.worldHour, 0, false);
     }
 
     this.autoSaveAccum += dt;
@@ -6281,7 +6493,9 @@ export class BudaiEngine {
   }
 
   private updatePlayerVehicle(v: VehicleEntity, dt: number): number {
-    this.playerVisual.root.visible = true;
+    const inCockpitView = this.cameraMode === 'cockpit';
+    this.playerVisual.root.visible = !inCockpitView;
+    this.playerVisual.head.visible = !inCockpitView;
     if (this.playerVisual.contactShadow) {
       this.playerVisual.contactShadow.visible = false;
     }
@@ -6372,6 +6586,12 @@ export class BudaiEngine {
     if (v.stallTimer && v.stallTimer > 0) {
       v.stallTimer = Math.max(0, v.stallTimer - dt);
     }
+    if (v.shiftTimer && v.shiftTimer > 0) {
+      v.shiftTimer = Math.max(0, v.shiftTimer - dt);
+    }
+    if (v.downshiftDragTimer && v.downshiftDragTimer > 0) {
+      v.downshiftDragTimer = Math.max(0, v.downshiftDragTimer - dt);
+    }
     if (v.backfireCooldown && v.backfireCooldown > 0) {
       v.backfireCooldown = Math.max(0, v.backfireCooldown - dt);
     }
@@ -6393,10 +6613,26 @@ export class BudaiEngine {
       nitroActive: useNitro,
       stalled: stalledBeforeEval,
       isBoat: v.kind === 'boat',
+      transmissionMode: this.transmissionMode,
+      manualGear: v.manualGear ?? v.currentGear ?? 1,
+      shiftTimer: v.shiftTimer ?? 0,
+      downshiftDragTimer: v.downshiftDragTimer ?? 0,
+      prevRpm: v.engineRpm,
     });
     v.currentGear = rpmState.gear;
-    v.engineRpm = rpmState.rpm;
+    v.manualGear = rpmState.gear;
     v.prevThrottle = throttle;
+    if ((rpmState.upshifted || rpmState.downshifted) && v.kind !== 'boat') {
+      v.shiftTimer = rpmState.shiftDurationSec;
+      if (rpmState.downshifted) {
+        v.downshiftDragTimer = 0.45;
+      }
+      this.audio.playGearShift(
+        rpmState.upshifted,
+        v.kind === 'sports' || v.kind === 'police',
+        v.kind === 'scooter'
+      );
+    }
 
     const isHardBrake = (brake || handbrake) && v.speed > 12;
     const speedRatioNow = Math.abs(v.speed) / Math.max(8, v.maxSpeed);
@@ -6436,12 +6672,41 @@ export class BudaiEngine {
     }
 
     const stalledNow = (v.stallTimer ?? 0) > 0;
-    const effectiveThrottle = throttle && !stalledNow;
-    this.currentVehicleGearRpm = rpmState.rpm;
+    if (stalledBeforeEval && !stalledNow) {
+      v.startupDuration = 0.65;
+      v.startupTimer = 0.65;
+      this.audio.playEngineStartup(audioProfile);
+    }
+
+    const startupDuration = v.startupDuration ?? ENGINE_STARTUP_DURATION_SEC;
+    const startupRemaining = !stalledNow && v.startupTimer && v.startupTimer > 0 ? v.startupTimer : 0;
+    const startupElapsed = startupRemaining > 0 ? startupDuration - startupRemaining : startupDuration;
+    const startupEnv = evaluateEngineStartupEnvelope(startupElapsed, startupDuration);
+    if (v.startupTimer && v.startupTimer > 0) {
+      v.startupTimer = Math.max(0, v.startupTimer - dt);
+    }
+
+    const effectiveRpm = stalledNow
+      ? rpmState.rpm
+      : startupEnv.active
+        ? Math.max(startupEnv.rpm, rpmState.rpm * 0.42)
+        : rpmState.rpm;
+    v.engineRpm = effectiveRpm;
+
+    const effectiveThrottle = throttle && !stalledNow && !startupEnv.cranking;
+    this.currentVehicleGearRpm = effectiveRpm;
     this.currentVehicleGear = rpmState.gear;
+    this.currentVehicleShifting = rpmState.isShifting;
     this.currentThrottleInput = throttle;
     this.currentBrakeInput = brake || handbrake;
     this.currentVehicleStalled = stalledNow;
+    this.currentVehicleStartupRpm = startupEnv.active && !stalledNow ? startupEnv.rpm : undefined;
+    this.currentVehicleStartupCranking = startupEnv.active && !stalledNow ? startupEnv.cranking : false;
+    this.currentVehicleStartupVib = startupEnv.active && !stalledNow ? startupEnv.vibrationIntensity : 0;
+    this.currentVehicleEngineBrakeLoad =
+      !effectiveThrottle && !stalledNow && !startupEnv.active && v.kind !== 'boat' && v.speed > 1.0
+        ? THREE.MathUtils.clamp((rpmState.engineBrakeMult - 0.7) / 2.2, 0, 1.4)
+        : 0;
     if (stalledNow) {
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.04);
     }
@@ -6488,17 +6753,41 @@ export class BudaiEngine {
       this.nitro = Math.min(100, this.nitro + 9 * v.nitroRegenMult * dt);
     }
 
+    const useManualGearCap =
+      this.transmissionMode === 'manual' && v.kind !== 'boat' && v.kind !== 'scooter';
+    const overallTopSpeed = v.maxSpeed * tireState.topSpeedFactor * boostMult * damageFactor;
+    const gearMaxSpeed = useManualGearCap
+      ? Math.min(overallTopSpeed, rpmState.gearTopSpeedMs * tireState.topSpeedFactor * damageFactor)
+      : overallTopSpeed;
+
     if (effectiveThrottle) {
-      v.speed += v.accel * accelMult * tireState.accelTraction * boostMult * dt;
+      if (!useManualGearCap || v.speed < gearMaxSpeed) {
+        v.speed += v.accel * accelMult * rpmState.torqueMult * tireState.accelTraction * boostMult * dt;
+        if (useManualGearCap && v.speed > gearMaxSpeed) {
+          v.speed = gearMaxSpeed;
+        }
+      }
     } else if (brake) {
       if (v.speed > 1.5) {
         v.speed -= v.accel * 1.9 * brakeMult * tireState.brakeFactor * dt;
-      } else if (!stalledNow) {
+        if (v.kind !== 'boat' && rpmState.engineBrakeDecelMs2 > 0) {
+          v.speed = Math.max(0, v.speed - rpmState.engineBrakeDecelMs2 * dt);
+        }
+      } else if (!stalledNow && !startupEnv.cranking) {
         v.speed -= v.accel * 0.8 * accelMult * tireState.accelTraction * dt;
       }
     } else {
-      v.speed *= Math.exp(-(1.35 + tireState.effectiveGrip * 0.2 + tireState.rollingDrag * 0.65) * dt);
+      v.speed *= Math.exp(-(1.15 + tireState.effectiveGrip * 0.18 + tireState.rollingDrag * 0.65) * dt);
+      if (v.speed > 0.4 && v.kind !== 'boat') {
+        v.speed = Math.max(0, v.speed - rpmState.engineBrakeDecelMs2 * dt);
+      }
       if (Math.abs(v.speed) < 0.15) v.speed = 0;
+    }
+
+    if (useManualGearCap && v.speed > gearMaxSpeed) {
+      // 退檔超速或觸及該檔位極速：引擎壓縮煞車平滑把車速拉回檔位極速內
+      const overspeedDecel = Math.max(rpmState.engineBrakeDecelMs2, 6.2);
+      v.speed = Math.max(gearMaxSpeed, v.speed - overspeedDecel * dt);
     }
 
     if (!effectiveThrottle && tireState.rollingDrag > 0 && Math.abs(v.speed) > 1) {
@@ -6512,7 +6801,7 @@ export class BudaiEngine {
     v.speed = THREE.MathUtils.clamp(
       v.speed,
       -14,
-      v.maxSpeed * tireState.topSpeedFactor * boostMult * damageFactor
+      useManualGearCap ? Math.max(gearMaxSpeed, v.speed) : overallTopSpeed
     );
 
     v.steerAngle = THREE.MathUtils.damp(v.steerAngle, steerInput * 0.48, 12 * steerResp, dt);
@@ -6706,23 +6995,26 @@ export class BudaiEngine {
         (Math.abs(v.speed) / v.maxSpeed) *
         (v.kind === 'scooter' ? 0.22 : v.kind === 'boat' ? 0.16 : 0.065) *
         rollScale +
-        damageTilt,
+        damageTilt +
+        startupEnv.torqueRollKick,
       10,
       dt
     );
     v.visual.bodyPivot.rotation.x = THREE.MathUtils.damp(
       v.visual.bodyPivot.rotation.x,
-      (v.kind === 'boat'
-        ? throttle
+      ((v.kind === 'boat'
+        ? effectiveThrottle
           ? -0.055
           : brake
             ? 0.035
             : 0
-        : throttle
+        : effectiveThrottle
           ? -0.025
           : brake
             ? 0.04
-            : 0) * pitchScale,
+            : 0) +
+        rpmState.shiftPitchImpulse) *
+        pitchScale,
       10,
       dt
     );
@@ -6775,18 +7067,45 @@ export class BudaiEngine {
     });
 
     if (v.visual.steeringWheel) {
+      const steerVibAmp =
+        (startupEnv.active ? startupEnv.vibrationIntensity * 0.032 : 0) +
+        (!stalledNow && effectiveRpm > 0.68 ? (effectiveRpm - 0.68) * 0.02 : 0);
+      const steerVib = steerVibAmp * Math.sin(this.engineElapsedSec * 58);
       if (v.kind === 'scooter') {
-        v.visual.steeringWheel.rotation.y = v.steerAngle * 0.88;
+        v.visual.steeringWheel.rotation.y = v.steerAngle * 0.88 + steerVib * 0.35;
       } else {
-        v.visual.steeringWheel.rotation.z = -v.steerAngle * 2.2;
+        v.visual.steeringWheel.rotation.z = -v.steerAngle * 2.2 + steerVib;
       }
     }
-    applyHumanPose(
-      this.playerVisual,
-      v.kind === 'scooter' ? 'drive_scooter' : 'drive_car',
-      0,
-      v.steerAngle
-    );
+    if (v.visual.tachNeedleMesh) {
+      const needleFlutter = startupEnv.active
+        ? Math.sin(this.engineElapsedSec * 52) * 0.028 * startupEnv.vibrationIntensity
+        : 0;
+      const clampedTach = THREE.MathUtils.clamp(effectiveRpm + needleFlutter, 0, 1.04);
+      v.visual.tachNeedleMesh.rotation.z = THREE.MathUtils.lerp(2.25, -2.15, clampedTach);
+    }
+    if (v.visual.speedNeedleMesh) {
+      const speedKmhNorm = THREE.MathUtils.clamp((Math.abs(v.speed) * 3.8) / 240, 0, 1);
+      v.visual.speedNeedleMesh.rotation.z = THREE.MathUtils.lerp(2.25, -2.15, speedKmhNorm);
+    }
+    if (v.visual.gearShifterMesh) {
+      const targetShiftTilt =
+        v.speed < -0.5 ? -0.26 : rpmState.gear % 2 === 1 ? -0.14 : 0.16;
+      v.visual.gearShifterMesh.rotation.x = THREE.MathUtils.damp(
+        v.visual.gearShifterMesh.rotation.x,
+        targetShiftTilt,
+        14,
+        dt
+      );
+    }
+    if (!inCockpitView) {
+      applyHumanPose(
+        this.playerVisual,
+        v.kind === 'scooter' ? 'drive_scooter' : 'drive_car',
+        0,
+        v.steerAngle
+      );
+    }
 
     const drifting =
       (handbrake ||
@@ -7079,10 +7398,8 @@ export class BudaiEngine {
     const visDist = baseVisDist * this.visRangeScale;
     const district = this.world.getDistrictAt(px, pz, py);
     const densityMult = computeTrafficDensityMultiplier(this.worldHour, district, this.weather.state);
-    const activeTrafficCap = Math.max(8, Math.round(44 * densityMult));
+    const activeTrafficCap = Math.max(16, Math.round(96 * densityMult));
     const playerSpeedAbs = this.currentVehicle ? Math.abs(this.currentVehicle.speed) : 0;
-    const playerYawSin = this.currentVehicle ? Math.sin(this.currentVehicle.yaw) : 0;
-    const playerYawCos = this.currentVehicle ? Math.cos(this.currentVehicle.yaw) : 1;
 
     this.closestPoliceDist = 999;
     let movingNpcCount = 0;
@@ -7125,7 +7442,7 @@ export class BudaiEngine {
         continue;
       }
 
-      if (!v.isPolice && !v.isParkedLocked && v.speed > 0.5) {
+      if (!v.isPolice && !v.isParkedLocked && !v.driverRemoved) {
         if (movingNpcCount >= activeTrafficCap) {
           v.visual.root.visible = false;
           continue;
@@ -7191,107 +7508,228 @@ export class BudaiEngine {
             v.yaw += 1.45 * dt;
           }
         }
-      } else if (v.speed > 0.5) {
+      } else if (!v.isParkedLocked && !v.driverRemoved) {
         const isHwy61 = v.aiAxis === 'z' && v.aiBaseRoute === HWY61_X;
+        const cruiseSpeed = v.aiCruiseSpeed ?? (isHwy61 ? 26 : 14);
         const laneHalf = isHwy61 ? 7.0 : Math.abs(v.aiLaneCoord - v.aiBaseRoute);
+        v.aiTurnCooldown = Math.max(0, (v.aiTurnCooldown ?? 0) - dt);
 
-        // Taiwan 48-second traffic signal compliance & night flashing yellow caution
-        let driveSpeed = v.speed;
+        // Taiwan 48-second traffic signal compliance, night flashing yellow caution, & intersection turning
+        let signalSpeedLimit = cruiseSpeed;
         let turnedAtSignal = false;
         const nightCaution =
           this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
         if (!isHwy61 && v.y < 3.0) {
           for (let ii = 0; ii < this.signalIntersections.length; ii++) {
             const inter = this.signalIntersections[ii];
+            if (Math.abs(v.x - inter.x) > 42 || Math.abs(v.z - inter.z) > 42) continue;
             if (v.aiAxis === 'z' && Math.abs(v.aiBaseRoute - inter.x) < 2.0) {
               const stopLineZ = inter.z - v.aiDir * (inter.d * 0.5 + 3.6);
               const distToStop = (stopLineZ - v.z) * v.aiDir;
-              if (distToStop > -3.2 && distToStop < 19) {
+              if (distToStop > -3.2 && distToStop < 20) {
                 const mode = getIntersectionAxisSignalMode(inter, 'ns');
                 const sig = evaluateTrafficSignal(ii, 'ns', mode, this.signalTime, nightCaution);
                 if (sig.phaseKind === 'flashing_yellow') {
                   if (distToStop > 0.5 && distToStop < 15) {
-                    driveSpeed = Math.min(driveSpeed, Math.max(7.2, v.speed * 0.68));
+                    signalSpeedLimit = Math.min(signalSpeedLimit, Math.max(7.2, cruiseSpeed * 0.68));
+                  }
+                  if (
+                    v.aiTurnCooldown <= 0 &&
+                    Math.abs(v.z - inter.z) < 2.2 &&
+                    ((v.id + ii) % 5 === 0)
+                  ) {
+                    const crossSpan = ROAD_SPANS.find(
+                      (sp) =>
+                        sp.axis === 'ew' &&
+                        Math.abs(sp.coord - inter.z) < 1.5 &&
+                        inter.x >= sp.min + 30 &&
+                        inter.x <= sp.max - 30
+                    );
+                    if (crossSpan) {
+                      const nextDir: 1 | -1 = v.aiDir > 0 ? -1 : 1; // 靠右右轉
+                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
+                      v.aiAxis = 'x';
+                      v.aiDir = nextDir;
+                      v.aiBaseRoute = crossSpan.coord;
+                      v.aiRouteMin = crossSpan.min + 12;
+                      v.aiRouteMax = crossSpan.max - 12;
+                      v.aiLanes = crossSpan.lanes;
+                      v.aiLaneOffset = 0;
+                      v.aiLaneCoord = crossSpan.coord + nextDir * nextLane;
+                      v.x = inter.x;
+                      v.z = v.aiLaneCoord;
+                      v.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+                      v.aiTurnCooldown = 10 + (v.id % 6);
+                      turnedAtSignal = true;
+                    }
                   }
                   break;
                 }
                 const wantsLeftTurn = mode === 'arrow_4_primary' && !inter.isInterchange && (v.id % 3 === 0);
+                const wantsRightTurn = !wantsLeftTurn && v.aiTurnCooldown <= 0 && ((v.id + ii) % 5 === 1);
                 if (wantsLeftTurn) {
                   if (!sig.allowLeftTurn) {
                     if (distToStop > -0.2) {
-                      driveSpeed = distToStop <= 2.6 ? 0 : v.speed * Math.min(1, distToStop / 14);
+                      signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
                     }
                   } else if (Math.abs(v.z - inter.z) < 2.2) {
                     const crossSpan = ROAD_SPANS.find(
                       (sp) =>
                         sp.axis === 'ew' &&
                         Math.abs(sp.coord - inter.z) < 1.5 &&
-                        inter.x >= sp.min &&
-                        inter.x <= sp.max
+                        inter.x >= sp.min + 25 &&
+                        inter.x <= sp.max - 25
                     );
                     if (crossSpan) {
                       const nextDir = v.aiDir;
-                      const nextLane = crossSpan.lanes === 4 ? 3.6 : 3.2;
+                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
                       v.aiAxis = 'x';
                       v.aiDir = nextDir;
                       v.aiBaseRoute = crossSpan.coord;
                       v.aiRouteMin = crossSpan.min + 12;
                       v.aiRouteMax = crossSpan.max - 12;
+                      v.aiLanes = crossSpan.lanes;
+                      v.aiLaneOffset = 0;
                       v.aiLaneCoord = crossSpan.coord + nextDir * nextLane;
                       v.x = inter.x;
                       v.z = v.aiLaneCoord;
                       v.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+                      v.aiTurnCooldown = 10 + (v.id % 6);
                       turnedAtSignal = true;
                     }
                   }
                 } else if (!sig.allowStraight && distToStop > -0.2) {
-                  driveSpeed = distToStop <= 2.6 ? 0 : v.speed * Math.min(1, distToStop / 14);
+                  signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
+                } else if (wantsRightTurn && sig.allowStraight && Math.abs(v.z - inter.z) < 2.2) {
+                  const crossSpan = ROAD_SPANS.find(
+                    (sp) =>
+                      sp.axis === 'ew' &&
+                      Math.abs(sp.coord - inter.z) < 1.5 &&
+                      inter.x >= sp.min + 30 &&
+                      inter.x <= sp.max - 30
+                  );
+                  if (crossSpan) {
+                    const nextDir: 1 | -1 = v.aiDir > 0 ? -1 : 1;
+                    const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
+                    v.aiAxis = 'x';
+                    v.aiDir = nextDir;
+                    v.aiBaseRoute = crossSpan.coord;
+                    v.aiRouteMin = crossSpan.min + 12;
+                    v.aiRouteMax = crossSpan.max - 12;
+                    v.aiLanes = crossSpan.lanes;
+                    v.aiLaneOffset = 0;
+                    v.aiLaneCoord = crossSpan.coord + nextDir * nextLane;
+                    v.x = inter.x;
+                    v.z = v.aiLaneCoord;
+                    v.yaw = nextDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+                    v.aiTurnCooldown = 10 + (v.id % 6);
+                    turnedAtSignal = true;
+                  }
                 }
                 break;
               }
             } else if (v.aiAxis === 'x' && Math.abs(v.aiBaseRoute - inter.z) < 2.0) {
               const stopLineX = inter.x - v.aiDir * (inter.w * 0.5 + 3.6);
               const distToStop = (stopLineX - v.x) * v.aiDir;
-              if (distToStop > -3.2 && distToStop < 19) {
+              if (distToStop > -3.2 && distToStop < 20) {
                 const mode = getIntersectionAxisSignalMode(inter, 'ew');
                 const sig = evaluateTrafficSignal(ii, 'ew', mode, this.signalTime, nightCaution);
                 if (sig.phaseKind === 'flashing_yellow') {
                   if (distToStop > 0.5 && distToStop < 15) {
-                    driveSpeed = Math.min(driveSpeed, Math.max(7.2, v.speed * 0.68));
+                    signalSpeedLimit = Math.min(signalSpeedLimit, Math.max(7.2, cruiseSpeed * 0.68));
+                  }
+                  if (
+                    v.aiTurnCooldown <= 0 &&
+                    Math.abs(v.x - inter.x) < 2.2 &&
+                    ((v.id + ii) % 5 === 0)
+                  ) {
+                    const crossSpan = ROAD_SPANS.find(
+                      (sp) =>
+                        sp.axis === 'ns' &&
+                        Math.abs(sp.coord - inter.x) < 1.5 &&
+                        inter.z >= sp.min + 30 &&
+                        inter.z <= sp.max - 30
+                    );
+                    if (crossSpan) {
+                      const nextDir: 1 | -1 = v.aiDir > 0 ? 1 : -1; // 靠右右轉
+                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
+                      v.aiAxis = 'z';
+                      v.aiDir = nextDir;
+                      v.aiBaseRoute = crossSpan.coord;
+                      v.aiRouteMin = crossSpan.min + 12;
+                      v.aiRouteMax = crossSpan.max - 12;
+                      v.aiLanes = crossSpan.lanes;
+                      v.aiLaneOffset = 0;
+                      v.aiLaneCoord = crossSpan.coord - nextDir * nextLane;
+                      v.x = v.aiLaneCoord;
+                      v.z = inter.z;
+                      v.yaw = nextDir > 0 ? 0 : Math.PI;
+                      v.aiTurnCooldown = 10 + (v.id % 6);
+                      turnedAtSignal = true;
+                    }
                   }
                   break;
                 }
                 const wantsLeftTurn = mode === 'arrow_4_primary' && !inter.isInterchange && (v.id % 3 === 0);
+                const wantsRightTurn = !wantsLeftTurn && v.aiTurnCooldown <= 0 && ((v.id + ii) % 5 === 1);
                 if (wantsLeftTurn) {
                   if (!sig.allowLeftTurn) {
                     if (distToStop > -0.2) {
-                      driveSpeed = distToStop <= 2.6 ? 0 : v.speed * Math.min(1, distToStop / 14);
+                      signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
                     }
                   } else if (Math.abs(v.x - inter.x) < 2.2) {
                     const crossSpan = ROAD_SPANS.find(
                       (sp) =>
                         sp.axis === 'ns' &&
                         Math.abs(sp.coord - inter.x) < 1.5 &&
-                        inter.z >= sp.min &&
-                        inter.z <= sp.max
+                        inter.z >= sp.min + 25 &&
+                        inter.z <= sp.max - 25
                     );
                     if (crossSpan) {
                       const nextDir: 1 | -1 = v.aiDir > 0 ? -1 : 1;
-                      const nextLane = crossSpan.lanes === 4 ? 3.6 : 3.2;
+                      const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
                       v.aiAxis = 'z';
                       v.aiDir = nextDir;
                       v.aiBaseRoute = crossSpan.coord;
                       v.aiRouteMin = crossSpan.min + 12;
                       v.aiRouteMax = crossSpan.max - 12;
+                      v.aiLanes = crossSpan.lanes;
+                      v.aiLaneOffset = 0;
                       v.aiLaneCoord = crossSpan.coord - nextDir * nextLane;
                       v.x = v.aiLaneCoord;
                       v.z = inter.z;
                       v.yaw = nextDir > 0 ? 0 : Math.PI;
+                      v.aiTurnCooldown = 10 + (v.id % 6);
                       turnedAtSignal = true;
                     }
                   }
                 } else if (!sig.allowStraight && distToStop > -0.2) {
-                  driveSpeed = distToStop <= 2.6 ? 0 : v.speed * Math.min(1, distToStop / 14);
+                  signalSpeedLimit = distToStop <= 2.6 ? 0 : cruiseSpeed * Math.min(1, distToStop / 14);
+                } else if (wantsRightTurn && sig.allowStraight && Math.abs(v.x - inter.x) < 2.2) {
+                  const crossSpan = ROAD_SPANS.find(
+                    (sp) =>
+                      sp.axis === 'ns' &&
+                      Math.abs(sp.coord - inter.x) < 1.5 &&
+                      inter.z >= sp.min + 30 &&
+                      inter.z <= sp.max - 30
+                  );
+                  if (crossSpan) {
+                    const nextDir: 1 | -1 = v.aiDir > 0 ? 1 : -1;
+                    const nextLane = crossSpan.lanes === 4 ? 3.6 : v.kind === 'scooter' ? 4.35 : 3.2;
+                    v.aiAxis = 'z';
+                    v.aiDir = nextDir;
+                    v.aiBaseRoute = crossSpan.coord;
+                    v.aiRouteMin = crossSpan.min + 12;
+                    v.aiRouteMax = crossSpan.max - 12;
+                    v.aiLanes = crossSpan.lanes;
+                    v.aiLaneOffset = 0;
+                    v.aiLaneCoord = crossSpan.coord - nextDir * nextLane;
+                    v.x = v.aiLaneCoord;
+                    v.z = inter.z;
+                    v.yaw = nextDir > 0 ? 0 : Math.PI;
+                    v.aiTurnCooldown = 10 + (v.id % 6);
+                    turnedAtSignal = true;
+                  }
                 }
                 break;
               }
@@ -7299,120 +7737,208 @@ export class BudaiEngine {
           }
         }
 
-        // 遇玩家車輛阻擋車道時完全煞停讓行，待玩家開走後恢復正常行駛
-        const npcDirX = Math.sin(v.yaw);
-        const npcDirZ = Math.cos(v.yaw);
-        if (!turnedAtSignal && driveSpeed > 0.05) {
-          const playerFwdDotNpc = playerYawSin * npcDirX + playerYawCos * npcDirZ;
-          if (
-            shouldTrafficYieldToPlayer(
-              v.x,
-              v.z,
-              npcDirX,
-              npcDirZ,
-              v.radius,
-              px,
-              pz,
-              playerSpeedAbs,
-              Boolean(this.currentVehicle),
-              playerFwdDotNpc
-            )
-          ) {
-            driveSpeed = 0;
-          }
-        }
+        if (!turnedAtSignal) {
+          // 僅對靠近玩家可視範圍內的活躍交通車執行完整前瞻避障與車道變道掃描，維持 60FPS
+          const nearPlayerForAi = Math.abs(v.x - px) < visDist + 40 && Math.abs(v.z - pz) < visDist + 40;
+          const obsList = this.scratchTrafficObstacles;
+          obsList.length = 0;
 
-        // 與前方其他 NPC 車輛保持安全車距避免追撞重疊
-        if (!turnedAtSignal && driveSpeed > 0.1) {
-          for (let j = 0; j < this.vehicles.length; j++) {
-            const other = this.vehicles[j];
-            if (other === v || !other.visual.root.visible || other.occupiedByPlayer) continue;
-            const odx = other.x - v.x;
-            const odz = other.z - v.z;
-            const fwd = odx * npcDirX + odz * npcDirZ;
-            if (fwd > 0.5 && fwd < v.radius + other.radius + 7.5) {
-              const lat = Math.abs(odx * -npcDirZ + odz * npcDirX);
-              if (lat < 2.5) {
-                driveSpeed =
-                  fwd < v.radius + other.radius + 3.2
-                    ? 0
-                    : Math.min(driveSpeed, other.speed * 0.85);
+          if (nearPlayerForAi) {
+            if (this.currentVehicle) {
+              const cv = this.currentVehicle;
+              if (Math.abs(cv.x - v.x) < 42 && Math.abs(cv.z - v.z) < 42) {
+                obsList.push({
+                  x: cv.x,
+                  z: cv.z,
+                  radius: cv.radius,
+                  speedMs: playerSpeedAbs,
+                  isStaticObstacle: playerSpeedAbs < 2.4,
+                });
+              }
+            } else if (Math.abs(px - v.x) < 28 && Math.abs(pz - v.z) < 28) {
+              obsList.push({
+                x: px,
+                z: pz,
+                radius: 0.75,
+                speedMs: 0,
+                isStaticObstacle: true,
+                isPedestrian: true,
+              });
+            }
+
+            for (let j = 0; j < this.vehicles.length; j++) {
+              const other = this.vehicles[j];
+              if (other === v || other.occupiedByPlayer) continue;
+              if (!other.visual.root.visible && !other.isParkedLocked && !other.exploded) continue;
+              if (Math.abs(other.x - v.x) > 42 || Math.abs(other.z - v.z) > 42) continue;
+              obsList.push({
+                x: other.x,
+                z: other.z,
+                radius: other.radius,
+                speedMs: Math.abs(other.speed),
+                isStaticObstacle: Boolean(other.isParkedLocked || other.exploded || other.driverRemoved || other.speed < 2.2),
+              });
+            }
+
+            for (let pi = 0; pi < this.pedestrians.length; pi++) {
+              const ped = this.pedestrians[pi];
+              if (!ped.visual.root.visible) continue;
+              const pedX = ped.visual.root.position.x;
+              const pedZ = ped.visual.root.position.z;
+              if (Math.abs(pedX - v.x) > 22 || Math.abs(pedZ - v.z) > 22) continue;
+              obsList.push({
+                x: pedX,
+                z: pedZ,
+                radius: 0.65,
+                speedMs: ped.speed,
+                isStaticObstacle: false,
+                isPedestrian: true,
+              });
+            }
+          }
+
+          const aiRes = evaluateTrafficVehicleAi({
+            x: v.x,
+            z: v.z,
+            speed: v.speed,
+            cruiseSpeed,
+            radius: v.radius,
+            aiAxis: v.aiAxis,
+            aiDir: v.aiDir,
+            aiBaseRoute: v.aiBaseRoute,
+            aiLaneCoord: v.aiLaneCoord,
+            currentLaneOffset: v.aiLaneOffset ?? 0,
+            lanes: v.aiLanes ?? (isHwy61 ? 4 : 2),
+            isScooter: v.kind === 'scooter',
+            signalSpeedLimit,
+            obstacles: obsList,
+            dt,
+          });
+
+          v.speed = aiRes.nextSpeed;
+          v.aiLaneOffset = aiRes.nextLaneOffset;
+          v.steerAngle = aiRes.steerAngle;
+          v.aiBraking = aiRes.braking;
+
+          const baseYaw = v.aiAxis === 'z' ? (v.aiDir > 0 ? 0 : Math.PI) : v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+          v.yaw = baseYaw + aiRes.yawDelta;
+
+          if (v.speed > 0.05) {
+            if (v.aiAxis === 'z') {
+              v.z += v.aiDir * v.speed * dt;
+              v.x = v.aiLaneCoord - v.aiDir * (v.aiLaneOffset ?? 0);
+              if (v.z > v.aiRouteMax) {
+                v.aiDir = -1;
+                v.yaw = Math.PI;
+                v.aiLaneOffset = 0;
+                v.x = v.aiBaseRoute + laneHalf;
+                v.aiLaneCoord = v.x;
+              } else if (v.z < v.aiRouteMin) {
+                v.aiDir = 1;
+                v.yaw = 0;
+                v.aiLaneOffset = 0;
+                v.x = v.aiBaseRoute - laneHalf;
+                v.aiLaneCoord = v.x;
+              }
+            } else {
+              v.x += v.aiDir * v.speed * dt;
+              v.z = v.aiLaneCoord + v.aiDir * (v.aiLaneOffset ?? 0);
+              if (v.x > v.aiRouteMax) {
+                v.aiDir = -1;
+                v.yaw = -Math.PI / 2;
+                v.aiLaneOffset = 0;
+                v.z = v.aiBaseRoute - laneHalf;
+                v.aiLaneCoord = v.z;
+              } else if (v.x < v.aiRouteMin) {
+                v.aiDir = 1;
+                v.yaw = Math.PI / 2;
+                v.aiLaneOffset = 0;
+                v.z = v.aiBaseRoute + laneHalf;
+                v.aiLaneCoord = v.z;
               }
             }
           }
         }
 
-        if (!turnedAtSignal && driveSpeed > 0.05) {
-          if (v.aiAxis === 'z') {
-            v.z += v.aiDir * driveSpeed * dt;
-            if (v.z > v.aiRouteMax) {
-              v.aiDir = -1;
-              v.yaw = Math.PI;
-              v.x = v.aiBaseRoute + laneHalf;
-              v.aiLaneCoord = v.x;
-            } else if (v.z < v.aiRouteMin) {
-              v.aiDir = 1;
-              v.yaw = 0;
-              v.x = v.aiBaseRoute - laneHalf;
-              v.aiLaneCoord = v.x;
-            }
-          } else {
-            v.x += v.aiDir * driveSpeed * dt;
-            if (v.x > v.aiRouteMax) {
-              v.aiDir = -1;
-              v.yaw = -Math.PI / 2;
-              v.z = v.aiBaseRoute - laneHalf;
-              v.aiLaneCoord = v.z;
-            } else if (v.x < v.aiRouteMin) {
-              v.aiDir = 1;
-              v.yaw = Math.PI / 2;
-              v.z = v.aiBaseRoute + laneHalf;
-              v.aiLaneCoord = v.z;
-            }
-          }
-        }
-
-        // Spatial NPC recycling: keep moving traffic smoothly populated within ~1150m of the player across the 18km world (zero per-frame array allocation)
-        if (this.phase === 'playing' && !v.isParkedLocked && Math.hypot(v.x - px, v.z - pz) > 1350) {
+        // Spatial NPC recycling: 動態於玩家周邊活躍街區安全補車（無重疊且不突兀閃現於鏡頭前）
+        if (this.phase === 'playing' && !v.isParkedLocked && Math.hypot(v.x - px, v.z - pz) > 920) {
           const nearbySpans = this.scratchNearbySpans;
           nearbySpans.length = 0;
           for (let sIdx = 0; sIdx < ROAD_SPANS.length; sIdx++) {
             const sp = ROAD_SPANS[sIdx];
             if (sp.max - sp.min < 160) continue;
             if (sp.axis === 'ns') {
-              if (Math.abs(sp.coord - px) < 950 && pz >= sp.min - 450 && pz <= sp.max + 450) {
+              if (Math.abs(sp.coord - px) < 760 && pz >= sp.min - 350 && pz <= sp.max + 350) {
                 nearbySpans.push(sp);
               }
-            } else if (Math.abs(sp.coord - pz) < 950 && px >= sp.min - 450 && px <= sp.max + 450) {
+            } else if (Math.abs(sp.coord - pz) < 760 && px >= sp.min - 350 && px <= sp.max + 350) {
               nearbySpans.push(sp);
             }
           }
+
+          const occupied = this.scratchTrafficOccupied;
+          occupied.length = 0;
+          for (let oi = 0; oi < this.vehicles.length; oi++) {
+            const ov = this.vehicles[oi];
+            if (ov === v) continue;
+            occupied.push({
+              x: ov.x,
+              z: ov.z,
+              laneCoord: ov.aiLaneCoord,
+              axis: ov.aiAxis,
+            });
+          }
+
           if (nearbySpans.length > 0 && !isHwy61) {
-            const pick = nearbySpans[v.id % nearbySpans.length];
-            v.aiAxis = pick.axis === 'ns' ? 'z' : 'x';
-            v.aiBaseRoute = pick.coord;
-            v.aiRouteMin = pick.min + 12;
-            v.aiRouteMax = pick.max - 12;
-            const lOff = pick.lanes === 4 ? (v.id % 2 === 0 ? 7.2 : 3.6) : 3.2;
-            const targetPos = v.aiAxis === 'z' ? pz : px;
-            const clampedAlong = THREE.MathUtils.clamp(
-              targetPos + (v.aiDir > 0 ? -340 : 340),
-              v.aiRouteMin,
-              v.aiRouteMax
-            );
-            if (v.aiAxis === 'z') {
-              v.x = pick.coord - v.aiDir * lOff;
-              v.aiLaneCoord = v.x;
-              v.z = clampedAlong;
-              v.yaw = v.aiDir > 0 ? 0 : Math.PI;
-            } else {
-              v.z = pick.coord + v.aiDir * lOff;
-              v.aiLaneCoord = v.z;
-              v.x = clampedAlong;
-              v.yaw = v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+            const pick = nearbySpans[(v.id + Math.floor(this.signalTime)) % nearbySpans.length];
+            const nextAxis = pick.axis === 'ns' ? 'z' : 'x';
+            const lOff = pick.lanes === 4 ? (v.id % 2 === 0 ? 7.2 : 3.6) : v.kind === 'scooter' ? 4.35 : 3.2;
+            const nextLaneCoord =
+              nextAxis === 'z' ? pick.coord - v.aiDir * lOff : pick.coord + v.aiDir * lOff;
+            const safeAlong = findSafeTrafficRespawnAlongCoord({
+              axis: nextAxis,
+              dir: v.aiDir,
+              laneCoord: nextLaneCoord,
+              routeMin: pick.min + 12,
+              routeMax: pick.max - 12,
+              playerAlong: nextAxis === 'z' ? pz : px,
+              vehicleId: v.id,
+              occupied,
+            });
+            if (safeAlong !== null) {
+              v.aiAxis = nextAxis;
+              v.aiBaseRoute = pick.coord;
+              v.aiRouteMin = pick.min + 12;
+              v.aiRouteMax = pick.max - 12;
+              v.aiLanes = pick.lanes;
+              v.aiLaneOffset = 0;
+              v.aiLaneCoord = nextLaneCoord;
+              if (nextAxis === 'z') {
+                v.x = nextLaneCoord;
+                v.z = safeAlong;
+                v.yaw = v.aiDir > 0 ? 0 : Math.PI;
+              } else {
+                v.z = nextLaneCoord;
+                v.x = safeAlong;
+                v.yaw = v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+              }
             }
           } else if (isHwy61) {
-            v.z = THREE.MathUtils.clamp(pz + (v.aiDir > 0 ? -360 : 360), -4350, 13150);
+            const safeAlong = findSafeTrafficRespawnAlongCoord({
+              axis: 'z',
+              dir: v.aiDir,
+              laneCoord: v.aiLaneCoord,
+              routeMin: -4350,
+              routeMax: 13150,
+              playerAlong: pz,
+              vehicleId: v.id,
+              occupied,
+            });
+            if (safeAlong !== null) {
+              v.aiLaneOffset = 0;
+              v.x = v.aiLaneCoord;
+              v.z = safeAlong;
+            }
           }
         }
       }
@@ -7430,6 +7956,17 @@ export class BudaiEngine {
           : this.world.groundHeightAt(v.x, v.z, v.y);
       v.visual.root.position.set(v.x, v.y, v.z);
       v.visual.root.rotation.y = v.yaw;
+      if (!v.isPolice && !v.isParkedLocked) {
+        v.visual.taillightMat.emissiveIntensity = v.aiBraking
+          ? 2.5
+          : this.timeOfDay === 'night'
+            ? 0.95
+            : 0.65;
+        v.visual.headlightMat.emissiveIntensity = this.timeOfDay === 'night' ? 2.1 : 0.75;
+        for (let fi = 0; fi < v.visual.frontSteerPivots.length; fi++) {
+          v.visual.frontSteerPivots[fi].rotation.y = v.steerAngle;
+        }
+      }
       if (v.speed > 0.1) {
         v.visual.wheels.forEach((w) => {
           w.rotation.x += (v.speed * dt) / 0.36;
@@ -7671,140 +8208,311 @@ export class BudaiEngine {
           this.raiseWanted(ch.wantedGain);
         }
         this.showToast(`${ch.title} 完成！獲得劇情賞金 +$${ch.reward.toLocaleString()}`);
-        this.activateStoryChapter(this.storyChapterIndex + 1);
+        this.activateStoryChapter(this.storyChapterIndex + 1, true);
         void this.saveProgress('autosave', false);
       }
     }
 
-    // 4. Active Mission Logic
+    // 4. Active Mission Logic (Interactive Tasks + Stage Cutscenes)
     if (this.mission.active) {
       this.mission.timeLeft -= dt;
       if (this.mission.timeLeft <= 0) {
         this.mission.active = false;
+        this.mission.missionStage = undefined;
+        this.activeRepeatableJob = null;
+        this.missionTaskProgress = 0;
+        this.missionHoldActive = false;
         this.missionWaypointMesh.visible = false;
         this.showToast('任務超時失敗！再試一次吧');
         return;
       }
 
-      const distToTarget = Math.hypot(px - this.mission.targetX, pz - this.mission.targetZ);
-      if (this.mission.id === 'oyster_express' && distToTarget < 8.5) {
-        this.completeMission(1800, '鮮蚵急速外送成功！獲得賞金 $1,800');
-      } else if (this.mission.id === 'haomeili_express' && distToTarget < 9.5) {
-        this.completeMission(2400, '台61線南下好美里彩繪村送達！獲得賞金 $2,400');
-      } else if (this.mission.id === 'salt_smuggler' && distToTarget < 8.5) {
-        this.mission.progress++;
-        this.audio.playPickup();
-        if (this.mission.progress >= this.mission.total) {
-          this.completeMission(2600, '洲南鹽場走私全部送達！獲得賞金 $2,600');
-        } else {
-          const nextPt = this.saltTargets[this.mission.progress];
-          this.mission.targetX = nextPt[0];
-          this.mission.targetZ = nextPt[1];
-          this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
-          this.raiseWanted(1);
-          this.showToast(`貨物送達 (${this.mission.progress}/${this.mission.total})！前往下一個鹽堆據點`);
-        }
-      } else if (this.mission.id === 'beimen_salt_run' && distToTarget < 12) {
-        this.completeMission(3600, '北門鮮鹽跨縣急運成功送達布袋觀光魚市！獲得賞金 $3,600');
-      } else if (this.mission.id === 'campus_courier' && distToTarget < 14) {
-        this.mission.progress++;
-        this.audio.playPickup();
-        if (this.mission.progress >= this.mission.total) {
-          this.completeMission(3200, '布袋全區校際教材急件派送成功！獲得賞金 $3,200');
-        } else {
-          const nextPt = this.campusTargets[this.mission.progress];
-          this.mission.targetX = nextPt[0];
-          this.mission.targetZ = nextPt[1];
-          this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
-          this.showToast(`教材送達 (${this.mission.progress}/${this.mission.total})！下一站：${nextPt[2]}`);
-        }
-      } else if (this.mission.id === 'puppet_delivery' && distToTarget < 14) {
-        this.mission.progress++;
-        this.audio.playPickup();
-        if (this.mission.progress >= this.mission.total) {
-          this.completeMission(2600, '布袋戲偶順利登台！掌中戲開演，獲得賞金 $2,600');
-        } else {
-          const nextPt = this.puppetTargets[this.mission.progress];
-          this.mission.targetX = nextPt[0];
-          this.mission.targetZ = nextPt[1];
-          this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
-          this.showToast(`戲偶送達 (${this.mission.progress}/${this.mission.total})！下一站：${nextPt[2]}`);
-        }
-      } else if (this.mission.id === 'sea_patrol' && distToTarget < 16) {
-        this.mission.progress++;
-        this.audio.playPickup();
-        if (this.mission.progress >= this.mission.total) {
-          this.completeMission(1800, '海岸快艇巡航圓滿完成！獲得海巡賞金 $1,800');
-        } else {
-          const nextPt = this.seaPatrolTargets[this.mission.progress];
-          this.mission.targetX = nextPt[0];
-          this.mission.targetZ = nextPt[1];
-          this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
-          this.showToast(`浮標報到 (${this.mission.progress}/${this.mission.total})！下一航點：${nextPt[2]}`);
-        }
-      } else if (
-        (this.mission.id === 'delivery_loop' ||
-          this.mission.id === 'taxi_fare' ||
-          this.mission.id === 'freight_haul') &&
+      if (
+        this.mission.missionStage === 'dropoff' &&
+        this.mission.id === 'taxi_fare' &&
         this.activeRepeatableJob
       ) {
-        const job = this.activeRepeatableJob;
         const fourWheel =
           Boolean(this.currentVehicle) &&
           this.currentVehicle!.kind !== 'scooter' &&
           this.currentVehicle!.kind !== 'boat';
-
-        if (this.mission.missionStage === 'dropoff' && this.mission.id === 'taxi_fare') {
-          if (!fourWheel) {
-            this.jobOffVehicleTimer += dt;
-            if (this.jobOffVehicleTimer > 12) {
-              this.cancelActiveMission();
-              this.showToast('乘客久候下車，計程車載客任務失敗！');
-              return;
-            }
-          } else {
-            this.jobOffVehicleTimer = 0;
+        if (!fourWheel) {
+          this.jobOffVehicleTimer += dt;
+          if (this.jobOffVehicleTimer > 12) {
+            this.cancelActiveMission();
+            this.showToast('乘客久候下車，計程車載客任務失敗！');
+            return;
           }
+        } else {
+          this.jobOffVehicleTimer = 0;
+        }
+      }
+
+      const distToTarget = Math.hypot(px - this.mission.targetX, pz - this.mission.targetZ);
+      const zoneRadius = this.getMissionZoneRadius(this.mission.id);
+      const inZone = distToTarget < zoneRadius;
+      const taskCfg = resolveMissionTaskConfig(
+        this.mission.id,
+        this.mission.missionStage ?? 'main'
+      );
+
+      if (
+        taskCfg.kind === 'cargo_load' ||
+        taskCfg.kind === 'cargo_unload' ||
+        taskCfg.kind === 'decrypt_signal' ||
+        taskCfg.kind === 'waypoint'
+      ) {
+        const speedMs = this.currentVehicle ? Math.abs(this.currentVehicle.speed) : 0;
+        const holding = this.heldKeys.has('KeyE') || this.missionHoldActive;
+        const evalRes = evaluateMissionHoldTask({
+          kind: taskCfg.kind,
+          inZone,
+          speedMs,
+          holdingAction: holding,
+          currentProgress: this.missionTaskProgress,
+          durationSec: taskCfg.durationSec,
+          dt,
+        });
+        this.missionTaskProgress = evalRes.progress;
+
+        if (evalRes.speedTooHigh && holding && this.speedTrapToastCooldown <= 0) {
+          this.speedTrapToastCooldown = 2.0;
+          this.showToast('請先減速停車穩住車身再進行現場作業！');
         }
 
-        if (this.mission.missionStage === 'pickup' && distToTarget < 11) {
-          if (this.mission.id === 'taxi_fare' && !fourWheel) {
-            if (this.speedTrapToastCooldown <= 0) {
-              this.speedTrapToastCooldown = 2.5;
-              this.showToast('計程車載客需駕駛四輪汽車前來接送！');
-            }
-          } else {
-            this.mission.missionStage = 'dropoff';
-            this.mission.progress = 1;
-            this.mission.targetX = job.dropoffX;
-            this.mission.targetZ = job.dropoffZ;
-            this.mission.timeLeft = job.dropoffTimeSec;
-            this.mission.objective = `送往終點「${job.dropoffLabel}」領取報酬 $${job.rewardCash.toLocaleString()}`;
-            this.missionWaypointMesh.position.set(job.dropoffX, 14, job.dropoffZ);
-            this.audio.playPickup();
-            this.showToast(`已完成取件／上車！火速前往「${job.dropoffLabel}」`);
+        if (evalRes.completed) {
+          this.missionTaskProgress = 0;
+          this.missionHoldActive = false;
+          if (taskCfg.triggerPoliceAmbush) {
+            this.raiseWanted(1);
           }
-        } else if (this.mission.missionStage === 'dropoff' && distToTarget < 11) {
-          this.activeRepeatableJob = null;
-          this.jobOffVehicleTimer = 0;
-          this.completeMission(
-            job.rewardCash,
-            `${job.title} 完成！獲得報酬 +$${job.rewardCash.toLocaleString()}`
-          );
+          this.spawnParticles(this.mission.targetX, py + 1.2, this.mission.targetZ, 12, 0xfacc15, 5.5);
+          this.advanceActiveMissionStage();
         }
       }
     }
   }
 
-  private completeMission(reward: number, msg: string): void {
+  private getMissionZoneRadius(missionId: string | null): number {
+    if (missionId === 'sea_patrol') return 18;
+    if (missionId === 'campus_courier' || missionId === 'puppet_delivery') return 15;
+    if (
+      missionId === 'beimen_salt_run' ||
+      missionId === 'delivery_loop' ||
+      missionId === 'taxi_fare' ||
+      missionId === 'freight_haul'
+    ) {
+      return 12;
+    }
+    return 10.5;
+  }
+
+  private handleMissionInstantInteraction(kind: 'photo_evidence' | 'honk_signal'): boolean {
+    if (!this.mission.active) return false;
+    const px = this.currentVehicle ? this.currentVehicle.x : this.playerX;
+    const py = this.currentVehicle ? this.currentVehicle.y : this.playerY;
+    const pz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
+    const dist = Math.hypot(px - this.mission.targetX, pz - this.mission.targetZ);
+    if (dist > this.getMissionZoneRadius(this.mission.id) + 2) return false;
+
+    const cfg = resolveMissionTaskConfig(this.mission.id, this.mission.missionStage ?? 'main');
+    if (cfg.kind !== kind) return false;
+
+    if (kind === 'photo_evidence') {
+      this.cameraFlashTimer = 0.9;
+      this.audio.playCameraShutter();
+      this.spawnParticles(this.mission.targetX, py + 1.4, this.mission.targetZ, 10, 0xfef08a, 4.8);
+    } else {
+      this.spawnParticles(this.mission.targetX, py + 1.1, this.mission.targetZ, 10, 0x38bdf8, 4.5);
+    }
+    this.advanceActiveMissionStage();
+    return true;
+  }
+
+  private advanceActiveMissionStage(): void {
+    const id = this.mission.id;
+    if (!id) return;
+
+    if (id === 'oyster_express') {
+      this.completeMission(1800, '鮮蚵卸貨點交完成！獲得賞金 $1,800', '主廚已簽收布袋鮮蚵，這批貨準時上桌了！');
+      return;
+    }
+    if (id === 'haomeili_express') {
+      this.completeMission(2400, '好美里彩繪村拍照交貨成功！獲得賞金 $2,400', '送達憑證上傳完畢，彩繪村商家已即時撥款！');
+      return;
+    }
+    if (id === 'high_heel_stunt') {
+      this.completeMission(1500, '高跟鞋教堂廣場特技打卡完成！獲得賞金 $1,500', '整座海景公園都在看你的座駕表現！');
+      return;
+    }
+    if (id === 'beimen_salt_run') {
+      this.completeMission(3600, '北門鮮鹽跨縣急運成功送達布袋觀光魚市！獲得賞金 $3,600', '井仔腳特選日曬海鹽安全入庫，跨縣報酬已入帳！');
+      return;
+    }
+
+    if (id === 'salt_smuggler') {
+      this.mission.progress++;
+      this.audio.playPickup();
+      if (this.mission.progress >= this.mission.total) {
+        this.completeMission(2600, '洲南鹽場走私全部送達！獲得賞金 $2,600', '所有結晶鹽包已安全封存並避開海巡掃蕩！');
+      } else {
+        const nextPt = this.saltTargets[this.mission.progress];
+        this.mission.targetX = nextPt[0];
+        this.mission.targetZ = nextPt[1];
+        this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
+        this.showToast(`信標已關閉並裝車 (${this.mission.progress}/${this.mission.total})！前往下一處鹽堆`);
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: nextPt[0],
+            targetZ: nextPt[1],
+            speaker: '鹽場線人',
+            subtitle: `第 ${this.mission.progress} 批鹽包封存完畢！警力已察覺異常，火速前往下一處鹽堆！`,
+          })
+        );
+      }
+      return;
+    }
+
+    if (id === 'campus_courier') {
+      this.mission.progress++;
+      this.audio.playPickup();
+      if (this.mission.progress >= this.mission.total) {
+        this.completeMission(3200, '布袋全區校際教材急件派送成功！獲得賞金 $3,200', '四所校園教材與冰飲補給已全數簽收完成！');
+      } else {
+        const nextPt = this.campusTargets[this.mission.progress];
+        this.mission.targetX = nextPt[0];
+        this.mission.targetZ = nextPt[1];
+        this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
+        this.showToast(`補給搬運完成 (${this.mission.progress}/${this.mission.total})！下一站：${nextPt[2]}`);
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: nextPt[0],
+            targetZ: nextPt[1],
+            speaker: '校區行政主任',
+            subtitle: `簽收完成！下一批教材急件送往「${nextPt[2]}」。`,
+          })
+        );
+      }
+      return;
+    }
+
+    if (id === 'puppet_delivery') {
+      this.mission.progress++;
+      this.audio.playPickup();
+      if (this.mission.progress >= this.mission.total) {
+        this.completeMission(2600, '布袋戲偶順利登台！掌中戲開演，獲得賞金 $2,600', '鑼鼓聲響起，百年掌中戲班準時在布袋開演！');
+      } else {
+        const nextPt = this.puppetTargets[this.mission.progress];
+        this.mission.targetX = nextPt[0];
+        this.mission.targetZ = nextPt[1];
+        this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
+        this.showToast(`戲偶通知交接 (${this.mission.progress}/${this.mission.total})！下一站：${nextPt[2]}`);
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: nextPt[0],
+            targetZ: nextPt[1],
+            speaker: '戲班團長',
+            subtitle: `戲偶箱安全接應！立刻趕往下一站「${nextPt[2]}」。`,
+          })
+        );
+      }
+      return;
+    }
+
+    if (id === 'sea_patrol') {
+      this.mission.progress++;
+      this.audio.playPickup();
+      if (this.mission.progress >= this.mission.total) {
+        this.completeMission(1800, '海岸快艇巡航圓滿完成！獲得海巡賞金 $1,800', '布袋外海巡邏拍照蒐證回報完成！');
+      } else {
+        const nextPt = this.seaPatrolTargets[this.mission.progress];
+        this.mission.targetX = nextPt[0];
+        this.mission.targetZ = nextPt[1];
+        this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
+        this.showToast(`海域蒐證完成 (${this.mission.progress}/${this.mission.total})！下一航點：${nextPt[2]}`);
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: nextPt[0],
+            targetZ: nextPt[1],
+            speaker: '海巡觀測站',
+            subtitle: `影像已傳回！調轉船頭前往下一航點「${nextPt[2]}」。`,
+          })
+        );
+      }
+      return;
+    }
+
+    if ((id === 'delivery_loop' || id === 'taxi_fare' || id === 'freight_haul') && this.activeRepeatableJob) {
+      const job = this.activeRepeatableJob;
+      const fourWheel =
+        Boolean(this.currentVehicle) &&
+        this.currentVehicle!.kind !== 'scooter' &&
+        this.currentVehicle!.kind !== 'boat';
+
+      if (this.mission.missionStage === 'pickup') {
+        if (id === 'taxi_fare' && !fourWheel) {
+          this.showToast('計程車載客需駕駛四輪汽車前來接送！');
+          return;
+        }
+        this.mission.missionStage = 'dropoff';
+        this.mission.progress = 1;
+        this.mission.targetX = job.dropoffX;
+        this.mission.targetZ = job.dropoffZ;
+        this.mission.timeLeft = job.dropoffTimeSec;
+        this.mission.objective = `送往終點「${job.dropoffLabel}」完成交接，領取 $${job.rewardCash.toLocaleString()}`;
+        this.missionWaypointMesh.position.set(job.dropoffX, 14, job.dropoffZ);
+        this.audio.playPickup();
+        this.showToast(`已完成現場取貨／載客！火速前往「${job.dropoffLabel}」`);
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: job.title,
+            targetX: job.dropoffX,
+            targetZ: job.dropoffZ,
+            speaker: id === 'taxi_fare' ? '沿海乘客' : '現場發貨員',
+            subtitle:
+              id === 'taxi_fare'
+                ? `乘客已坐穩上車，請開往「${job.dropoffLabel}」！`
+                : `貨箱已裝載鎖固，出發前往「${job.dropoffLabel}」進行點交！`,
+          })
+        );
+      } else {
+        this.activeRepeatableJob = null;
+        this.jobOffVehicleTimer = 0;
+        this.completeMission(
+          job.rewardCash,
+          `${job.title} 完成！獲得報酬 +$${job.rewardCash.toLocaleString()}`,
+          `已於「${job.dropoffLabel}」完成現場點交簽收！`
+        );
+      }
+    }
+  }
+
+  private completeMission(reward: number, msg: string, cutsceneSubtitle?: string): void {
+    const title = this.mission.title || '布袋差事';
+    const tx = this.mission.targetX;
+    const tz = this.mission.targetZ;
     this.cash += reward;
     this.mission.active = false;
     this.mission.id = null;
     this.mission.missionStage = undefined;
     this.activeRepeatableJob = null;
+    this.missionTaskProgress = 0;
+    this.missionHoldActive = false;
     this.missionWaypointMesh.visible = false;
     this.audio.playMissionComplete();
     this.showToast(msg);
+    this.triggerMissionCutscene(
+      buildMissionCutscenePreset('mission_complete', {
+        title,
+        targetX: tx,
+        targetZ: tz,
+        subtitle: cutsceneSubtitle ?? msg,
+      })
+    );
     void this.saveProgress('autosave', false);
   }
 
@@ -7908,13 +8616,14 @@ export class BudaiEngine {
     for (const m of this.world.missionTriggers) {
       if (Math.hypot(px - m.x, pz - m.z) < 7.0) {
         this.audio.playPickup();
+        this.missionTaskProgress = 0;
         if (m.id === 'oyster_express') {
           this.mission = {
             active: true,
             id: 'oyster_express',
             title: '鮮蚵急速外送',
-            objective: '駕駛車輛跨過布新橋，將鮮蚵送至高跟鞋教堂海景公園',
-            timeLeft: 85,
+            objective: '駕駛車輛跨過布新橋送至高跟鞋教堂海景公園，停車長按 [E] 卸貨點交',
+            timeLeft: 95,
             targetX: -790,
             targetZ: -240,
             progress: 0,
@@ -7922,15 +8631,24 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(-790, 14, -240);
           this.missionWaypointMesh.visible = true;
-          this.showToast('任務開始：鮮蚵急速外送！沿布新橋衝向高跟鞋教堂');
+          this.showToast('任務開始：鮮蚵急速外送！抵達公園後長按 E 卸貨點交');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '鮮蚵急速外送',
+              targetX: -790,
+              targetZ: -240,
+              speaker: '魚市鮮蚵盤商',
+              subtitle: '這批特選鮮蚵趁新鮮送往高跟鞋教堂海景公園，停穩後長按 E 卸貨交給主廚！',
+            })
+          );
         } else if (m.id === 'salt_smuggler') {
           const pt = this.saltTargets[0];
           this.mission = {
             active: true,
             id: 'salt_smuggler',
             title: '洲南鹽場走私',
-            objective: '收集洲南鹽場 4 處結晶鹽堆貨物並閃避警方追緝',
-            timeLeft: 105,
+            objective: '抵達結晶鹽堆後長按 [E] 干擾海巡信標並封存鹽包（共 4 處）',
+            timeLeft: 120,
             targetX: pt[0],
             targetZ: pt[1],
             progress: 0,
@@ -7938,14 +8656,23 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(pt[0], 14, pt[1]);
           this.missionWaypointMesh.visible = true;
-          this.showToast('任務開始：洲南鹽場走私！前往金色光柱領貨');
+          this.showToast('任務開始：洲南鹽場走私！抵達後長按 E 干擾信標領貨');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '洲南鹽場走私',
+              targetX: pt[0],
+              targetZ: pt[1],
+              speaker: '海港接頭人',
+              subtitle: '潛入洲南鹽田封存 4 處私鹽，每次長按 E 干擾雷達都會驚動附近巡警！',
+            })
+          );
         } else if (m.id === 'high_heel_stunt') {
           this.mission = {
             active: true,
             id: 'high_heel_stunt',
             title: '高跟鞋飛車挑戰',
-            objective: '加速衝上高跟鞋教堂旁海岸跳台，完成滯空特技',
-            timeLeft: 65,
+            objective: '衝上高跟鞋教堂旁海岸跳台騰空飛躍，或於廣場按 [H] 鳴笛打卡',
+            timeLeft: 75,
             targetX: -790,
             targetZ: -98,
             progress: 0,
@@ -7954,13 +8681,22 @@ export class BudaiEngine {
           this.missionWaypointMesh.position.set(-790, 14, -98);
           this.missionWaypointMesh.visible = true;
           this.showToast('任務開始：全速衝上高跟鞋教堂海景跳台！');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '高跟鞋飛車挑戰',
+              targetX: -790,
+              targetZ: -98,
+              speaker: '街頭車手俱樂部',
+              subtitle: '全速衝向高跟鞋海景跳台滯空飛躍，展現布袋最狂的海岸飛車特技！',
+            })
+          );
         } else if (m.id === 'haomeili_express') {
           this.mission = {
             active: true,
             id: 'haomeili_express',
             title: '好美里南堤急速直送',
-            objective: '沿台17線或台61線南下 4.4 公里衝往好美里 3D 彩繪村廣場',
-            timeLeft: 165,
+            objective: '沿台61線衝往好美里 3D 彩繪村廣場，抵達後按 [E] 拍照驗收',
+            timeLeft: 175,
             targetX: -1620,
             targetZ: 4415,
             progress: 0,
@@ -7968,14 +8704,23 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(-1620, 14, 4415);
           this.missionWaypointMesh.visible = true;
-          this.showToast('任務開始：南下衝往好美里彩繪村！');
+          this.showToast('任務開始：南下衝往好美里彩繪村並拍照交貨！');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '好美里南堤急速直送',
+              targetX: -1620,
+              targetZ: 4415,
+              speaker: '彩繪村文創工坊',
+              subtitle: '沿台 61 線快速公路全速南下，送抵廣場後別忘了按 E 拍照回傳驗收！',
+            })
+          );
         } else if (m.id === 'beimen_salt_run') {
           this.mission = {
             active: true,
             id: 'beimen_salt_run',
             title: '北門鮮鹽跨縣急運',
-            objective: '將北門現曬海鹽沿台17線或台61線全速北返送往布袋觀光魚市',
-            timeLeft: 260,
+            objective: '載運北門井仔腳精品日曬鹽北返布袋魚市，停妥後長按 [E] 裝卸交貨',
+            timeLeft: 265,
             targetX: -68,
             targetZ: 16,
             progress: 0,
@@ -7983,15 +8728,24 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(-68, 14, 16);
           this.missionWaypointMesh.visible = true;
-          this.showToast('任務開始：北返布袋觀光魚市交付北門海鹽！');
+          this.showToast('任務開始：北返布袋觀光魚市並長按 E 交付海鹽！');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '北門鮮鹽跨縣急運',
+              targetX: -68,
+              targetZ: 16,
+              speaker: '井仔腳鹽田班長',
+              subtitle: '跨縣 13 公里長征啟動，把這車頂級瓦盤海鹽安全送回布袋觀光魚市！',
+            })
+          );
         } else if (m.id === 'campus_courier') {
           const pt = this.campusTargets[0];
           this.mission = {
             active: true,
             id: 'campus_courier',
             title: '校際教材急件派送',
-            objective: '依序送達課本與體育器材至布袋國小、布袋國中、過溝國中、好美國小',
-            timeLeft: 180,
+            objective: '依序送往布袋四所校區，停靠校門長按 [E] 搬運補給簽收',
+            timeLeft: 195,
             targetX: pt[0],
             targetZ: pt[1],
             progress: 0,
@@ -7999,15 +8753,24 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(pt[0], 14, pt[1]);
           this.missionWaypointMesh.visible = true;
-          this.showToast(`任務開始：派送教材至 ${pt[2]} 等 4 所布袋校區！`);
+          this.showToast(`任務開始：派送教材至 ${pt[2]} 等 4 所校區（停穩後長按 E 搬運）！`);
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '校際教材急件派送',
+              targetX: pt[0],
+              targetZ: pt[1],
+              speaker: '布袋文教補給站',
+              subtitle: `首站「${pt[2]}」，抵達校門口停穩後長按 E 將冰飲教材搬進帳篷！`,
+            })
+          );
         } else if (m.id === 'puppet_delivery') {
           const pt = this.puppetTargets[0];
           this.mission = {
             active: true,
             id: 'puppet_delivery',
             title: '布袋戲偶急送登台',
-            objective: '依序將布袋戲偶送到嘉應廟牌樓、布袋郵局與布袋國小校門，讓掌中戲準時開演',
-            timeLeft: 240,
+            objective: '依序送達嘉應廟、鎮民廣場與布袋國小，抵達後按 [H] 鳴笛通知劇團接手',
+            timeLeft: 250,
             targetX: pt[0],
             targetZ: pt[1],
             progress: 0,
@@ -8015,15 +8778,24 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(pt[0], 14, pt[1]);
           this.missionWaypointMesh.visible = true;
-          this.showToast(`任務開始：戲偶箱已上車，先送往 ${pt[2]}！`);
+          this.showToast(`任務開始：戲偶箱已上車，抵達 ${pt[2]} 後按 H 鳴笛通知！`);
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '布袋戲偶急送登台',
+              targetX: pt[0],
+              targetZ: pt[1],
+              speaker: '布袋戲偶社老師傅',
+              subtitle: `吉時快到了！第一站「${pt[2]}」，到場後按 H 鳴笛通知戲班接棚！`,
+            })
+          );
         } else if (m.id === 'sea_patrol') {
           const pt = this.seaPatrolTargets[0];
           this.mission = {
             active: true,
             id: 'sea_patrol',
             title: '海岸快艇巡航',
-            objective: '駕駛快艇依序巡航高跟鞋海灣、外航道、商港防波堤浮標並返回碼頭',
-            timeLeft: 140,
+            objective: '駕駛快艇接近各海域浮標，按 [E] 拍攝海域蒐證影像回報',
+            timeLeft: 155,
             targetX: pt[0],
             targetZ: pt[1],
             progress: 0,
@@ -8031,7 +8803,16 @@ export class BudaiEngine {
           };
           this.missionWaypointMesh.position.set(pt[0], 14, pt[1]);
           this.missionWaypointMesh.visible = true;
-          this.showToast(`任務開始：請登船駕艇，依序航向 ${pt[2]} 等海域浮標！`);
+          this.showToast(`任務開始：請駕艇航向 ${pt[2]} 並按 E 拍照蒐證！`);
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '海岸快艇巡航',
+              targetX: pt[0],
+              targetZ: pt[1],
+              speaker: '布袋海巡分隊',
+              subtitle: `海上警戒升起，依序巡航 4 座海域浮標並按 E 拍下現場回報！`,
+            })
+          );
         }
         return;
       }
@@ -8180,6 +8961,11 @@ export class BudaiEngine {
     v.visual.root.visible = true;
     v.speed = Math.max(0, v.speed * 0.4);
     v.driftAngle = 0;
+    v.shiftTimer = 0;
+    v.downshiftDragTimer = 0;
+    v.startupDuration = ENGINE_STARTUP_DURATION_SEC;
+    v.startupTimer = silent ? 0 : ENGINE_STARTUP_DURATION_SEC;
+    v.manualGear = Math.max(1, v.currentGear ?? 1);
 
     // Clear NPC driver from seat when player takes the wheel
     if (!v.driverRemoved) {
@@ -8193,7 +8979,9 @@ export class BudaiEngine {
     v.visual.driverAnchor.add(this.playerVisual.root);
     this.playerVisual.root.position.set(0, 0, 0);
     this.playerVisual.root.rotation.set(0, 0, 0);
-    this.playerVisual.root.visible = true;
+    const inCockpit = this.cameraMode === 'cockpit';
+    this.playerVisual.root.visible = !inCockpit;
+    this.playerVisual.head.visible = !inCockpit;
     syncHumanWeaponVisual(this.playerVisual, 'none');
     if (this.playerVisual.contactShadow) {
       this.playerVisual.contactShadow.visible = false;
@@ -8206,7 +8994,8 @@ export class BudaiEngine {
     );
 
     if (!silent) {
-      this.audio.playHorn(v.hornStyle);
+      this.audio.playEngineStartup(this.resolveVehicleAudioProfile(v));
+      this.currentVehicleStartupVib = 0.85;
     }
   }
 
@@ -8214,6 +9003,14 @@ export class BudaiEngine {
     if (!this.currentVehicle) return;
     const v = this.currentVehicle;
     v.occupiedByPlayer = false;
+    v.startupTimer = 0;
+    this.playerVisual.root.visible = true;
+    this.playerVisual.head.visible = true;
+    this.currentVehicleShifting = false;
+    this.currentVehicleEngineBrakeLoad = 0;
+    this.currentVehicleStartupRpm = undefined;
+    this.currentVehicleStartupCranking = false;
+    this.currentVehicleStartupVib = 0;
     v.visual.driverAnchor.remove(this.playerVisual.root);
     this.scene.add(this.playerVisual.root);
 
@@ -8255,6 +9052,7 @@ export class BudaiEngine {
     this.playerVisual.root.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerVisual.root.rotation.set(0, this.playerYaw, 0);
     this.playerVisual.root.visible = true;
+    this.playerVisual.head.visible = true;
     syncHumanWeaponVisual(this.playerVisual, this.weaponInventory.activeWeapon);
     if (this.playerVisual.contactShadow) {
       this.playerVisual.contactShadow.visible = true;
@@ -8985,6 +9783,56 @@ export class BudaiEngine {
     return null;
   }
 
+  private updateMissionCutscene(dt: number): void {
+    const preset = this.missionCutsceneActive;
+    if (!preset) return;
+    this.missionCutsceneElapsed += dt;
+    const totalDur = Math.max(0.5, preset.durationSec);
+    const shotCount = Math.max(1, preset.shots.length);
+    const shotDur = totalDur / shotCount;
+    const shotIdx = Math.min(shotCount - 1, Math.floor(this.missionCutsceneElapsed / shotDur));
+    const localU = THREE.MathUtils.clamp((this.missionCutsceneElapsed - shotIdx * shotDur) / shotDur, 0, 1);
+    const shot = preset.shots[shotIdx];
+
+    const deckHint = Math.abs(preset.targetX - HWY61_X) <= 24 ? 11.5 : 0;
+    const focusY = this.world.groundHeightAt(preset.targetX, preset.targetZ, deckHint);
+    this.camera.position.set(
+      preset.targetX + shot.camOffsetX + shot.endDriftX * localU,
+      focusY + shot.camOffsetY + shot.endDriftY * localU,
+      preset.targetZ + shot.camOffsetZ + shot.endDriftZ * localU
+    );
+    this.camPos.copy(this.camera.position);
+    this.camLook.set(preset.targetX, focusY + shot.lookHeight, preset.targetZ);
+    this.camera.lookAt(this.camLook);
+
+    if (Math.abs(shot.fov - this.lastCamFov) > 0.2) {
+      this.camera.fov = shot.fov;
+      this.lastCamFov = shot.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (Math.abs(this.lastCamNear - 0.65) > 0.01) {
+      this.camera.near = 0.65;
+      this.lastCamNear = 0.65;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.skyDome.position.copy(this.camera.position);
+    this.updateTrafficAndPolice(dt * 0.5);
+    this.updatePedestrians(dt * 0.5);
+    this.updateParticles(dt);
+    this.audio.updateContinuous(Boolean(this.currentVehicle), 0, false, 0, this.wantedLevel, false);
+
+    this.hudSyncAccum += dt;
+    if (this.hudSyncAccum >= 0.05) {
+      this.hudSyncAccum = 0;
+      this.pushHudSnapshot();
+    }
+
+    if (this.missionCutsceneElapsed >= totalDur) {
+      this.skipMissionCutscene();
+    }
+  }
+
   private updateCamera(dt: number): void {
     const targetX = this.currentVehicle ? this.currentVehicle.x : this.playerX;
     const targetY = this.currentVehicle ? this.currentVehicle.y : this.playerY;
@@ -9005,21 +9853,83 @@ export class BudaiEngine {
       this.interiorLight.intensity = THREE.MathUtils.damp(this.interiorLight.intensity, 0, 8, dt);
     }
 
+    const inCockpit = Boolean(this.currentVehicle && this.cameraMode === 'cockpit');
+    this.playerVisual.head.visible = !inCockpit;
+    this.playerVisual.root.visible = !inCockpit;
+
+    const desiredNear = inCockpit ? 0.16 : 0.65;
+    let projectionDirty = false;
+    if (Math.abs(desiredNear - this.lastCamNear) > 0.01) {
+      this.camera.near = desiredNear;
+      this.lastCamNear = desiredNear;
+      projectionDirty = true;
+    }
+
     const speedRatio = this.currentVehicle
       ? Math.abs(this.currentVehicle.speed) / this.currentVehicle.maxSpeed
       : 0;
 
     const isPortrait = this.camera.aspect < 0.85;
-    const baseFov = isPortrait ? 74 : this.platform === 'mobile' ? 66 : 58;
-    const targetFov = baseFov + speedRatio * (this.platform === 'desktop' ? 14 : 8);
+    const baseFov = inCockpit
+      ? (isPortrait ? 76 : 68)
+      : isPortrait
+        ? 74
+        : this.platform === 'mobile'
+          ? 66
+          : 58;
+    const targetFov = baseFov + speedRatio * (inCockpit ? 9 : this.platform === 'desktop' ? 14 : 8);
     const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
     if (Math.abs(nextFov - this.lastCamFov) > 0.08) {
       this.camera.fov = nextFov;
       this.lastCamFov = nextFov;
+      projectionDirty = true;
+    }
+    if (projectionDirty) {
       this.camera.updateProjectionMatrix();
     }
 
-    if (this.currentVehicle && this.cameraMode === 'hood') {
+    let cockpitVibRoll = 0;
+    if (inCockpit && this.currentVehicle) {
+      const v = this.currentVehicle;
+      const eye = v.visual.cockpitEyeOffset;
+      const cosV = Math.cos(v.yaw);
+      const sinV = Math.sin(v.yaw);
+      // Local (+X left/right, +Z forward) rotated by vehicle yaw around Y
+      const worldOffsetX = eye.x * cosV + eye.z * sinV;
+      const worldOffsetZ = -eye.x * sinV + eye.z * cosV;
+      const bodyBounce = v.visual.bodyPivot.rotation.x * 0.45;
+
+      // 第一人稱駕駛艙引擎啟動劇烈震動 + 怠速／高轉／引擎煞車細微機械震顫
+      const t = this.engineElapsedSec;
+      const startupVib = this.currentVehicleStartupVib;
+      const idleMechVib = this.currentVehicleStalled
+        ? 0.0045
+        : 0.0016 +
+          (this.currentVehicleGearRpm > 0.72 ? (this.currentVehicleGearRpm - 0.72) * 0.006 : 0) +
+          this.currentVehicleEngineBrakeLoad * 0.0025;
+      const vibAmp = startupVib * 0.022 + idleMechVib;
+      const vibLocalX = (Math.sin(t * 43) * 0.65 + Math.cos(t * 71) * 0.35) * vibAmp;
+      const vibLocalY = (Math.cos(t * 53) * 0.7 + Math.sin(t * 89) * 0.3) * vibAmp * 1.15;
+      const vibWorldX = vibLocalX * cosV;
+      const vibWorldZ = -vibLocalX * sinV;
+      cockpitVibRoll =
+        v.visual.bodyPivot.rotation.z * 0.55 +
+        startupVib * Math.sin(t * 49) * 0.0075;
+
+      _vec3B.set(
+        targetX + worldOffsetX + vibWorldX,
+        targetY + eye.y + bodyBounce + vibLocalY,
+        targetZ + worldOffsetZ + vibWorldZ
+      );
+      const lookPitchY = -Math.tan(this.camPitchOffset - 0.08) * 14 - v.visual.bodyPivot.rotation.x * 3.5;
+      _vec3C.set(
+        _vec3B.x + Math.sin(yaw) * 18,
+        _vec3B.y - 0.55 + lookPitchY + vibLocalY * 0.65,
+        _vec3B.z + Math.cos(yaw) * 18
+      );
+      this.camPos.copy(_vec3B);
+      this.camLook.copy(_vec3C);
+    } else if (this.currentVehicle && this.cameraMode === 'hood') {
       _vec3B.set(
         targetX + Math.sin(yaw) * 1.1,
         targetY + 1.55,
@@ -9073,16 +9983,20 @@ export class BudaiEngine {
     }
 
     if (this.shakeIntensity > 0.005) {
+      const shakeScale = inCockpit ? 0.45 : 1.0;
       this.camera.position.set(
-        this.camPos.x + (Math.random() - 0.5) * this.shakeIntensity,
-        this.camPos.y + (Math.random() - 0.5) * this.shakeIntensity,
-        this.camPos.z + (Math.random() - 0.5) * this.shakeIntensity
+        this.camPos.x + (Math.random() - 0.5) * this.shakeIntensity * shakeScale,
+        this.camPos.y + (Math.random() - 0.5) * this.shakeIntensity * shakeScale,
+        this.camPos.z + (Math.random() - 0.5) * this.shakeIntensity * shakeScale
       );
       this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 10, dt);
     } else {
       this.camera.position.copy(this.camPos);
     }
     this.camera.lookAt(this.camLook);
+    if (inCockpit && Math.abs(cockpitVibRoll) > 0.0002) {
+      this.camera.rotateZ(cockpitVibRoll);
+    }
   }
 
   private allocParticleSlot(
@@ -9357,6 +10271,8 @@ export class BudaiEngine {
         speedKmh: 0,
         engineRpm: 0,
         currentGear: 1,
+        transmissionMode: this.transmissionMode,
+        isShifting: false,
         throttleInput: false,
         brakeInput: false,
         engineStalled: false,
@@ -9380,6 +10296,8 @@ export class BudaiEngine {
         saltDryingProgress: 0,
         saltDryingSecondsLeft: 0,
         mission: { ...this.mission },
+        missionTask: null,
+        missionCutscene: null,
         story: {
           chapter: 1,
           totalChapters: BUDAI_STORY_CHAPTERS.length,
@@ -9509,7 +10427,10 @@ export class BudaiEngine {
         break;
       }
     }
-    if (!nearActionPrompt && !this.mission.active) {
+    const missionTaskHud = this.buildMissionTaskHudState(px, pz);
+    if (!nearActionPrompt && missionTaskHud?.inZone) {
+      nearActionPrompt = missionTaskHud.holdKeyLabel;
+    } else if (!nearActionPrompt && !this.mission.active) {
       for (const m of this.world.missionTriggers) {
         if (Math.hypot(px - m.x, pz - m.z) < 7.0) {
           nearActionPrompt = m.label;
@@ -9758,6 +10679,8 @@ export class BudaiEngine {
       speedKmh: this.currentVehicle ? Math.round(Math.abs(this.currentVehicle.speed) * 3.8) : 0,
       engineRpm: this.currentVehicle ? Number(this.currentVehicleGearRpm.toFixed(3)) : 0,
       currentGear: this.currentVehicle ? this.currentVehicleGear : 1,
+      transmissionMode: this.transmissionMode,
+      isShifting: this.currentVehicle ? this.currentVehicleShifting : false,
       throttleInput: this.currentVehicle ? this.currentThrottleInput : false,
       brakeInput: this.currentVehicle ? this.currentBrakeInput : false,
       engineStalled: this.currentVehicle ? this.currentVehicleStalled : false,
@@ -9785,6 +10708,8 @@ export class BudaiEngine {
         ? Math.max(0, Math.ceil(this.saltDryingDuration - this.saltDryingElapsed))
         : 0,
       mission: { ...this.mission },
+      missionTask: missionTaskHud,
+      missionCutscene: this.buildMissionCutsceneHudState(),
       story,
       intro,
       lockpick: {
@@ -9844,6 +10769,40 @@ export class BudaiEngine {
       aaaShowcaseCatalog: AAA_PREFAB_CATALOG,
       customModels: this.aaaAssetManager.getSummaries(),
     });
+  }
+
+  private buildMissionTaskHudState(px: number, pz: number): MissionTaskHudState | null {
+    if (!this.mission.active) return null;
+    const cfg = resolveMissionTaskConfig(this.mission.id, this.mission.missionStage ?? 'main');
+    const dist = Math.hypot(px - this.mission.targetX, pz - this.mission.targetZ);
+    const radius = this.getMissionZoneRadius(this.mission.id);
+    return {
+      active: true,
+      kind: cfg.kind,
+      prompt: cfg.prompt,
+      progress: Number(this.missionTaskProgress.toFixed(3)),
+      inZone: dist < radius,
+      holdKeyLabel: cfg.holdKeyLabel,
+    };
+  }
+
+  private buildMissionCutsceneHudState(): MissionCutsceneState | null {
+    const preset = this.missionCutsceneActive;
+    if (!preset) return null;
+    const totalDur = Math.max(0.5, preset.durationSec);
+    const shotCount = Math.max(1, preset.shots.length);
+    const shotIndex = Math.min(shotCount - 1, Math.floor((this.missionCutsceneElapsed / totalDur) * shotCount));
+    return {
+      active: true,
+      badge: preset.badge,
+      title: preset.title,
+      speaker: preset.speaker,
+      subtitle: preset.subtitle,
+      accentColor: preset.accentColor,
+      progress: THREE.MathUtils.clamp(this.missionCutsceneElapsed / totalDur, 0, 1),
+      shotIndex,
+      totalShots: shotCount,
+    };
   }
 
   public dispose(): void {

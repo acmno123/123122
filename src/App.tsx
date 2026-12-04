@@ -7,13 +7,20 @@ import { GunShopModal } from './components/GunShopModal';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { LivePartnerModal } from './components/LivePartnerModal';
 import { LockpickModal } from './components/LockpickModal';
+import { MissionCutsceneOverlay } from './components/MissionCutsceneOverlay';
 import { MobileHud } from './components/MobileHud';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { PauseModal } from './components/PauseModal';
 import { TitleScreen } from './components/TitleScreen';
+import { UpdateLogModal } from './components/UpdateLogModal';
 import { VehicleWorkshopModal } from './components/VehicleWorkshopModal';
 import { signInWithGooglePopup, signOutFirebase, subscribeFirebaseAuth } from './firebase';
 import { BudaiEngine } from './game/BudaiEngine';
+import {
+  LATEST_UPDATE_LOG_VERSION,
+  hasSeenUpdateLog,
+  markUpdateLogSeen,
+} from './game/changelogData';
 import { DEFAULT_GTA_FLAGS, RepeatableJobId, createEmptyPerfMetrics } from './game/gtaSystems';
 import { GtaFeatureFlags, HudSnapshot, PlatformMode, SaveSlotId, TimeOfDay, WeaponId } from './types/game';
 
@@ -155,6 +162,8 @@ const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
   engineRpm: 0,
   currentGear: 1,
+  transmissionMode: 'auto',
+  isShifting: false,
   throttleInput: false,
   brakeInput: false,
   engineStalled: false,
@@ -188,6 +197,8 @@ const INITIAL_HUD: HudSnapshot = {
     progress: 0,
     total: 0,
   },
+  missionTask: null,
+  missionCutscene: null,
   story: {
     chapter: 1,
     totalChapters: 18,
@@ -293,6 +304,11 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
   const [showWorkshop, setShowWorkshop] = useState(false);
   const [showGunShop, setShowGunShop] = useState(false);
   const [showAaaShowcase, setShowAaaShowcase] = useState(false);
+  const [showUpdateLog, setShowUpdateLog] = useState(false);
+  const [hasSeenUpdate, setHasSeenUpdate] = useState<boolean>(() =>
+    hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION)
+  );
+  const autoOpenedUpdateLogRef = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -302,9 +318,23 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
       showFullMap ||
       showActionWheel ||
       showMultiplayer ||
-      showLivePartner;
+      showLivePartner ||
+      showUpdateLog;
     engineRef.current?.setUiBlockingInput(anyModal);
-  }, [showWorkshop, showGunShop, showFullMap, showActionWheel, showMultiplayer, showLivePartner]);
+  }, [showWorkshop, showGunShop, showFullMap, showActionWheel, showMultiplayer, showLivePartner, showUpdateLog]);
+
+  useEffect(() => {
+    if (!hud.loading?.ready || hud.phase !== 'title' || autoOpenedUpdateLogRef.current) {
+      return;
+    }
+    autoOpenedUpdateLogRef.current = true;
+    const isAutostart =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1';
+    if (!isAutostart && !hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION)) {
+      setShowUpdateLog(true);
+    }
+  }, [hud.loading?.ready, hud.phase]);
 
   useEffect(() => {
     document.body.dataset.state = hud.phase === 'wasted' ? 'gameover' : hud.phase;
@@ -438,6 +468,12 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
     void engineRef.current?.deleteSlotProgress(slotId);
   };
 
+  const handleConfirmUpdateLogSeen = () => {
+    markUpdateLogSeen(LATEST_UPDATE_LOG_VERSION);
+    setHasSeenUpdate(true);
+    setShowUpdateLog(false);
+  };
+
   const loadingPct = Math.max(0, Math.min(100, Math.round(hud.loading?.progress ?? 0)));
 
   return (
@@ -493,6 +529,8 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
           cloudUser={hud.cloudUser}
           cloudSyncing={hud.cloudSyncing}
           authError={authError}
+          hasSeenUpdateLog={hasSeenUpdate}
+          onOpenUpdateLog={() => setShowUpdateLog(true)}
           onSelectPlatform={handleSelectPlatform}
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onStart={() => engineRef.current?.startNewGame()}
@@ -504,10 +542,25 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
         />
       )}
 
+      {showUpdateLog && hud.loading?.ready && hud.phase === 'title' && (
+        <UpdateLogModal
+          hasSeen={hasSeenUpdate}
+          onConfirmSeen={handleConfirmUpdateLogSeen}
+          onClose={handleConfirmUpdateLogSeen}
+        />
+      )}
+
       {hud.loading?.ready && hud.phase === 'intro' && (
         <IntroCutsceneOverlay
           intro={hud.intro}
           onSkip={() => engineRef.current?.skipIntro()}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.missionCutscene?.active && (
+        <MissionCutsceneOverlay
+          cutscene={hud.missionCutscene}
+          onSkip={() => engineRef.current?.skipMissionCutscene()}
         />
       )}
 
@@ -546,6 +599,9 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
           onSwitchProtagonist={() => engineRef.current?.switchProtagonist()}
           onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+          onToggleTransmission={() => engineRef.current?.toggleTransmissionMode()}
+          onShiftUp={() => engineRef.current?.shiftGearManual(1)}
+          onShiftDown={() => engineRef.current?.shiftGearManual(-1)}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onCycleRadio={() => engineRef.current?.cycleRadioStation()}
           onOpenActionWheel={() => setShowActionWheel(true)}
@@ -570,6 +626,11 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
           onToggleVehicle={() => engineRef.current?.triggerVehicleToggle()}
           onHorn={() => engineRef.current?.triggerHorn()}
           onAction={() => engineRef.current?.triggerAction()}
+          onMissionHoldAction={(held) => engineRef.current?.setMissionHoldAction(held)}
+          onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+          onToggleTransmission={() => engineRef.current?.toggleTransmissionMode()}
+          onShiftUp={() => engineRef.current?.shiftGearManual(1)}
+          onShiftDown={() => engineRef.current?.shiftGearManual(-1)}
           onPause={() => engineRef.current?.togglePause()}
           onOpenMap={() => setShowFullMap(true)}
           onSwitchToDesktop={() => handleSelectPlatform('desktop')}

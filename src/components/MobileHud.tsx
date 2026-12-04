@@ -46,6 +46,11 @@ interface MobileHudProps {
   onToggleVehicle: () => void;
   onHorn?: () => void;
   onAction: () => void;
+  onMissionHoldAction?: (held: boolean) => void;
+  onCycleCamera?: () => void;
+  onToggleTransmission?: () => void;
+  onShiftUp?: () => void;
+  onShiftDown?: () => void;
   onPause: () => void;
   onOpenMap: () => void;
   onSwitchToDesktop: () => void;
@@ -87,6 +92,11 @@ export const MobileHud: React.FC<MobileHudProps> = ({
   onToggleVehicle,
   onHorn,
   onAction,
+  onMissionHoldAction,
+  onCycleCamera,
+  onToggleTransmission,
+  onShiftUp,
+  onShiftDown,
   onPause,
   onOpenMap,
   onSwitchToDesktop,
@@ -258,6 +268,9 @@ export const MobileHud: React.FC<MobileHudProps> = ({
     },
     { key: 'time', label: '切換時段', icon: Sunrise, tone: 'text-amber-400', onClick: runAndClose(onCycleTime) },
     { key: 'weather', label: '切換天氣', icon: CloudRain, tone: 'text-sky-300', onClick: runAndClose(onCycleWeather) },
+    ...(onCycleCamera
+      ? [{ key: 'camera', label: hud.cameraMode === 'cockpit' ? '車內視角' : '切換視角', icon: Camera, tone: 'text-sky-300', onClick: runAndClose(onCycleCamera) }]
+      : []),
     {
       key: 'mute',
       label: hud.isMuted ? '取消靜音' : '靜音',
@@ -445,7 +458,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
         )}
 
         {hud.inVehicle && !menuOpen && (
-          <div className="pointer-events-none">
+          <div className="pointer-events-auto">
             <VehicleDashboardGauge
               compact
               vehicleName={hud.vehicleName}
@@ -453,6 +466,8 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               speedKmh={hud.speedKmh}
               engineRpm={hud.engineRpm}
               currentGear={hud.currentGear}
+              transmissionMode={hud.transmissionMode}
+              isShifting={hud.isShifting}
               throttleInput={hud.throttleInput}
               brakeInput={hud.brakeInput}
               nitro={hud.nitro}
@@ -461,6 +476,9 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               surfaceType={hud.surfaceType}
               tireGrip={hud.tireGrip}
               tireSlipIntensity={hud.tireSlipIntensity}
+              onToggleTransmission={onToggleTransmission}
+              onShiftUp={onShiftUp}
+              onShiftDown={onShiftDown}
             />
           </div>
         )}
@@ -548,13 +566,39 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           </div>
         )}
         {hud.nearActionPrompt && (
-          <button
-            onClick={onAction}
-            className="pointer-events-auto h-10 px-4 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shadow-lg active:scale-95 flex items-center gap-1.5"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            <span>{hud.nearActionPrompt}</span>
-          </button>
+          hud.mission.active &&
+          hud.missionTask?.inZone &&
+          (hud.missionTask.kind === 'cargo_load' ||
+            hud.missionTask.kind === 'cargo_unload' ||
+            hud.missionTask.kind === 'decrypt_signal') ? (
+            <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onPointerDown={() => onMissionHoldAction?.(true)}
+                onPointerUp={() => onMissionHoldAction?.(false)}
+                onPointerLeave={() => onMissionHoldAction?.(false)}
+                onPointerCancel={() => onMissionHoldAction?.(false)}
+                className="h-11 px-4 rounded-xl bg-amber-400 text-slate-950 font-black text-xs shadow-lg active:scale-95 flex items-center gap-1.5 touch-none"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>{hud.nearActionPrompt}</span>
+              </button>
+              <div className="w-44 h-2 rounded-full bg-slate-900/90 border border-white/15 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-75"
+                  style={{ width: `${Math.round((hud.missionTask.progress ?? 0) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={onAction}
+              className="pointer-events-auto h-10 px-4 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shadow-lg active:scale-95 flex items-center gap-1.5"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>{hud.nearActionPrompt}</span>
+            </button>
+          )
         )}
       </div>
 
@@ -698,6 +742,16 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 >
                   <Volume2 className="w-3.5 h-3.5 text-amber-300" />
                   <span>喇叭</span>
+                </button>
+              )}
+              {onCycleCamera && (
+                <button
+                  type="button"
+                  onClick={onCycleCamera}
+                  className="h-9 px-3 rounded-lg bg-[#0b111c]/90 border border-white/20 text-slate-100 text-[11px] font-bold flex items-center gap-1 active:scale-95"
+                >
+                  <Camera className="w-3.5 h-3.5 text-sky-300" />
+                  <span>{hud.cameraMode === 'cockpit' ? '第一人稱' : '切換視角'}</span>
                 </button>
               )}
               <button

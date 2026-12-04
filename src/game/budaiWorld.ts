@@ -115,17 +115,20 @@ import {
   HWY61_RAMP_WIDTH,
   HWY61_RAMPS,
   HWY61_X,
+  isSparseRuralStreetZone,
   isWaterPure,
   MEDIAN_TIRE_HEIGHT,
   MEDIAN_WIDTH,
   resolveDenseNeighborhoodBuildings,
   resolveRoadEdgeBuildingPlacements,
+  resolveSparseRuralHomesteads,
   ROAD_AVENUES_X,
   ROAD_SPANS,
   ROAD_STREETS_Z,
   ROAD_WIDTH_2LANE,
   ROAD_WIDTH_4LANE,
   SignalTimingMode,
+  UTILITY_POLE_LAMP_ARM_LENGTH_M,
   WORLD_BOUNDS,
 } from './worldLayout';
 
@@ -693,7 +696,7 @@ export function buildBudaiWorld(
     const paddyInst = new THREE.InstancedMesh(paddyUnitGeo, paddyMat, BUDAI_PADDY_FIELDS.length);
     paddyInst.receiveShadow = true;
     BUDAI_PADDY_FIELDS.forEach(([px, pz, pw, pd], idx) => {
-      pDummy.position.set(px, 0.015, pz);
+      pDummy.position.set(px, 0.024, pz);
       pDummy.rotation.set(0, 0, 0);
       pDummy.scale.set(pw, 1, pd);
       pDummy.updateMatrix();
@@ -718,6 +721,15 @@ export function buildBudaiWorld(
     })
   );
   const grassTuftCoords: Array<[number, number]> = [];
+  const isInsidePondOrPaddy = (tx: number, tz: number, pad = 4): boolean => {
+    for (const [px, pz, pw, pd] of BUDAI_FISHPONDS) {
+      if (Math.abs(tx - px) <= pw / 2 + pad && Math.abs(tz - pz) <= pd / 2 + pad) return true;
+    }
+    for (const [px, pz, pw, pd] of BUDAI_PADDY_FIELDS) {
+      if (Math.abs(tx - px) <= pw / 2 + 1.5 && Math.abs(tz - pz) <= pd / 2 + 1.5) return true;
+    }
+    return false;
+  };
   if (BUDAI_GRASSLANDS.length > 0) {
     const meadowInst = new THREE.InstancedMesh(paddyUnitGeo, lushGrassMat, BUDAI_GRASSLANDS.length);
     meadowInst.receiveShadow = true;
@@ -734,7 +746,7 @@ export function buildBudaiWorld(
         for (let z = gr.cz - gr.d * 0.44; z <= gr.cz + gr.d * 0.44; z += stepZ) {
           const jx = x + (((gIdx * 17 + x) % 11) - 5);
           const jz = z + (((gIdx * 23 + z) % 11) - 5);
-          if (!isWaterPure(jx, jz)) grassTuftCoords.push([jx, jz]);
+          if (!isWaterPure(jx, jz) && !isInsidePondOrPaddy(jx, jz, 5)) grassTuftCoords.push([jx, jz]);
         }
       }
     });
@@ -4204,6 +4216,220 @@ export function buildBudaiWorld(
     });
   });
 
+  // --- 6A-2. SPARSE TAIWANESE COUNTRYSIDE HOMESTEADS (空曠鄉下民宅 + 前院 + 雙開大鐵門路口) ---
+  const ruralHomesteads = resolveSparseRuralHomesteads(buildingFootprints, 16);
+  if (ruralHomesteads.length > 0) {
+    const yardFloorMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        normalMap: paverNormalTex,
+        normalScale: new THREE.Vector2(0.4, 0.4),
+        roughness: 0.9,
+        envMapIntensity: 0.16,
+      })
+    );
+    const lowWallMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        normalMap: concreteNormalTex,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughness: 0.84,
+      })
+    );
+    const pillarCapMat = track(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72 }));
+    const ironGateMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.72,
+        roughness: 0.38,
+        envMapIntensity: 0.55,
+      })
+    );
+    const gateLampMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.55,
+        roughness: 0.3,
+      })
+    );
+    const ruralDoorMat = track(new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.72 }));
+    const ruralWinMat = track(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.35 })
+    );
+
+    const buildIronGateLeaf = (leafW: number, leafH: number): THREE.Group => {
+      const leaf = new THREE.Group();
+      const topRail = new THREE.Mesh(track(new THREE.BoxGeometry(leafW, 0.08, 0.07)), ironGateMat);
+      topRail.position.set(leafW * 0.5, leafH - 0.1, 0);
+      const midRail = new THREE.Mesh(track(new THREE.BoxGeometry(leafW, 0.06, 0.06)), ironGateMat);
+      midRail.position.set(leafW * 0.5, leafH * 0.46, 0);
+      const botRail = new THREE.Mesh(track(new THREE.BoxGeometry(leafW, 0.09, 0.07)), ironGateMat);
+      botRail.position.set(leafW * 0.5, 0.14, 0);
+      const hingeStile = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, leafH, 0.08)), ironGateMat);
+      hingeStile.position.set(0.04, leafH * 0.5, 0);
+      const lockStile = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, leafH, 0.08)), ironGateMat);
+      lockStile.position.set(leafW - 0.04, leafH * 0.5, 0);
+      leaf.add(topRail, midRail, botRail, hingeStile, lockStile);
+
+      const picketCount = 6;
+      for (let pi = 1; pi < picketCount; pi++) {
+        const px = (pi / picketCount) * leafW;
+        const bar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.022, leafH - 0.08, 6)), ironGateMat);
+        bar.position.set(px, leafH * 0.5 + 0.02, 0);
+        leaf.add(bar);
+      }
+      return leaf;
+    };
+
+    ruralHomesteads.forEach((rh, idx) => {
+      buildingFootprints.push({
+        x: rh.x,
+        z: rh.z,
+        w: rh.totalW,
+        d: rh.totalD,
+        color: '#d97706',
+      });
+
+      const nsFacing = rh.doorSide === 'north' || rh.doorSide === 'south';
+      const frontW = nsFacing ? rh.totalW : rh.totalD;
+      const depthD = nsFacing ? rh.totalD : rh.totalW;
+      const hFront = nsFacing ? rh.houseW : rh.houseD;
+      const hDepth = nsFacing ? rh.houseD : rh.houseW;
+      const yDepth = depthD - hDepth;
+
+      const houseCenterZ = -depthD * 0.5 + hDepth * 0.5;
+      const yardCenterZ = depthD * 0.5 - yDepth * 0.5;
+      const gateEdgeZ = depthD * 0.5;
+
+      const group = new THREE.Group();
+      group.position.set(rh.x, 0, rh.z);
+      group.rotation.y = rh.rotY;
+
+      const wallMat = villageWallMats[rh.styleIdx % villageWallMats.length];
+      const roofMat = villageRoofMats[rh.styleIdx % villageRoofMats.length];
+
+      // 1) Farmhouse main body + pitched gable roof + porch canopy
+      const body = new THREE.Mesh(track(new THREE.BoxGeometry(hFront, rh.houseH, hDepth)), wallMat);
+      body.position.set(0, rh.houseH * 0.5, houseCenterZ);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const roofShape = new THREE.Shape();
+      roofShape.moveTo(-hDepth * 0.5 - 0.65, 0);
+      roofShape.lineTo(hDepth * 0.5 + 0.65, 0);
+      roofShape.lineTo(0, 1.85);
+      roofShape.closePath();
+      const roofGeo = track(new THREE.ExtrudeGeometry(roofShape, { depth: hFront + 1.1, bevelEnabled: false }));
+      roofGeo.rotateY(Math.PI / 2);
+      roofGeo.translate(-(hFront + 1.1) * 0.5, rh.houseH, houseCenterZ);
+      const roof = new THREE.Mesh(roofGeo, roofMat);
+      roof.castShadow = true;
+      group.add(roof);
+
+      const frontFaceZ = houseCenterZ + hDepth * 0.5;
+      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.7, 0.14, 1.75)), houseCanopyMat);
+      canopy.position.set(0, 2.85, frontFaceZ + 0.88);
+      const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 2.25, 0.1)), ruralDoorMat);
+      door.position.set(0, 1.125, frontFaceZ + 0.04);
+      const winL = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.15, 0.09)), ruralWinMat);
+      winL.position.set(-hFront * 0.28, 1.65, frontFaceZ + 0.04);
+      const winR = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.15, 0.09)), ruralWinMat);
+      winR.position.set(hFront * 0.28, 1.65, frontFaceZ + 0.04);
+      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.45, 1.3, 10)), villageTankMat);
+      tank.position.set(hFront * 0.34, rh.houseH + 1.15, houseCenterZ - hDepth * 0.2);
+      const ac = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.56, 0.36)), houseAcMat);
+      ac.position.set(-hFront * 0.35, 2.1, frontFaceZ + 0.18);
+      group.add(canopy, door, winL, winR, tank, ac);
+
+      // 2) Front courtyard slab (房子前面的院子)
+      const yardSlab = new THREE.Mesh(track(new THREE.BoxGeometry(frontW, 0.14, yDepth)), yardFloorMat);
+      yardSlab.position.set(0, 0.07, yardCenterZ);
+      yardSlab.receiveShadow = true;
+      group.add(yardSlab);
+
+      // 3) Courtyard side & front perimeter walls flanking the iron gate entrance
+      const wallH = 1.18;
+      const wallT = 0.26;
+      const sideWallL = new THREE.Mesh(track(new THREE.BoxGeometry(wallT, wallH, yDepth)), lowWallMat);
+      sideWallL.position.set(-frontW * 0.5 + wallT * 0.5, wallH * 0.5, yardCenterZ);
+      const sideWallR = new THREE.Mesh(track(new THREE.BoxGeometry(wallT, wallH, yDepth)), lowWallMat);
+      sideWallR.position.set(frontW * 0.5 - wallT * 0.5, wallH * 0.5, yardCenterZ);
+      group.add(sideWallL, sideWallR);
+
+      const frontSegW = Math.max(1.2, (frontW - rh.gateWidth - 1.2) * 0.5);
+      const frontSegOffset = rh.gateWidth * 0.5 + 0.56 + frontSegW * 0.5;
+      const frontWallL = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, wallH, wallT)), lowWallMat);
+      frontWallL.position.set(-frontSegOffset, wallH * 0.5, gateEdgeZ - wallT * 0.5);
+      const frontWallR = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, wallH, wallT)), lowWallMat);
+      frontWallR.position.set(frontSegOffset, wallH * 0.5, gateEdgeZ - wallT * 0.5);
+      group.add(frontWallL, frontWallR);
+
+      // 4) Brick gate pillars + top lantern caps + double wrought-iron gate leaves (鐵門路口)
+      const pillarOffset = rh.gateWidth * 0.5 + 0.28;
+      [-1, 1].forEach((side) => {
+        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.56, 2.05, 0.56)), lowWallMat);
+        pillar.position.set(side * pillarOffset, 1.025, gateEdgeZ - 0.28);
+        pillar.castShadow = true;
+        const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 0.14, 0.68)), pillarCapMat);
+        cap.position.set(side * pillarOffset, 2.12, gateEdgeZ - 0.28);
+        const lamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.24, 0.24)), gateLampMat);
+        lamp.position.set(side * pillarOffset, 2.31, gateEdgeZ - 0.28);
+        group.add(pillar, cap, lamp);
+      });
+
+      const thresholdTrack = new THREE.Mesh(
+        track(new THREE.BoxGeometry(rh.gateWidth + 0.4, 0.04, 0.12)),
+        ironGateMat
+      );
+      thresholdTrack.position.set(0, 0.15, gateEdgeZ - 0.28);
+      group.add(thresholdTrack);
+
+      const leafW = rh.gateWidth * 0.46;
+      const leafL = buildIronGateLeaf(leafW, 1.66);
+      leafL.position.set(-rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.28);
+      leafL.rotation.y = Math.PI * 0.38; // swung inward into courtyard to frame the road entrance
+      const leafR = buildIronGateLeaf(leafW, 1.66);
+      leafR.position.set(rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.28);
+      leafR.rotation.y = Math.PI - Math.PI * 0.38;
+      group.add(leafL, leafR);
+
+      scene.add(group);
+
+      // Register colliders on house + flanking front wall segments (leaving gate opening navigable!)
+      colliders.push({
+        minX: rh.houseX - rh.houseW * 0.5,
+        maxX: rh.houseX + rh.houseW * 0.5,
+        minZ: rh.houseZ - rh.houseD * 0.5,
+        maxZ: rh.houseZ + rh.houseD * 0.5,
+        maxY: rh.houseH + 1.5,
+      });
+
+      const cosR = Math.cos(rh.rotY);
+      const sinR = Math.sin(rh.rotY);
+      [-1, 1].forEach((side) => {
+        const lx = side * frontSegOffset;
+        const lz = gateEdgeZ - wallT * 0.5;
+        const wx = rh.x + lx * cosR + lz * sinR;
+        const wz = rh.z - lx * sinR + lz * cosR;
+        const bw = nsFacing ? frontSegW : wallT + 0.4;
+        const bd = nsFacing ? wallT + 0.4 : frontSegW;
+        colliders.push({
+          minX: wx - bw * 0.5,
+          maxX: wx + bw * 0.5,
+          minZ: wz - bd * 0.5,
+          maxZ: wz + bd * 0.5,
+          maxY: 2.1,
+        });
+      });
+
+      if (idx % 3 === 0) {
+        addInteriorAction(bCtx, `${rh.id}_yard`, rh.yardX, rh.yardZ, `造訪${rh.name}前院（鐵門老宅）`, 'rest', 0xf59e0b);
+      }
+    });
+  }
+
   // --- 6B. INSTANCED DENSE SURROUNDING NEIGHBORHOOD BUILDINGS (透天厝 / 三合院 / 公寓 / 街廓民宅) ---
   const denseHouses = resolveDenseNeighborhoodBuildings(buildingFootprints, 1550);
   if (denseHouses.length > 0) {
@@ -4987,6 +5213,10 @@ export function buildBudaiWorld(
     for (const st of BUDAI_SMALL_STREAMS) {
       if (t.x >= st.minX - 2 && t.x <= st.maxX + 2 && t.z >= st.minZ - 2 && t.z <= st.maxZ + 2) return false;
     }
+    if (isInsidePondOrPaddy(t.x, t.z, 5)) return false;
+    for (const rh of ruralHomesteads) {
+      if (Math.abs(t.x - rh.x) < rh.totalW / 2 + 2.5 && Math.abs(t.z - rh.z) < rh.totalD / 2 + 2.5) return false;
+    }
     return true;
   });
 
@@ -5097,6 +5327,8 @@ export function buildBudaiWorld(
     x: number;
     z: number;
     rotY: number;
+    lampRotY: number;
+    inSparseZone: boolean;
   }
   const poleChains: PoleChainPoint[][] = [];
   const uPoleList: PoleChainPoint[] = [];
@@ -5119,7 +5351,13 @@ export function buildBudaiWorld(
         curChain = [];
         continue;
       }
-      const pt: PoleChainPoint = { x: px, z: pz, rotY: span.axis === 'ns' ? 0 : Math.PI / 2 };
+      const pt: PoleChainPoint = {
+        x: px,
+        z: pz,
+        rotY: span.axis === 'ns' ? 0 : Math.PI / 2,
+        lampRotY: span.axis === 'ns' ? 0 : -Math.PI / 2,
+        inSparseZone: isSparseRuralStreetZone(px, pz),
+      };
       uPoleList.push(pt);
       curChain.push(pt);
     }
@@ -5228,7 +5466,10 @@ export function buildBudaiWorld(
       const cz = span.axis === 'ns' ? pos : span.coord;
       if (Math.abs(cx - HWY61_X) < 26) continue;
       if (isNearValidIntersection(cx, cz)) continue;
-      const by = cz > -84 && cz < -16 ? groundHeightAt(cx, cz) : cz > 7385 && cz < 8315 ? groundHeightAt(cx, cz) : 0;
+      const onBridgeDeck = (cz > -84 && cz < -16) || (cz > 7385 && cz < 8315);
+      // 房子很少的空曠鄉村路段改將路燈支撐於電線桿上，不再另外立獨立路燈桿
+      if (!onBridgeDeck && isSparseRuralStreetZone(cx, cz)) continue;
+      const by = onBridgeDeck ? groundHeightAt(cx, cz) : 0;
       if (span.axis === 'ns') {
         if (span.lanes === 4 || i % 2 === 0) lampSpecs.push({ x: cx + edgeOff, y: by, z: cz, rotY: 0 });
         if (span.lanes === 4 || i % 2 === 1) lampSpecs.push({ x: cx - edgeOff, y: by, z: cz, rotY: Math.PI });
@@ -5300,6 +5541,9 @@ export function buildBudaiWorld(
   const headInst = new THREE.InstancedMesh(headGeo, signalPoleMat, lampSpecs.length);
   const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, lampSpecs.length);
 
+  const poleMountedLamps = uPoleList.filter((up) => up.inSparseZone);
+  const totalGroundLampLights = Math.max(1, lampSpecs.length + poleMountedLamps.length);
+
   const lampGlowPoolTex = track(createStreetLampGlowTexture());
   const lampGroundGlowMat = track(
     new THREE.MeshBasicMaterial({
@@ -5313,7 +5557,7 @@ export function buildBudaiWorld(
   );
   const lampPoolGeo = track(new THREE.PlaneGeometry(19.5, 19.5));
   lampPoolGeo.rotateX(-Math.PI / 2);
-  const lampPoolInst = new THREE.InstancedMesh(lampPoolGeo, lampGroundGlowMat, Math.max(1, lampSpecs.length));
+  const lampPoolInst = new THREE.InstancedMesh(lampPoolGeo, lampGroundGlowMat, totalGroundLampLights);
 
   const lampConeGeo = track(new THREE.ConeGeometry(5.4, STREETLAMP_HEIGHT_M, 12, 1, true));
   const lampConeMat = track(
@@ -5326,7 +5570,7 @@ export function buildBudaiWorld(
       side: THREE.DoubleSide,
     })
   );
-  const lampConesInst = new THREE.InstancedMesh(lampConeGeo, lampConeMat, Math.max(1, lampSpecs.length));
+  const lampConesInst = new THREE.InstancedMesh(lampConeGeo, lampConeMat, totalGroundLampLights);
   lampConesInst.visible = false;
 
   lampSpecs.forEach((ls, idx) => {
@@ -5394,6 +5638,66 @@ export function buildBudaiWorld(
       knockTargets[hwyBaseIdx + i].lampHeadIdx = headIdx;
     }
   });
+  // 稀疏路段電線桿附掛路燈（高度 = 5 台車高度 7.50m，燈臂長度 ≈ 1 台機車長 1.85m）
+  if (poleMountedLamps.length > 0) {
+    const uClampGeo = track(new THREE.CylinderGeometry(0.24, 0.25, 0.26, 10));
+    uClampGeo.translate(0, STREETLAMP_HEIGHT_M, 0);
+    const uArmMainGeo = track(
+      new THREE.CylinderGeometry(0.055, 0.075, UTILITY_POLE_LAMP_ARM_LENGTH_M, 8)
+    );
+    uArmMainGeo.rotateZ(Math.PI / 2 - 0.14);
+    uArmMainGeo.translate(-UTILITY_POLE_LAMP_ARM_LENGTH_M * 0.5, STREETLAMP_HEIGHT_M + 0.12, 0);
+    const uArmBraceGeo = track(new THREE.CylinderGeometry(0.032, 0.038, 1.15, 6));
+    uArmBraceGeo.rotateZ(Math.PI / 4);
+    uArmBraceGeo.translate(-0.48, STREETLAMP_HEIGHT_M - 0.34, 0);
+    const uBracketGeo = track(mergeGeometries([uClampGeo, uArmMainGeo, uArmBraceGeo]));
+
+    const uHeadGeo = track(new THREE.BoxGeometry(0.88, 0.18, 0.4));
+    uHeadGeo.translate(-UTILITY_POLE_LAMP_ARM_LENGTH_M, STREETLAMP_HEIGHT_M + 0.24, 0);
+    const uBulbGeo = track(new THREE.BoxGeometry(0.72, 0.09, 0.3));
+    uBulbGeo.translate(-UTILITY_POLE_LAMP_ARM_LENGTH_M, STREETLAMP_HEIGHT_M + 0.14, 0);
+
+    const uBracketInst = new THREE.InstancedMesh(uBracketGeo, signalPoleMat, poleMountedLamps.length);
+    const uHeadInst = new THREE.InstancedMesh(uHeadGeo, signalPoleMat, poleMountedLamps.length);
+    const uBulbInst = new THREE.InstancedMesh(uBulbGeo, bulbMat, poleMountedLamps.length);
+
+    poleMountedLamps.forEach((up, pIdx) => {
+      dummy.position.set(up.x, 0, up.z);
+      dummy.rotation.set(0, up.lampRotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      uBracketInst.setMatrixAt(pIdx, dummy.matrix);
+      uHeadInst.setMatrixAt(pIdx, dummy.matrix);
+      uBulbInst.setMatrixAt(pIdx, dummy.matrix);
+
+      const cosR = Math.cos(up.lampRotY);
+      const sinR = Math.sin(up.lampRotY);
+      const lx = up.x - cosR * UTILITY_POLE_LAMP_ARM_LENGTH_M;
+      const lz = up.z + sinR * UTILITY_POLE_LAMP_ARM_LENGTH_M;
+      lampHeadPositions.push({ x: lx, y: STREETLAMP_HEIGHT_M, z: lz, off: false });
+
+      const lightSlot = lampSpecs.length + pIdx;
+      dummy.position.set(lx, 0.095, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lampPoolInst.setMatrixAt(lightSlot, dummy.matrix);
+
+      dummy.position.set(lx, STREETLAMP_HEIGHT_M * 0.5, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lampConesInst.setMatrixAt(lightSlot, dummy.matrix);
+    });
+
+    [uBracketInst, uHeadInst, uBulbInst].forEach((inst) => {
+      inst.frustumCulled = false;
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      scene.add(inst);
+    });
+  }
+
   [poleInst, lampCollarInst, armInst, headInst, bulbInst, lampPoolInst, lampConesInst].forEach((inst) => {
     inst.frustumCulled = false;
     inst.instanceMatrix.needsUpdate = true;

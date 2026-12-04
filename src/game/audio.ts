@@ -1,6 +1,11 @@
 // Procedural Web Audio synthesizer + Zone-Based BGM Scheduler for Budai Coast
 
 import { HornStyle, RadioStationId } from '../types/game';
+import {
+  BUDAI_SPATIAL_AUDIO_EMITTERS,
+  SpatialEmitterDef,
+  computeHarborSpatialMix,
+} from './gtaSystems';
 
 export type EngineSoundProfileId =
   | 'sports'
@@ -194,13 +199,8 @@ export class GameAudio {
   private sirenGain: GainNode | null = null;
   private sirenLfo: OscillatorNode | null = null;
 
-  // 預先配置的空間環境音匯流排（海浪、魚市人聲、雨聲）
-  private oceanSource: AudioBufferSourceNode | null = null;
-  private oceanGain: GainNode | null = null;
-  private marketSource: AudioBufferSourceNode | null = null;
-  private marketGain: GainNode | null = null;
-  private rainSource: AudioBufferSourceNode | null = null;
-  private rainGain: GainNode | null = null;
+  // 空間化環境音管理員（海浪聲、停泊漁船引擎聲、魚市場人聲 + 左右聲道平衡與雨聲）
+  private readonly spatialManager = new SpatialAudioManager();
 
   // Zone BGM & GTA Radio Bus
   private bgmBus: GainNode | null = null;
@@ -486,52 +486,7 @@ export class GameAudio {
       this.sirenLfo = lfo;
       this.sirenGain = sGain;
 
-      const oceanSrc = ctx.createBufferSource();
-      oceanSrc.buffer = noiseBuffer;
-      oceanSrc.loop = true;
-      const oceanLp = ctx.createBiquadFilter();
-      oceanLp.type = 'lowpass';
-      oceanLp.frequency.value = 320;
-      const oceanG = ctx.createGain();
-      oceanG.gain.value = 0;
-      oceanSrc.connect(oceanLp);
-      oceanLp.connect(oceanG);
-      oceanG.connect(master);
-      oceanSrc.start();
-      this.oceanSource = oceanSrc;
-      this.oceanGain = oceanG;
-
-      const marketSrc = ctx.createBufferSource();
-      marketSrc.buffer = noiseBuffer;
-      marketSrc.loop = true;
-      const marketBp = ctx.createBiquadFilter();
-      marketBp.type = 'bandpass';
-      marketBp.frequency.value = 720;
-      marketBp.Q.value = 1.4;
-      const marketG = ctx.createGain();
-      marketG.gain.value = 0;
-      marketSrc.connect(marketBp);
-      marketBp.connect(marketG);
-      marketG.connect(master);
-      marketSrc.start();
-      this.marketSource = marketSrc;
-      this.marketGain = marketG;
-
-      const rainSrc = ctx.createBufferSource();
-      rainSrc.buffer = noiseBuffer;
-      rainSrc.loop = true;
-      const rainBp = ctx.createBiquadFilter();
-      rainBp.type = 'bandpass';
-      rainBp.frequency.value = 2300;
-      rainBp.Q.value = 0.7;
-      const rainG = ctx.createGain();
-      rainG.gain.value = 0;
-      rainSrc.connect(rainBp);
-      rainBp.connect(rainG);
-      rainG.connect(master);
-      rainSrc.start();
-      this.rainSource = rainSrc;
-      this.rainGain = rainG;
+      this.spatialManager.attach(ctx, master, noiseBuffer);
 
       this.initialized = true;
     } catch {
@@ -651,7 +606,14 @@ export class GameAudio {
     isPlaying: boolean,
     throttleActive = false,
     nitroActive = false,
-    syncState?: { gearRpm?: number; engineStalled?: boolean; damage?: number }
+    syncState?: {
+      gearRpm?: number;
+      engineStalled?: boolean;
+      damage?: number;
+      engineBrakeLoad?: number;
+      startupRpm?: number;
+      startupCranking?: boolean;
+    }
   ): void {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -684,9 +646,14 @@ export class GameAudio {
       const clamped = Math.max(0, Math.min(1.45, speedRatio));
       const stalled = Boolean(syncState?.engineStalled);
       const dmg = Math.max(0, Math.min(1, syncState?.damage ?? 0));
+      const engineBrakeLoad = !stalled ? Math.max(0, Math.min(1.4, syncState?.engineBrakeLoad ?? 0)) : 0;
+      const startupCranking = !stalled && Boolean(syncState?.startupCranking);
+      const startupRpm = syncState?.startupRpm;
 
       let gearRpm = clamped * 0.92;
-      if (syncState?.gearRpm !== undefined) {
+      if (startupRpm !== undefined) {
+        gearRpm = Math.max(0.05, Math.min(1.25, startupRpm));
+      } else if (syncState?.gearRpm !== undefined) {
         gearRpm = Math.max(0.04, Math.min(1.25, syncState.gearRpm));
       } else if (spec.gears > 1) {
         const gearProgress = clamped * (spec.gears - 0.25);
@@ -696,51 +663,79 @@ export class GameAudio {
         const gearBandFloor = Math.min(0.65, gearIdx * 0.11);
         gearRpm = gearBandFloor + shiftSoftKnee * (0.48 + clamped * 0.28);
       }
-      const throttleLift = !stalled && throttleActive ? 0.16 : 0;
-      const nitroLift = !stalled && nitroActive ? 0.22 : 0;
+      const throttleLift = !stalled && !startupCranking && throttleActive ? 0.14 : 0;
+      const nitroLift = !stalled && !startupCranking && nitroActive ? 0.22 : 0;
+      const overrunLift = !throttleActive && engineBrakeLoad > 0.1 ? engineBrakeLoad * 0.06 : 0;
       const targetDrive = stalled
         ? 0.04
-        : Math.min(1.45, gearRpm + throttleLift + nitroLift);
-      this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * (stalled ? 0.35 : 0.24);
+        : Math.min(1.45, gearRpm + throttleLift + nitroLift + overrunLift);
+      const smoothRate = stalled ? 0.35 : startupRpm !== undefined ? 0.48 : 0.38;
+      this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * smoothRate;
 
       const idlePulse =
         stalled
           ? Math.sin(now * 38) * 3.8
-          : clamped < 0.08
-            ? Math.sin(now * 26) * 0.85
-            : dmg > 0.45
-              ? Math.sin(now * 31) * (dmg * 1.9)
-              : 0;
+          : startupCranking
+            ? Math.sin(now * 34) * 5.2
+            : engineBrakeLoad > 0.2
+              ? Math.sin(now * 44) * (1.2 + engineBrakeLoad * 1.4)
+              : clamped < 0.08
+                ? Math.sin(now * 26) * 0.95
+                : dmg > 0.45
+                  ? Math.sin(now * 31) * (dmg * 1.9)
+                  : 0;
+      const crankHzScale = startupCranking ? 0.62 : stalled ? 0.65 : 1;
       const baseHz = Math.max(
         22,
-        spec.baseHz * (stalled ? 0.65 : 1) +
+        spec.baseHz * crankHzScale +
           this.smoothedRpmDrive * (spec.maxHz - spec.baseHz) +
           idlePulse
       );
-      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.045);
-      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.045);
-      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.045);
+      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.032);
+      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.032);
+      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.032);
 
       const cutoff =
         (stalled ? spec.filterBase * 0.6 : spec.filterBase) +
         this.smoothedRpmDrive * spec.filterGain +
-        (!stalled && throttleActive ? 260 : 0) +
-        (!stalled && nitroActive ? 420 : 0);
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.055);
-      this.engineWarmth?.gain.setTargetAtTime(throttleActive && !stalled ? 7.5 : 5.5, now, 0.08);
+        (!stalled && throttleActive ? 280 : 0) +
+        (!stalled && nitroActive ? 420 : 0) +
+        engineBrakeLoad * 190;
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.04);
+      this.engineFilter.Q.setTargetAtTime(
+        spec.q + engineBrakeLoad * 1.25 + (throttleActive ? 0.35 : 0),
+        now,
+        0.06
+      );
+      this.engineWarmth?.gain.setTargetAtTime(
+        throttleActive && !stalled ? 7.8 : engineBrakeLoad > 0.2 ? 7.0 : 5.5,
+        now,
+        0.08
+      );
 
       const targetVol = stalled
         ? spec.vol * 0.28
         : spec.vol *
-          (0.66 + clamped * 0.52 + (throttleActive ? 0.28 : 0) + (nitroActive ? 0.18 : 0));
-      this.engineGain.gain.setTargetAtTime(Math.min(0.24, targetVol), now, 0.055);
+          (0.66 +
+            this.smoothedRpmDrive * 0.42 +
+            clamped * 0.22 +
+            (throttleActive ? 0.28 : 0) +
+            (nitroActive ? 0.18 : 0) +
+            engineBrakeLoad * 0.16);
+      this.engineGain.gain.setTargetAtTime(Math.min(0.24, targetVol), now, 0.045);
 
       if (this.exhaustGain && this.exhaustFilter) {
+        const overrunBurble = engineBrakeLoad > 0.2 ? engineBrakeLoad * (0.42 + 0.18 * Math.sin(now * 28)) : 0;
         const exVol = stalled
           ? 0.008
-          : spec.rumbleVol * (0.35 + clamped * 0.75 + (throttleActive ? 0.45 : 0));
-        this.exhaustGain.gain.setTargetAtTime(Math.min(0.11, exVol), now, 0.065);
-        this.exhaustFilter.frequency.setTargetAtTime(140 + this.smoothedRpmDrive * 390, now, 0.065);
+          : spec.rumbleVol *
+            (0.35 + this.smoothedRpmDrive * 0.55 + clamped * 0.35 + (throttleActive ? 0.42 : 0) + overrunBurble);
+        this.exhaustGain.gain.setTargetAtTime(Math.min(0.125, exVol), now, 0.055);
+        this.exhaustFilter.frequency.setTargetAtTime(
+          150 + this.smoothedRpmDrive * 420 + engineBrakeLoad * 110,
+          now,
+          0.055
+        );
       }
 
       if (this.nitroGain && this.nitroFilter && this.nitroWhineOsc && this.nitroWhineGain) {
@@ -794,11 +789,188 @@ export class GameAudio {
     isPlaying: boolean
   ): void {
     if (!this.initialized || !this.ctx) return;
-    const now = this.ctx.currentTime;
     const active = isPlaying && !this.muted;
-    this.oceanGain?.gain.setTargetAtTime(active ? levels.oceanWaves * 0.065 : 0, now, 0.2);
-    this.marketGain?.gain.setTargetAtTime(active ? levels.marketChatter * 0.028 : 0, now, 0.22);
-    this.rainGain?.gain.setTargetAtTime(active ? levels.rainPatter * 0.075 : 0, now, 0.16);
+    this.spatialManager.applyChannelGains(
+      {
+        ocean: { gain: levels.oceanWaves, pan: 0 },
+        boat: { gain: 0, pan: 0 },
+        market: { gain: levels.marketChatter, pan: 0 },
+        rainPatter: levels.rainPatter,
+      },
+      active
+    );
+  }
+
+  public updateSpatialEnvironment(
+    listenerX: number,
+    listenerZ: number,
+    listenerYaw: number,
+    district: string,
+    worldHour: number,
+    rainAmount: number,
+    isPlaying: boolean
+  ): void {
+    if (!this.initialized || !this.ctx) return;
+    const active = isPlaying && !this.muted;
+    this.spatialManager.update(
+      listenerX,
+      listenerZ,
+      listenerYaw,
+      district,
+      worldHour,
+      rainAmount,
+      active
+    );
+  }
+
+  /** 真實變速箱進檔／退檔聲浪：進檔伴隨離合器咬合與洩壓聲，退檔伴隨補油轉速拉升聲 */
+  public playGearShift(isUpshift: boolean, isSports = false, isScooter = false): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || isScooter) return;
+    const now = this.ctx.currentTime;
+
+    // 機械排檔咬合頓挫音
+    const clunkOsc = this.ctx.createOscillator();
+    const clunkGain = this.ctx.createGain();
+    clunkOsc.type = 'triangle';
+    clunkOsc.frequency.setValueAtTime(isUpshift ? 190 : 145, now);
+    clunkOsc.frequency.exponentialRampToValueAtTime(58, now + 0.055);
+    clunkGain.gain.setValueAtTime(isSports ? 0.11 : 0.075, now);
+    clunkGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    clunkOsc.connect(clunkGain);
+    clunkGain.connect(this.masterGain);
+    clunkOsc.start(now);
+    clunkOsc.stop(now + 0.07);
+
+    if (isUpshift) {
+      // 進檔節氣門／渦輪洩壓聲 (Blow-off / Intake Shift Swoosh)
+      const len = Math.floor(this.ctx.sampleRate * (isSports ? 0.15 : 0.09));
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isSports ? 2100 : 1200, now);
+      bp.frequency.exponentialRampToValueAtTime(750, now + (isSports ? 0.14 : 0.08));
+      bp.Q.value = isSports ? 2.4 : 1.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(isSports ? 0.095 : 0.045, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (isSports ? 0.15 : 0.09));
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      src.start(now);
+    } else {
+      // 退檔自動補油 Rev-Match Blip
+      const blipOsc = this.ctx.createOscillator();
+      const blipFilter = this.ctx.createBiquadFilter();
+      const blipGain = this.ctx.createGain();
+      blipOsc.type = isSports ? 'sawtooth' : 'triangle';
+      blipOsc.frequency.setValueAtTime(isSports ? 82 : 68, now);
+      blipOsc.frequency.exponentialRampToValueAtTime(isSports ? 148 : 114, now + 0.075);
+      blipOsc.frequency.exponentialRampToValueAtTime(isSports ? 98 : 78, now + 0.17);
+      blipFilter.type = 'lowpass';
+      blipFilter.frequency.setValueAtTime(isSports ? 880 : 540, now);
+      blipGain.gain.setValueAtTime(0.001, now);
+      blipGain.gain.linearRampToValueAtTime(isSports ? 0.13 : 0.085, now + 0.035);
+      blipGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      blipOsc.connect(blipFilter);
+      blipFilter.connect(blipGain);
+      blipGain.connect(this.masterGain);
+      blipOsc.start(now);
+      blipOsc.stop(now + 0.19);
+    }
+  }
+
+  /** 引擎點火啟動音效：鑰匙繼電器卡嗒聲 → 啟動馬達壓縮拖轉 → 燃燒爆發拉轉怠速 */
+  public playEngineStartup(profileOrScooter: boolean | EngineSoundProfileId = 'sedan'): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const profileId: EngineSoundProfileId =
+      typeof profileOrScooter === 'boolean'
+        ? profileOrScooter
+          ? 'scooter'
+          : 'sedan'
+        : profileOrScooter;
+    const spec = ENGINE_PROFILES[profileId] ?? ENGINE_PROFILES.sedan;
+    const isScooter = profileId === 'scooter';
+
+    // 1. 點火繼電器清脆接通聲
+    const relayOsc = this.ctx.createOscillator();
+    const relayGain = this.ctx.createGain();
+    relayOsc.type = 'square';
+    relayOsc.frequency.setValueAtTime(1180, now);
+    relayOsc.frequency.exponentialRampToValueAtTime(340, now + 0.03);
+    relayGain.gain.setValueAtTime(0.065, now);
+    relayGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    relayOsc.connect(relayGain);
+    relayGain.connect(this.masterGain);
+    relayOsc.start(now);
+    relayOsc.stop(now + 0.04);
+
+    // 2. 啟動馬達齒輪壓縮脈衝 (Chug-chug-chug)
+    const cranks = isScooter ? 2 : 3;
+    const crankSpacing = isScooter ? 0.11 : 0.13;
+    for (let i = 0; i < cranks; i++) {
+      const t0 = now + 0.04 + i * crankSpacing;
+      const crankOsc = this.ctx.createOscillator();
+      const crankGain = this.ctx.createGain();
+      crankOsc.type = 'sawtooth';
+      crankOsc.frequency.setValueAtTime(isScooter ? 165 : 118, t0);
+      crankOsc.frequency.exponentialRampToValueAtTime(isScooter ? 210 : 155, t0 + 0.065);
+      crankOsc.frequency.exponentialRampToValueAtTime(isScooter ? 140 : 96, t0 + crankSpacing * 0.9);
+
+      const crankFilter = this.ctx.createBiquadFilter();
+      crankFilter.type = 'lowpass';
+      crankFilter.frequency.setValueAtTime(480, t0);
+
+      crankGain.gain.setValueAtTime(0.001, t0);
+      crankGain.gain.linearRampToValueAtTime(isScooter ? 0.075 : 0.11, t0 + 0.025);
+      crankGain.gain.exponentialRampToValueAtTime(0.015, t0 + crankSpacing * 0.92);
+      crankOsc.connect(crankFilter);
+      crankFilter.connect(crankGain);
+      crankGain.connect(this.masterGain);
+      crankOsc.start(t0);
+      crankOsc.stop(t0 + crankSpacing);
+    }
+
+    // 3. 引擎點燃拉轉 (Combustion Catch Flare)
+    const catchAt = now + 0.04 + cranks * crankSpacing;
+    const flareOsc = this.ctx.createOscillator();
+    const flareSub = this.ctx.createOscillator();
+    const flareFilter = this.ctx.createBiquadFilter();
+    const flareGain = this.ctx.createGain();
+    flareOsc.type = spec.wave1;
+    flareSub.type = spec.wave2;
+    const peakHz = spec.baseHz * (isScooter ? 2.1 : 2.45);
+    const settleHz = spec.baseHz * 1.18;
+    flareOsc.frequency.setValueAtTime(spec.baseHz * 0.72, catchAt);
+    flareOsc.frequency.exponentialRampToValueAtTime(peakHz, catchAt + 0.16);
+    flareOsc.frequency.exponentialRampToValueAtTime(settleHz, catchAt + 0.5);
+    flareSub.frequency.setValueAtTime(spec.baseHz * 0.72 * spec.harmRatio, catchAt);
+    flareSub.frequency.exponentialRampToValueAtTime(peakHz * spec.harmRatio, catchAt + 0.16);
+    flareSub.frequency.exponentialRampToValueAtTime(settleHz * spec.harmRatio, catchAt + 0.5);
+
+    flareFilter.type = 'lowpass';
+    flareFilter.frequency.setValueAtTime(spec.filterBase * 1.4, catchAt);
+    flareFilter.frequency.exponentialRampToValueAtTime(spec.filterBase + spec.filterGain * 0.85, catchAt + 0.16);
+    flareFilter.frequency.exponentialRampToValueAtTime(spec.filterBase + 120, catchAt + 0.5);
+
+    flareGain.gain.setValueAtTime(0.001, catchAt);
+    flareGain.gain.linearRampToValueAtTime(Math.min(0.22, spec.vol * 1.35), catchAt + 0.09);
+    flareGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.54);
+
+    flareOsc.connect(flareFilter);
+    flareSub.connect(flareFilter);
+    flareFilter.connect(flareGain);
+    flareGain.connect(this.masterGain);
+    flareOsc.start(catchAt);
+    flareSub.start(catchAt);
+    flareOsc.stop(catchAt + 0.56);
+    flareSub.stop(catchAt + 0.56);
   }
 
   public playImpact(strength = 0.6): void {
@@ -1419,13 +1591,219 @@ export class GameAudio {
       this.driftSource?.stop();
       this.sirenOsc?.stop();
       this.sirenLfo?.stop();
-      this.oceanSource?.stop();
-      this.marketSource?.stop();
-      this.rainSource?.stop();
+      this.spatialManager.dispose();
       void this.ctx?.close();
     } catch {
       // ignore
     }
     this.initialized = false;
+  }
+}
+
+/**
+ * 空間化環境音效管理員：
+ * 針對布袋魚市場與漁港區之海浪拍岸聲、漁船柴油引擎聲與魚市攤商喊賣人聲，
+ * 依玩家位置與攝影機朝向動態調節距離衰減音量與立體聲左右聲道平衡 (StereoPannerNode)。
+ */
+export class SpatialAudioManager {
+  private ctx: AudioContext | null = null;
+  private emitters: SpatialEmitterDef[] = [...BUDAI_SPATIAL_AUDIO_EMITTERS];
+
+  private oceanSource: AudioBufferSourceNode | null = null;
+  private oceanSwellLfo: OscillatorNode | null = null;
+  private oceanGain: GainNode | null = null;
+  private oceanPanner: StereoPannerNode | null = null;
+
+  private boatOsc: OscillatorNode | null = null;
+  private boatSubOsc: OscillatorNode | null = null;
+  private boatChugLfo: OscillatorNode | null = null;
+  private boatGain: GainNode | null = null;
+  private boatPanner: StereoPannerNode | null = null;
+
+  private marketSource: AudioBufferSourceNode | null = null;
+  private marketGain: GainNode | null = null;
+  private marketPanner: StereoPannerNode | null = null;
+
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+
+  public setEmitters(next: SpatialEmitterDef[]): void {
+    this.emitters = [...next];
+  }
+
+  public attach(ctx: AudioContext, master: GainNode, noiseBuffer: AudioBuffer): void {
+    this.ctx = ctx;
+
+    // 1. 海浪聲（低通粉紅噪音 + 0.18 Hz 浪湧濾波調變 + 立體聲平移）
+    const oceanSrc = ctx.createBufferSource();
+    oceanSrc.buffer = noiseBuffer;
+    oceanSrc.loop = true;
+    const oceanLp = ctx.createBiquadFilter();
+    oceanLp.type = 'lowpass';
+    oceanLp.frequency.value = 340;
+    const swellLfo = ctx.createOscillator();
+    swellLfo.type = 'sine';
+    swellLfo.frequency.value = 0.18;
+    const swellDepth = ctx.createGain();
+    swellDepth.gain.value = 115;
+    swellLfo.connect(swellDepth);
+    swellDepth.connect(oceanLp.frequency);
+
+    const oceanG = ctx.createGain();
+    oceanG.gain.value = 0;
+    const oceanPan = ctx.createStereoPanner();
+    oceanPan.pan.value = 0;
+
+    oceanSrc.connect(oceanLp);
+    oceanLp.connect(oceanG);
+    oceanG.connect(oceanPan);
+    oceanPan.connect(master);
+    oceanSrc.start();
+    swellLfo.start();
+
+    this.oceanSource = oceanSrc;
+    this.oceanSwellLfo = swellLfo;
+    this.oceanGain = oceanG;
+    this.oceanPanner = oceanPan;
+
+    // 2. 漁船柴油引擎聲（雙頻低沉震盪 + 3.6 Hz 突突怠速脈衝 + 立體聲平移）
+    const boatOsc = ctx.createOscillator();
+    boatOsc.type = 'sawtooth';
+    boatOsc.frequency.value = 28;
+    const boatSub = ctx.createOscillator();
+    boatSub.type = 'triangle';
+    boatSub.frequency.value = 56;
+    const boatLp = ctx.createBiquadFilter();
+    boatLp.type = 'lowpass';
+    boatLp.frequency.value = 175;
+    boatLp.Q.value = 1.1;
+
+    const chugLfo = ctx.createOscillator();
+    chugLfo.type = 'sine';
+    chugLfo.frequency.value = 3.6;
+    const chugDepth = ctx.createGain();
+    chugDepth.gain.value = 38;
+    chugLfo.connect(chugDepth);
+    chugDepth.connect(boatLp.frequency);
+
+    const boatG = ctx.createGain();
+    boatG.gain.value = 0;
+    const boatPan = ctx.createStereoPanner();
+    boatPan.pan.value = 0;
+
+    boatOsc.connect(boatLp);
+    boatSub.connect(boatLp);
+    boatLp.connect(boatG);
+    boatG.connect(boatPan);
+    boatPan.connect(master);
+    boatOsc.start();
+    boatSub.start();
+    chugLfo.start();
+
+    this.boatOsc = boatOsc;
+    this.boatSubOsc = boatSub;
+    this.boatChugLfo = chugLfo;
+    this.boatGain = boatG;
+    this.boatPanner = boatPan;
+
+    // 3. 布袋魚市場人聲喧鬧（中頻帶通群體聲噪 + 立體聲平移）
+    const marketSrc = ctx.createBufferSource();
+    marketSrc.buffer = noiseBuffer;
+    marketSrc.loop = true;
+    const marketBp = ctx.createBiquadFilter();
+    marketBp.type = 'bandpass';
+    marketBp.frequency.value = 760;
+    marketBp.Q.value = 1.25;
+    const marketG = ctx.createGain();
+    marketG.gain.value = 0;
+    const marketPan = ctx.createStereoPanner();
+    marketPan.pan.value = 0;
+
+    marketSrc.connect(marketBp);
+    marketBp.connect(marketG);
+    marketG.connect(marketPan);
+    marketPan.connect(master);
+    marketSrc.start();
+
+    this.marketSource = marketSrc;
+    this.marketGain = marketG;
+    this.marketPanner = marketPan;
+
+    // 4. 降雨沙沙聲
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = noiseBuffer;
+    rainSrc.loop = true;
+    const rainBp = ctx.createBiquadFilter();
+    rainBp.type = 'bandpass';
+    rainBp.frequency.value = 2300;
+    rainBp.Q.value = 0.7;
+    const rainG = ctx.createGain();
+    rainG.gain.value = 0;
+    rainSrc.connect(rainBp);
+    rainBp.connect(rainG);
+    rainG.connect(master);
+    rainSrc.start();
+
+    this.rainSource = rainSrc;
+    this.rainGain = rainG;
+  }
+
+  public update(
+    listenerX: number,
+    listenerZ: number,
+    listenerYaw: number,
+    district: string,
+    worldHour: number,
+    rainAmount: number,
+    active: boolean
+  ): void {
+    const mix = computeHarborSpatialMix(
+      listenerX,
+      listenerZ,
+      listenerYaw,
+      district,
+      worldHour,
+      rainAmount,
+      this.emitters
+    );
+    this.applyChannelGains(mix, active);
+  }
+
+  public applyChannelGains(
+    mix: {
+      ocean: { gain: number; pan: number };
+      boat: { gain: number; pan: number };
+      market: { gain: number; pan: number };
+      rainPatter: number;
+    },
+    active: boolean
+  ): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.oceanGain?.gain.setTargetAtTime(active ? mix.ocean.gain * 0.072 : 0, now, 0.16);
+    this.oceanPanner?.pan.setTargetAtTime(active ? mix.ocean.pan : 0, now, 0.12);
+
+    this.boatGain?.gain.setTargetAtTime(active ? mix.boat.gain * 0.042 : 0, now, 0.18);
+    this.boatPanner?.pan.setTargetAtTime(active ? mix.boat.pan : 0, now, 0.12);
+
+    this.marketGain?.gain.setTargetAtTime(active ? mix.market.gain * 0.036 : 0, now, 0.18);
+    this.marketPanner?.pan.setTargetAtTime(active ? mix.market.pan : 0, now, 0.12);
+
+    this.rainGain?.gain.setTargetAtTime(active ? mix.rainPatter * 0.075 : 0, now, 0.16);
+  }
+
+  public dispose(): void {
+    try {
+      this.oceanSource?.stop();
+      this.oceanSwellLfo?.stop();
+      this.boatOsc?.stop();
+      this.boatSubOsc?.stop();
+      this.boatChugLfo?.stop();
+      this.marketSource?.stop();
+      this.rainSource?.stop();
+    } catch {
+      // ignore
+    }
+    this.ctx = null;
   }
 }

@@ -34,6 +34,7 @@ export interface RoadSurfaceProfile {
   envMapIntensity: number;
   clearcoat: number;
   clearcoatRoughness: number;
+  normalScale: number;
 }
 
 export const WEATHER_PHYSICS: Record<WeatherState, WeatherDrivingPhysics> = {
@@ -71,16 +72,22 @@ export const WEATHER_PHYSICS: Record<WeatherState, WeatherDrivingPhysics> = {
   },
 };
 
-export function interpolateRoadSurface(wetness: number, isSoftwareGl: boolean): RoadSurfaceProfile {
+export function interpolateRoadSurface(
+  wetness: number,
+  isSoftwareGl: boolean,
+  cloudLevel = 0
+): RoadSurfaceProfile {
   const w = Math.max(0, Math.min(1, wetness));
+  const c = Math.max(0, Math.min(1, cloudLevel));
   // Dry asphalt: matte (~0.88 roughness, low env reflection)
-  // Wet thunderstorm asphalt: glossy (~0.19 roughness, strong sky/lamp reflection + clearcoat)
+  // Overcast dampness slightly softens specular spread; thunderstorm puddles become mirror-like
   return {
-    roughness: 0.88 - w * 0.69,
-    metalness: w * 0.16,
-    envMapIntensity: 0.28 + w * 1.18,
-    clearcoat: isSoftwareGl ? w * 0.28 : w * 0.92,
-    clearcoatRoughness: 0.28 - w * 0.21,
+    roughness: Math.max(0.16, 0.88 - w * 0.69 - c * 0.04),
+    metalness: w * 0.18,
+    envMapIntensity: 0.28 + w * 1.24 + c * 0.08,
+    clearcoat: isSoftwareGl ? w * 0.3 : w * 0.94,
+    clearcoatRoughness: Math.max(0.05, 0.28 - w * 0.22),
+    normalScale: Math.max(0.22, 0.56 - w * 0.32),
   };
 }
 

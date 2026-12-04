@@ -1,5 +1,51 @@
 # 更新日誌 (CHANGELOG)
 
+## [v4.6 路面車流多樣性 · 避障變道駕駛 AI · UpdateLogModal 技術更新日誌] - 2026-12-04
+
+### 新增與強化
+- **路面交通生成優化與車種多樣性** (`src/game/worldLayout.ts`, `src/game/gtaSystems.ts`, `src/game/models.ts`, `src/game/BudaiEngine.ts`)：
+  - 擴編路面動態車流至 `96` 輛，新增附發光車頂燈箱的「台式小黃計程車（`taiwan_taxi`）」、外送保溫箱機車（`delivery_scooter`）、冷凍宅配貨卡（`harbor_freight`）、都會休旅 SUV 與西濱 GT 轎跑，配合既有 Altis / Camry / Sentra / Teana / Tiida 5D 打造更貼近真實布袋街景的車陣比例。
+  - 強化初期市區／港區權重生成與主動氣泡回收（`findSafeTrafficRespawnAlongCoord`），於玩家周邊道路安全補車並確保車道間距防重疊，且限制台61線高架不生成機車。
+- **前瞻避障與變道行駛 AI** (`src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`)：
+  - 實作 `evaluateTrafficVehicleAi`，整合號誌減速、斑馬線行人禮讓、跟車安全距離、雙側相鄰車道偵測與側向閃避轉向（`aiLaneOffset` / `steerAngle`），遇停泊或事故車輛阻擋車道時會打方向盤變道繞行並在通過後回正；遇全線阻塞或紅燈則順暢煞停並點亮煞車尾燈，同時開放綠燈路口左／右轉向。
+- **UpdateLogModal 技術更新日誌系統** (`src/components/UpdateLogModal.tsx`, `src/game/changelogData.ts`, `src/components/TitleScreen.tsx`, `src/App.tsx`)：
+  - 建立 `UpdateLogModal` 元件展示四大技術專區（車輛動態物理進退檔與引擎煞車、第一人稱駕駛室方向盤與點火震動、路面車流與避障 AI、3A 畫質與效能優化）以及可篩選的完整版本歷程。
+  - 遊戲啟動進入主選單自動檢查當前版本是否已檢視（未讀時自動彈出），主選單亦提供「更新日誌」入口與已讀／未讀狀態指示，確認後透過 `localStorage` 持久化記錄使用者已檢視狀態。
+
+---
+
+## [v4.5 進退檔引擎煞車阻力 · 轉速聲浪連動 · 駕駛艙點火震動與雙動態指針] - 2026-12-04
+
+### 新增與強化
+- **進退檔引擎煞車物理模擬** (`src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`)：
+  - 新增依檔位壓縮齒比、即時轉速與退檔瞬間離合咬合計算的物理減速力 `engineBrakeDecelMs2` 與換檔車身俯仰 `shiftPitchImpulse`；低檔滑行與手動／自動退檔時具備明顯的引擎制動阻力與重心轉移回饋。
+- **點火啟動系統與 RPM 同步聲浪** (`src/game/gtaSystems.ts`, `src/game/audio.ts`, `src/game/BudaiEngine.ts`)：
+  - 新增 `evaluateEngineStartupEnvelope` 與 `GameAudio.playEngineStartup`（點火繼電器 → 馬達壓縮拖轉 → 燃燒拉轉怠速），並強化 `updateContinuous` 追蹤即時轉速與降檔引擎煞車回壓共振。
+- **第一人稱駕駛艙雙動態指針與點火震動** (`src/game/models.ts`, `src/game/BudaiEngine.ts`)：
+  - 所有四輪車、機車與快艇升級高解析儀表盤貼圖，並同時具備即時旋轉的轉速指針（`tachNeedleMesh`）與時速指針（`speedNeedleMesh`），方向盤加入 12 點鐘紅色定位標記且自動隱藏駕駛員模型避免近距視角穿幫。
+  - 進入駕駛艙視角發動引擎或高轉、引擎煞車時，鏡頭、方向盤與車體皆會依點火包絡產生立體機械震動與扭矩側傾。
+
+---
+
+## [v4.4 任務過場動畫 · 互動現場任務 · 真實手自排 · 車輛內室與第一人稱 · 車流與優化] - 2026-12-04
+
+### 新增與強化
+- **任務電影過場動畫系統** (`src/components/MissionCutsceneOverlay.tsx`, `src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`)：
+  - 接取任務、階段交接、差事完成與主線章節推進時，觸發 2.35:1 寬銀幕多機位緩推運鏡過場（顯示鏡位編號、委託人字幕與進度條），支援按 `Space` / `Enter` 或右上角跳過鈕快速回到操作，播片期間自動暫停任務倒數計時。
+- **互動式現場任務作業（取代單純碰點過關）** (`src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`, `src/components/DesktopHud.tsx`, `src/components/MobileHud.tsx`)：
+  - 依任務類型動態指派現場動作：`cargo_load` / `cargo_unload` / `decrypt_signal`（停妥車輛長按 `E` 或手機按住互動鈕完成卸貨、吊掛與信標干擾，附完成進度條與超速防呆提示）、`honk_signal`（按 `H` 鳴笛通知劇團／顧客／乘客）與 `photo_evidence`（按 `E` 現場拍照回傳驗收／蒐證）。
+- **真實變速箱進退檔與手排模式** (`src/game/gtaSystems.ts`, `src/game/audio.ts`, `src/components/VehicleDashboardGauge.tsx`, `src/game/BudaiEngine.ts`)：
+  - `evaluateVehicleGearAndRpm` 升級為真實多檔位齒比曲線、低轉至高轉扭力輸出（`torqueMult`）、進檔離合器瞬間轉速回落、退檔補油（Rev-Match Blip）與鬆油門引擎煞車（`engineBrakeMult`）。
+  - 新增 `G` 鍵（及儀表板觸控按鈕）切換「自排／手排」模式，手排支援 `[` / `]`（或 `,` / `.`）升降檔並搭配 `GameAudio.playGearShift` 實車換檔聲響。
+- **全車 3D 內室建模與第一人稱駕駛艙視角** (`src/game/models.ts`, `src/game/BudaiEngine.ts`)：
+  - 為所有四輪房車、跑車、休旅車、貨卡、警車與機車／快艇建置駕駛艙內室（中控台遮陽罩、發光儀表盤與即時轉動指針 `tachNeedleMesh`、導航螢幕、排檔座與隨換檔傾斜的排檔桿 `gearShifterMesh`、空調出風口、門板扶手、後照鏡、遮陽板與高透光玻璃）。
+  - 攝影機循環（`C` 鍵／手機選單／車內視角鈕）新增 `'cockpit'` 第一人稱駕駛艙視角，自動調整近裁剪面 `camera.near = 0.18` 並僅於車內第一人稱時隱藏主角頭部網格防止視角穿幫。
+- **車流倍增、車體寫實細節與效能優化** (`src/game/BudaiEngine.ts`, `src/game/models.ts`)：
+  - 路上動態 NPC 車流倍增至 `84` 輛，分級視距動態調節；車輛外觀加裝投射式魚眼頭燈環與金屬煞車碟盤細節。
+  - `updateTrafficAndPolice` 內的號誌交叉口判定與 NPC 車距防追撞迴圈導入快速 `Math.abs` AABB 距離剔除，降低倍增車流後的每幀運算負擔。
+
+---
+
 ## [v4.3 閑置動畫管理器 · 即時車輛儀表板 · 引擎優化] - 2026-12-04
 
 ### 新增與強化

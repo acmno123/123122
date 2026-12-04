@@ -8,6 +8,12 @@ import {
   WeaponId,
   WeatherState,
 } from '../types/game';
+import {
+  TAIWAN_STREET_CAR_VARIANTS,
+  TAIWAN_STREET_TAXI_VARIANTS,
+  TRAFFIC_VEHICLE_ARCHETYPES,
+  TaiwanStreetCarVariant,
+} from './worldLayout';
 
 export interface WeaponSpec {
   id: Exclude<WeaponId, 'none'>;
@@ -905,110 +911,353 @@ export interface VehicleGearRpmInput {
   nitroActive: boolean;
   stalled: boolean;
   isBoat?: boolean;
+  transmissionMode?: 'auto' | 'manual';
+  manualGear?: number;
+  shiftTimer?: number;
+  downshiftDragTimer?: number;
+  prevRpm?: number;
 }
 
 export interface VehicleGearRpmResult {
   gear: number;
   rpm: number;
+  gearTopSpeedMs: number;
+  atGearSpeedCap: boolean;
   upshifted: boolean;
   downshifted: boolean;
+  shiftType: 'upshift' | 'downshift' | 'none';
   isHighSpeedShift: boolean;
+  isShifting: boolean;
+  torqueMult: number;
+  engineBrakeMult: number;
+  engineBrakeDecelMs2: number;
+  shiftPitchImpulse: number;
+  shiftDurationSec: number;
   backfireTriggered: boolean;
   backfireIntensity: number;
 }
 
+export const ENGINE_STARTUP_DURATION_SEC = 0.95;
+
+export interface EngineStartupEnvelope {
+  active: boolean;
+  phase: 'crank' | 'flare' | 'settle' | 'idle';
+  rpm: number;
+  cranking: boolean;
+  vibrationIntensity: number;
+  torqueRollKick: number;
+}
+
 /**
- * 車輛變速箱檔位、轉速 (RPM) 與排氣管回火（Backfire）同步邏輯
+ * 引擎啟動（點火馬達拖動 → 燃燒爆發拉轉 → 穩定怠速）包絡曲線，用於駕駛艙震動、指針與聲浪同步
+ */
+export function evaluateEngineStartupEnvelope(
+  elapsedSec: number,
+  durationSec = ENGINE_STARTUP_DURATION_SEC
+): EngineStartupEnvelope {
+  if (elapsedSec < 0 || durationSec <= 0 || elapsedSec >= durationSec) {
+    return {
+      active: false,
+      phase: 'idle',
+      rpm: 0.21,
+      cranking: false,
+      vibrationIntensity: 0,
+      torqueRollKick: 0,
+    };
+  }
+  const u = Math.max(0, Math.min(1, elapsedSec / durationSec));
+  if (u < 0.44) {
+    const crankPulse = 0.5 + 0.5 * Math.sin(u * Math.PI * 6.5);
+    return {
+      active: true,
+      phase: 'crank',
+      rpm: Number((0.08 + crankPulse * 0.11).toFixed(3)),
+      cranking: true,
+      vibrationIntensity: Number((0.62 + crankPulse * 0.34).toFixed(3)),
+      torqueRollKick: Number((Math.sin(u * Math.PI * 6.5) * 0.012).toFixed(4)),
+    };
+  }
+  if (u < 0.72) {
+    const f = (u - 0.44) / 0.28;
+    const surge = Math.sin(Math.min(1, f * 1.15) * (Math.PI / 2));
+    return {
+      active: true,
+      phase: 'flare',
+      rpm: Number((0.20 + surge * 0.58).toFixed(3)),
+      cranking: false,
+      vibrationIntensity: Number((1.0 - f * 0.32).toFixed(3)),
+      torqueRollKick: Number((Math.sin(f * Math.PI) * 0.024).toFixed(4)),
+    };
+  }
+  const s = (u - 0.72) / 0.28;
+  const ease = 1 - Math.pow(1 - s, 2);
+  return {
+    active: true,
+    phase: 'settle',
+    rpm: Number((0.78 - ease * 0.57).toFixed(3)),
+    cranking: false,
+    vibrationIntensity: Number(((1 - ease) * 0.68).toFixed(3)),
+    torqueRollKick: Number(((1 - ease) * 0.008 * Math.sin(s * Math.PI * 2)).toFixed(4)),
+  };
+}
+
+// 寫實多檔位齒比對應速度區間上限（佔車輛極速比例）
+const GEAR_TOP_SPEED_RATIOS: Record<number, number[]> = {
+  1: [1.02],
+  2: [0.46, 1.04],
+  4: [0.24, 0.48, 0.74, 1.04],
+  5: [0.18, 0.36, 0.56, 0.78, 1.04],
+  6: [0.16, 0.30, 0.45, 0.63, 0.82, 1.04],
+  7: [0.14, 0.26, 0.39, 0.54, 0.70, 0.86, 1.04],
+};
+
+function getGearTopRatios(gears: number): number[] {
+  if (GEAR_TOP_SPEED_RATIOS[gears]) return GEAR_TOP_SPEED_RATIOS[gears];
+  const arr: number[] = [];
+  for (let g = 1; g <= gears; g++) {
+    arr.push((g / gears) * 1.03);
+  }
+  return arr;
+}
+
+/** 依車輛極速、總檔位數與當前檔位回傳該檔位可達到的最高速度 (m/s) */
+export function getGearTopSpeedMs(maxSpeedMs: number, gears: number, gear: number): number {
+  const maxSpd = Math.max(8, maxSpeedMs);
+  const gCount = Math.max(1, Math.min(7, Math.round(gears)));
+  if (gear <= 0) return 14;
+  const ratios = getGearTopRatios(gCount);
+  const clampedGear = Math.max(1, Math.min(gCount, Math.round(gear)));
+  return Number((ratios[clampedGear - 1] * maxSpd).toFixed(3));
+}
+
+/**
+ * 車輛變速箱進檔／退檔、真實齒比轉速 (RPM)、各檔位極速上限、扭力曲線與引擎煞車邏輯
  */
 export function evaluateVehicleGearAndRpm(
   input: VehicleGearRpmInput
 ): VehicleGearRpmResult {
   const maxSpd = Math.max(8, input.maxSpeedMs);
   const absSpd = Math.abs(input.speedMs);
-  const speedRatio = Math.max(0, Math.min(1.35, absSpd / maxSpd));
+  const speedRatio = Math.max(0, Math.min(1.38, absSpd / maxSpd));
   const gears = Math.max(1, Math.min(7, Math.round(input.gears)));
+  const ratios = getGearTopRatios(gears);
 
   if (input.speedMs < -0.8) {
-    const revRpm = input.stalled ? 0.06 : Math.min(0.92, 0.24 + (absSpd / 14) * 0.65);
+    const revRpm = input.stalled ? 0.06 : Math.min(0.92, 0.22 + (absSpd / 14) * 0.65);
     return {
       gear: 0,
       rpm: revRpm,
+      gearTopSpeedMs: 14,
+      atGearSpeedCap: absSpd >= 13.8,
       upshifted: false,
       downshifted: false,
+      shiftType: 'none',
       isHighSpeedShift: false,
+      isShifting: false,
+      torqueMult: input.stalled ? 0 : 1.05,
+      engineBrakeMult: 0.4,
+      engineBrakeDecelMs2: 0,
+      shiftPitchImpulse: 0,
+      shiftDurationSec: 0,
       backfireTriggered: false,
       backfireIntensity: 0,
     };
   }
 
+  const prevValidGear = Math.max(1, Math.min(gears, input.prevGear || 1));
+  const isManual = input.transmissionMode === 'manual' && gears > 1;
   let gear = 1;
-  let rpm = 0.22;
-  if (gears > 1) {
-    const rawProgress = Math.min(gears - 0.001, speedRatio * gears * 0.92);
-    const candidateGear = Math.max(1, Math.min(gears, Math.floor(rawProgress) + 1));
-    // 加入輕微換檔遲滯避免臨界速度反覆跳檔
-    if (input.prevGear >= 1 && candidateGear !== input.prevGear) {
-      const boundary = (Math.min(candidateGear, input.prevGear) / (gears * 0.92));
-      if (candidateGear > input.prevGear && speedRatio < boundary + 0.025) {
-        gear = input.prevGear;
-      } else if (candidateGear < input.prevGear && speedRatio > boundary - 0.032) {
-        gear = input.prevGear;
-      } else {
-        gear = candidateGear;
+
+  if (gears === 1) {
+    gear = 1;
+  } else if (isManual) {
+    gear = Math.max(1, Math.min(gears, Math.round(input.manualGear ?? prevValidGear)));
+  } else {
+    // 自動變速箱邏輯：依目前車速與油門負載選擇最佳檔位，全油門/氮氣延後進檔至高轉區，重踩煞車或超車降檔（Kickdown）
+    let candidate = gears;
+    for (let g = 1; g <= gears; g++) {
+      const topLimit = ratios[g - 1];
+      const threshold = input.throttle || input.nitroActive ? topLimit * 0.94 : topLimit * 0.80;
+      if (speedRatio <= threshold || g === gears) {
+        candidate = g;
+        break;
       }
-    } else {
-      gear = candidateGear;
     }
 
-    const bandWidth = 1 / (gears * 0.92);
-    const bandStart = (gear - 1) * bandWidth;
-    const bandFrac = Math.max(0, Math.min(1.08, (speedRatio - bandStart) / bandWidth));
-    const loadBoost = (input.throttle ? 0.14 : 0) + (input.nitroActive ? 0.18 : 0);
-    rpm = Math.max(0.2, Math.min(1.06, 0.28 + bandFrac * 0.64 + loadBoost));
+    // 降檔遲滯保護 + 重載油門 Kickdown 積極退檔
+    if (candidate > prevValidGear) {
+      const upshiftPoint = ratios[prevValidGear - 1] * (input.nitroActive ? 0.96 : input.throttle ? 0.91 : 0.76);
+      gear = speedRatio >= upshiftPoint ? prevValidGear + 1 : prevValidGear;
+    } else if (candidate < prevValidGear) {
+      const prevFloor = prevValidGear >= 2 ? ratios[prevValidGear - 2] : 0;
+      const downshiftPoint =
+        prevFloor * (input.brake || input.handbrake ? 0.96 : input.throttle ? 0.93 : 0.78);
+      gear = speedRatio <= downshiftPoint ? candidate : prevValidGear;
+    } else {
+      gear = candidate;
+    }
+  }
+
+  gear = Math.max(1, Math.min(gears, gear));
+  const upshifted = !input.stalled && gear > prevValidGear;
+  const downshifted =
+    !input.stalled &&
+    gear < prevValidGear &&
+    (speedRatio > 0.14 || isManual);
+  const shiftType: 'upshift' | 'downshift' | 'none' = upshifted
+    ? 'upshift'
+    : downshifted
+      ? 'downshift'
+      : 'none';
+
+  // 真實齒比對應的引擎轉速與各檔位極速上限：進檔解鎖更高車速，退檔／維持低檔則受限於該檔齒比極速
+  const gearTopRatio = ratios[gear - 1];
+  const gearTopSpeedMs = Number((gearTopRatio * maxSpd).toFixed(3));
+  const overspeedRatio = input.speedMs > 0 ? input.speedMs / Math.max(1, gearTopSpeedMs) : 0;
+  const atGearSpeedCap = !input.stalled && gears > 1 && overspeedRatio >= 0.985;
+  const prevTopRatio = gear >= 2 ? ratios[gear - 2] : 0;
+  let rpm: number;
+  if (gears > 1) {
+    const idleRpm = absSpd < 0.6 ? 0.18 : 0.24;
+    const ratioDrivenRpm = (speedRatio / Math.max(0.14, gearTopRatio)) * 0.90;
+    const gearSpanFloor = gear > 1 ? (prevTopRatio / Math.max(0.18, gearTopRatio)) * 0.42 : 0.18;
+    const throttleSlip = input.throttle ? (input.nitroActive ? 0.10 : 0.06) : -0.04;
+    const revFloor = absSpd < 1.2 && input.throttle ? 0.56 : idleRpm;
+    rpm = Math.max(revFloor, Math.min(1.03, Math.max(gearSpanFloor * 0.6, ratioDrivenRpm) + throttleSlip));
+    if (overspeedRatio >= 0.99) {
+      rpm = Math.max(rpm, Math.min(1.04, 0.97 + Math.min(0.07, (overspeedRatio - 0.99) * 0.3)));
+    }
+    if (upshifted) {
+      // 進檔瞬間離合器結合，轉速落回下一檔對應區間
+      rpm = Math.max(0.36, Math.min(0.76, ratioDrivenRpm * 0.92));
+    } else if (downshifted) {
+      // 退檔自動補油（Rev-Match Blip），轉速瞬間拉高提供引擎煞車與再加速爆發力
+      rpm = Math.max(rpm, Math.min(0.98, ratioDrivenRpm + 0.16));
+    }
   } else {
-    rpm = Math.max(0.22, Math.min(1.04, 0.24 + speedRatio * 0.68 + (input.throttle ? 0.12 : 0)));
+    rpm = Math.max(0.20, Math.min(1.02, 0.22 + speedRatio * 0.68 + (input.throttle ? 0.12 : 0)));
   }
 
   if (input.stalled) {
     rpm = Math.max(0.05, rpm * 0.18);
   }
 
-  const prevValidGear = Math.max(1, input.prevGear || 1);
-  const upshifted = !input.stalled && gear > prevValidGear;
-  const downshifted = !input.stalled && gear < prevValidGear && speedRatio > 0.24;
-  const isHighSpeedShift = (upshifted || downshifted) && speedRatio >= 0.42;
+  const shiftActiveTimer = Math.max(0, input.shiftTimer ?? 0);
+  const downshiftDragTimer = Math.max(0, input.downshiftDragTimer ?? 0);
+  const shiftDurationSec = upshifted ? 0.16 : downshifted ? 0.12 : 0;
+  const isShifting = !input.stalled && (upshifted || downshifted || shiftActiveTimer > 0.01);
+
+  // 真實扭力帶曲線（低轉偏軟、中高速甜區 0.45~0.88 爆發最強、逼近該檔極速時斷油限轉）
+  let torqueMult = 1.0;
+  if (gears > 1) {
+    const lowGearLeverage = 1.18 - ((gear - 1) / Math.max(1, gears - 1)) * 0.34;
+    const powerband =
+      rpm < 0.28
+        ? 0.72 + rpm * 0.75
+        : rpm <= 0.88
+          ? 0.94 + Math.sin(((rpm - 0.28) / 0.6) * Math.PI) * 0.24
+          : 0.78;
+    torqueMult = lowGearLeverage * powerband;
+    if (upshifted || shiftActiveTimer > 0.04) {
+      torqueMult *= 0.28; // 進檔離合器頓挫
+    } else if (downshifted) {
+      torqueMult *= 0.85;
+    }
+    // 達到該檔齒比最高速上限時切斷前推扭力（斷油保護）
+    if (overspeedRatio >= 1.0) {
+      torqueMult = 0;
+    } else if (overspeedRatio > 0.95) {
+      torqueMult *= Math.max(0, (1.0 - overspeedRatio) / 0.05);
+    }
+    // 手排高檔低速拖檔（Lugging）扭力衰減，鼓勵退檔再加速
+    if (isManual && gear >= 3 && ratioSpeedMismatch(speedRatio, ratios, gear)) {
+      torqueMult *= 0.54;
+    }
+  }
+  if (input.stalled) torqueMult = 0;
+
+  // 進退檔引擎煞車阻力模擬：低檔高齒比 + 高轉速 + 退檔超轉時具備顯著壓縮減速阻力
+  const gearCompressionRatio =
+    gears > 1 ? 1 + ((gears - gear) / Math.max(1, gears - 1)) * 1.45 : 1.0;
+  const downshiftSurge = downshifted
+    ? 1.45
+    : downshiftDragTimer > 0
+      ? 1 + Math.min(0.45, downshiftDragTimer)
+      : 1.0;
+  const coastingInGear = !input.throttle && absSpd > 0.4 && !input.isBoat;
+  const isGearOverspeed = isManual && !input.isBoat && overspeedRatio > 1.01;
+  const engineBrakeMult =
+    coastingInGear || isGearOverspeed
+      ? Math.max(0.85, Math.min(3.8, gearCompressionRatio * (0.58 + rpm * 1.05) * downshiftSurge))
+      : 0.5;
+  let engineBrakeDecelMs2 = coastingInGear
+    ? engineBrakeMult * (input.brake ? 1.65 : 2.55)
+    : 0;
+  if (isGearOverspeed) {
+    const overspeedDrag = (overspeedRatio - 1.0) * 16.5 + gearCompressionRatio * 2.8;
+    engineBrakeDecelMs2 = Math.max(engineBrakeDecelMs2, overspeedDrag);
+  }
+
+  // 換檔車身重心轉移俯仰（正值前傾點頭、負值抬頭後蹲）
+  let shiftPitchImpulse = 0;
+  if (!input.stalled && !input.isBoat && gears > 1) {
+    if (upshifted || (shiftActiveTimer > 0.03 && input.throttle)) {
+      shiftPitchImpulse = 0.022;
+    } else if (downshifted || (downshiftDragTimer > 0.05 && !input.throttle)) {
+      shiftPitchImpulse = 0.028 * Math.min(1.4, engineBrakeMult * 0.55);
+    }
+  }
+
+  const isHighSpeedShift = (upshifted || downshifted) && speedRatio >= 0.38;
 
   const liftOffPop =
     !input.stalled &&
     !input.isBoat &&
     input.prevThrottle &&
     !input.throttle &&
-    speedRatio >= 0.48 &&
+    speedRatio >= 0.46 &&
     rpm >= 0.56;
   const shiftPop =
     !input.stalled &&
     !input.isBoat &&
     gears > 1 &&
     ((upshifted && gear >= 2 && (speedRatio >= 0.34 || input.nitroActive)) ||
-      (downshifted && speedRatio >= 0.45 && (input.brake || input.handbrake)));
+      (downshifted && speedRatio >= 0.38 && (input.brake || input.handbrake || !input.throttle)));
 
   const backfireTriggered = Boolean(shiftPop || liftOffPop);
   const backfireIntensity = backfireTriggered
     ? Math.max(
         0.38,
-        Math.min(1.0, 0.42 + speedRatio * 0.42 + (input.nitroActive ? 0.24 : 0) + (upshifted ? 0.12 : 0))
+        Math.min(
+          1.0,
+          0.42 + speedRatio * 0.42 + (input.nitroActive ? 0.24 : 0) + (upshifted ? 0.12 : downshifted ? 0.15 : 0)
+        )
       )
     : 0;
 
   return {
     gear,
     rpm,
+    gearTopSpeedMs,
+    atGearSpeedCap,
     upshifted,
     downshifted,
+    shiftType,
     isHighSpeedShift,
+    isShifting,
+    torqueMult: Math.max(0, Math.min(1.55, Number(torqueMult.toFixed(3)))),
+    engineBrakeMult: Number(engineBrakeMult.toFixed(3)),
+    engineBrakeDecelMs2: Number(engineBrakeDecelMs2.toFixed(3)),
+    shiftPitchImpulse: Number(shiftPitchImpulse.toFixed(4)),
+    shiftDurationSec,
     backfireTriggered,
     backfireIntensity,
   };
+}
+
+function ratioSpeedMismatch(speedRatio: number, ratios: number[], gear: number): boolean {
+  const prevTop = gear >= 2 ? ratios[gear - 2] : 0;
+  return speedRatio < prevTop * 0.62;
 }
 
 export interface VehicleDamageAudioInput {
@@ -1185,6 +1434,147 @@ export interface AmbientSoundLevels {
   oceanWaves: number;
   marketChatter: number;
   rainPatter: number;
+}
+
+export type SpatialAudioChannel = 'ocean' | 'boat' | 'market';
+
+export interface SpatialEmitterDef {
+  id: string;
+  channel: SpatialAudioChannel;
+  x: number;
+  z: number;
+  maxRange: number;
+  weight: number;
+}
+
+export interface SpatialChannelState {
+  gain: number;
+  pan: number;
+  nearestDist: number;
+}
+
+export interface HarborSpatialAudioMix {
+  ocean: SpatialChannelState;
+  boat: SpatialChannelState;
+  market: SpatialChannelState;
+  rainPatter: number;
+}
+
+/** 布袋觀光魚市與漁港空間音效發射源（海浪、停泊漁船／客輪引擎、魚市場人聲） */
+export const BUDAI_SPATIAL_AUDIO_EMITTERS: SpatialEmitterDef[] = [
+  // 海浪拍岸發射點（漁市西側堤岸、龍宮溪口、高跟鞋公園防波堤、商港）
+  { id: 'ocean_quay_south', channel: 'ocean', x: -165, z: 65, maxRange: 260, weight: 0.95 },
+  { id: 'ocean_quay_mid', channel: 'ocean', x: -240, z: -50, maxRange: 280, weight: 1.0 },
+  { id: 'ocean_high_heel', channel: 'ocean', x: -880, z: -180, maxRange: 290, weight: 0.9 },
+  { id: 'ocean_commercial_port', channel: 'ocean', x: -1580, z: 360, maxRange: 300, weight: 0.85 },
+
+  // 停泊漁船 & 澎湖客輪引擎聲源（對應 budaiWorld 停泊船隻座標）
+  { id: 'boat_quay_1', channel: 'boat', x: -158, z: 10, maxRange: 145, weight: 1.0 },
+  { id: 'boat_quay_2', channel: 'boat', x: -158, z: 42, maxRange: 145, weight: 0.95 },
+  { id: 'boat_quay_3', channel: 'boat', x: -158, z: 74, maxRange: 145, weight: 0.95 },
+  { id: 'boat_quay_4', channel: 'boat', x: -158, z: 106, maxRange: 145, weight: 0.9 },
+  { id: 'boat_canal_east', channel: 'boat', x: -10, z: -50, maxRange: 135, weight: 0.85 },
+  { id: 'boat_canal_mid', channel: 'boat', x: -140, z: -50, maxRange: 140, weight: 0.9 },
+  { id: 'boat_canal_west', channel: 'boat', x: -260, z: -50, maxRange: 145, weight: 0.85 },
+  { id: 'boat_ferry_berth', channel: 'boat', x: -1880, z: 365, maxRange: 220, weight: 0.95 },
+
+  // 布袋觀光魚市場攤商／海產市集／碼頭人聲
+  { id: 'market_hall_center', channel: 'market', x: -68, z: -7, maxRange: 160, weight: 1.0 },
+  { id: 'market_seafood_stalls', channel: 'market', x: -106, z: 24, maxRange: 135, weight: 0.9 },
+  { id: 'market_harbor_plaza', channel: 'market', x: -132, z: 58, maxRange: 125, weight: 0.78 },
+];
+
+/**
+ * 計算單一空間音效頻道相對於聽者座標與朝向 (Three.js +Z forward, +Y up) 的音量衰減與左右聲道平衡 (pan -1..+1)
+ */
+export function computeSpatialChannelOutput(
+  emitters: SpatialEmitterDef[],
+  channel: SpatialAudioChannel,
+  listenerX: number,
+  listenerZ: number,
+  listenerYaw: number
+): SpatialChannelState {
+  // Three.js Y-up: forward = (sin(yaw), cos(yaw)), right ear = forward × up = (-cos(yaw), sin(yaw))
+  const rightX = -Math.cos(listenerYaw);
+  const rightZ = Math.sin(listenerYaw);
+
+  let weightedPan = 0;
+  let totalWeight = 0;
+  let peakGain = 0;
+  let nearestDist = 9999;
+
+  for (let i = 0; i < emitters.length; i++) {
+    const em = emitters[i];
+    if (em.channel !== channel) continue;
+    const dx = em.x - listenerX;
+    const dz = em.z - listenerZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist < nearestDist) nearestDist = dist;
+    if (dist >= em.maxRange) continue;
+
+    const falloff = Math.pow(Math.max(0, 1 - dist / em.maxRange), 1.45);
+    const contrib = Math.min(1, falloff * em.weight);
+    if (contrib <= 0.002) continue;
+
+    if (contrib > peakGain) peakGain = contrib;
+    const pan = dist > 0.6 ? Math.max(-1, Math.min(1, (dx * rightX + dz * rightZ) / dist)) : 0;
+    weightedPan += pan * contrib;
+    totalWeight += contrib;
+  }
+
+  if (totalWeight <= 0.002) {
+    return { gain: 0, pan: 0, nearestDist: Number(nearestDist.toFixed(1)) };
+  }
+
+  // Combine peak emitter proximity with subtle multi-source energy sum
+  const combinedGain = Math.max(0, Math.min(1, peakGain + Math.max(0, totalWeight - peakGain) * 0.25));
+  const finalPan = Math.max(-1, Math.min(1, weightedPan / totalWeight));
+  return {
+    gain: Number(combinedGain.toFixed(3)),
+    pan: Number(finalPan.toFixed(3)),
+    nearestDist: Number(nearestDist.toFixed(1)),
+  };
+}
+
+/**
+ * 依玩家座標、視角朝向、區域名稱、時段與雨勢計算空間化海浪、漁船引擎與魚市場人聲混音與聲道 (pan)
+ */
+export function computeHarborSpatialMix(
+  listenerX: number,
+  listenerZ: number,
+  listenerYaw: number,
+  district: string,
+  worldHour: number,
+  rainAmount: number,
+  emitters: SpatialEmitterDef[] = BUDAI_SPATIAL_AUDIO_EMITTERS
+): HarborSpatialAudioMix {
+  const h = ((worldHour % 24) + 24) % 24;
+  const oceanRaw = computeSpatialChannelOutput(emitters, 'ocean', listenerX, listenerZ, listenerYaw);
+  const boatRaw = computeSpatialChannelOutput(emitters, 'boat', listenerX, listenerZ, listenerYaw);
+  const marketRaw = computeSpatialChannelOutput(emitters, 'market', listenerX, listenerZ, listenerYaw);
+
+  const isDayMarket = h >= 6 && h <= 21.5;
+  const zoneMarketBoost = district.includes('魚市') || district.includes('市區') ? 0.18 : 0;
+  const marketHourScale = isDayMarket ? 1.0 : 0.2;
+  const marketRainScale = 1 - Math.max(0, Math.min(1, rainAmount)) * 0.45;
+  const marketGain = Math.max(
+    0,
+    Math.min(1, (marketRaw.gain * marketHourScale + (marketRaw.gain > 0.05 ? zoneMarketBoost : 0)) * marketRainScale)
+  );
+
+  // Night fishing boats run slightly quieter harbor generator idle
+  const boatHourScale = h >= 5 && h <= 22 ? 1.0 : 0.72;
+  const boatGain = Math.max(0, Math.min(1, boatRaw.gain * boatHourScale));
+
+  // Swell increases slightly in stormy weather
+  const oceanGain = Math.max(0, Math.min(1, oceanRaw.gain * (1 + Math.max(0, Math.min(1, rainAmount)) * 0.25)));
+
+  return {
+    ocean: { ...oceanRaw, gain: Number(oceanGain.toFixed(3)) },
+    boat: { ...boatRaw, gain: Number(boatGain.toFixed(3)) },
+    market: { ...marketRaw, gain: Number(marketGain.toFixed(3)) },
+    rainPatter: Math.max(0, Math.min(1, rainAmount)),
+  };
 }
 
 /**
@@ -1562,3 +1952,612 @@ export function generateRepeatableJob(
     vehicleHint: '建議駕駛貨卡／休旅穩定運貨',
   };
 }
+
+export interface MissionTaskConfig {
+  kind: 'waypoint' | 'cargo_load' | 'cargo_unload' | 'honk_signal' | 'photo_evidence' | 'decrypt_signal';
+  prompt: string;
+  holdKeyLabel: string;
+  durationSec: number;
+  triggerPoliceAmbush?: boolean;
+}
+
+export function resolveMissionTaskConfig(
+  missionId: string | null,
+  stage: 'pickup' | 'dropoff' | 'main' = 'main'
+): MissionTaskConfig {
+  switch (missionId) {
+    case 'oyster_express':
+      return {
+        kind: 'cargo_unload',
+        prompt: '停妥車輛並長按 [E] 將鮮蚵籃卸貨點交餐廳主廚',
+        holdKeyLabel: '長按 E 卸貨點交',
+        durationSec: 2.2,
+      };
+    case 'salt_smuggler':
+      return {
+        kind: 'decrypt_signal',
+        prompt: '停妥並長按 [E] 關閉海巡雷達信標並封存鹽包',
+        holdKeyLabel: '長按 E 干擾信標',
+        durationSec: 2.6,
+        triggerPoliceAmbush: true,
+      };
+    case 'high_heel_stunt':
+      return {
+        kind: 'honk_signal',
+        prompt: '抵達高跟鞋廣場後按 [H] 鳴笛兩聲完成炫技打卡',
+        holdKeyLabel: '按 H 鳴笛打卡',
+        durationSec: 0.2,
+      };
+    case 'haomeili_express':
+      return {
+        kind: 'photo_evidence',
+        prompt: '按 [E] 拍攝好美里 3D 彩繪送達憑證完成交貨',
+        holdKeyLabel: '按 E 拍照驗收',
+        durationSec: 0.2,
+      };
+    case 'campus_courier':
+      return {
+        kind: 'cargo_unload',
+        prompt: '長按 [E] 將校慶冰飲補給箱搬進布袋國中帳篷',
+        holdKeyLabel: '長按 E 搬運補給',
+        durationSec: 2.0,
+      };
+    case 'beimen_salt_run':
+      return {
+        kind: 'cargo_load',
+        prompt: '停妥並長按 [E] 裝載井仔腳精品日曬鹽包',
+        holdKeyLabel: '長按 E 裝載鹽包',
+        durationSec: 2.2,
+      };
+    case 'puppet_delivery':
+      return {
+        kind: 'honk_signal',
+        prompt: '抵達廟埕戲台旁按 [H] 鳴笛通知劇團開棚接手',
+        holdKeyLabel: '按 H 鳴笛通知',
+        durationSec: 0.2,
+      };
+    case 'sea_patrol':
+      return {
+        kind: 'photo_evidence',
+        prompt: '靠近可疑海域後按 [E] 拍攝走私快艇蒐證回報',
+        holdKeyLabel: '按 E 海域蒐證',
+        durationSec: 0.2,
+      };
+    case 'delivery_loop':
+      if (stage === 'pickup') {
+        return {
+          kind: 'cargo_load',
+          prompt: '停靠攤位並長按 [E] 核對外送單裝入保溫箱',
+          holdKeyLabel: '長按 E 取餐裝箱',
+          durationSec: 1.8,
+        };
+      }
+      return {
+        kind: 'honk_signal',
+        prompt: '停靠送達點按 [H] 鳴笛通知顧客簽收外送',
+        holdKeyLabel: '按 H 鳴笛交餐',
+        durationSec: 0.2,
+      };
+    case 'taxi_fare':
+      if (stage === 'pickup') {
+        return {
+          kind: 'honk_signal',
+          prompt: '停妥載客點並按 [H] 鳴笛示意乘客上車',
+          holdKeyLabel: '按 H 鳴笛迎客',
+          durationSec: 0.2,
+        };
+      }
+      return {
+        kind: 'cargo_unload',
+        prompt: '停穩車輛後長按 [E] 結算跳表車資送客下車',
+        holdKeyLabel: '長按 E 結算下車',
+        durationSec: 1.6,
+      };
+    case 'freight_haul':
+      if (stage === 'pickup') {
+        return {
+          kind: 'cargo_load',
+          prompt: '停進裝卸區並長按 [E] 操作尾門裝載冷凍貨櫃',
+          holdKeyLabel: '長按 E 吊掛裝櫃',
+          durationSec: 2.4,
+        };
+      }
+      return {
+        kind: 'cargo_unload',
+        prompt: '停妥後長按 [E] 卸下冷凍鮮貨完成雙聯簽收',
+        holdKeyLabel: '長按 E 卸櫃簽收',
+        durationSec: 2.2,
+      };
+    default:
+      return {
+        kind: 'waypoint',
+        prompt: '進入光環目標區域',
+        holdKeyLabel: '前往目標點',
+        durationSec: 0.1,
+      };
+  }
+}
+
+export interface MissionHoldEvalInput {
+  kind: MissionTaskConfig['kind'];
+  inZone: boolean;
+  speedMs: number;
+  holdingAction: boolean;
+  currentProgress: number;
+  durationSec: number;
+  dt: number;
+}
+
+export interface MissionHoldEvalResult {
+  progress: number;
+  completed: boolean;
+  speedTooHigh: boolean;
+}
+
+export function evaluateMissionHoldTask(input: MissionHoldEvalInput): MissionHoldEvalResult {
+  const cur = Math.max(0, Math.min(1, input.currentProgress));
+  if (!input.inZone) {
+    return {
+      progress: Math.max(0, cur - Math.max(0, input.dt) * 0.55),
+      completed: false,
+      speedTooHigh: false,
+    };
+  }
+  const speedTooHigh = Math.abs(input.speedMs) > 6.5;
+  if (input.kind === 'waypoint') {
+    return { progress: 1, completed: true, speedTooHigh: false };
+  }
+  if (!input.holdingAction || speedTooHigh) {
+    return {
+      progress: cur,
+      completed: false,
+      speedTooHigh,
+    };
+  }
+  const step = Math.max(0, input.dt) / Math.max(0.35, input.durationSec);
+  const next = Math.min(1, cur + step);
+  return {
+    progress: next,
+    completed: next >= 0.999,
+    speedTooHigh: false,
+  };
+}
+
+export interface MissionCutsceneShotPreset {
+  camOffsetX: number;
+  camOffsetY: number;
+  camOffsetZ: number;
+  lookHeight: number;
+  fov: number;
+  endDriftX: number;
+  endDriftY: number;
+  endDriftZ: number;
+}
+
+export interface MissionCutscenePreset {
+  badge: string;
+  title: string;
+  speaker: string;
+  subtitle: string;
+  accentColor: string;
+  durationSec: number;
+  targetX: number;
+  targetZ: number;
+  shots: MissionCutsceneShotPreset[];
+}
+
+export function buildMissionCutscenePreset(
+  kind: 'mission_start' | 'mission_stage' | 'mission_complete' | 'story_chapter',
+  opts: {
+    title: string;
+    targetX: number;
+    targetZ: number;
+    speaker?: string;
+    subtitle?: string;
+    accentColor?: string;
+    badge?: string;
+  }
+): MissionCutscenePreset {
+  if (kind === 'story_chapter') {
+    return {
+      badge: opts.badge ?? 'STORY CHAPTER · 劇情過場',
+      title: opts.title,
+      speaker: opts.speaker ?? '阿海 · 小嵐',
+      subtitle: opts.subtitle ?? '港口暗潮再次推進，準備前往下一個布袋據點。',
+      accentColor: opts.accentColor ?? '#fb7185',
+      durationSec: 4.8,
+      targetX: opts.targetX,
+      targetZ: opts.targetZ,
+      shots: [
+        { camOffsetX: 11, camOffsetY: 5.5, camOffsetZ: 12, lookHeight: 1.8, fov: 50, endDriftX: -5, endDriftY: 1.0, endDriftZ: -3 },
+        { camOffsetX: -9, camOffsetY: 3.4, camOffsetZ: -9, lookHeight: 1.6, fov: 46, endDriftX: 4, endDriftY: 0.6, endDriftZ: 5 },
+      ],
+    };
+  }
+  if (kind === 'mission_complete') {
+    return {
+      badge: opts.badge ?? 'MISSION PASSED · 差事達成',
+      title: opts.title,
+      speaker: opts.speaker ?? '委託人回報',
+      subtitle: opts.subtitle ?? '貨物已點收完畢，賞金直接匯入你的海港帳戶！',
+      accentColor: opts.accentColor ?? '#34d399',
+      durationSec: 3.6,
+      targetX: opts.targetX,
+      targetZ: opts.targetZ,
+      shots: [
+        { camOffsetX: 8, camOffsetY: 4.2, camOffsetZ: 9, lookHeight: 1.5, fov: 48, endDriftX: -7, endDriftY: 1.2, endDriftZ: 2 },
+        { camOffsetX: -7, camOffsetY: 6.8, camOffsetZ: -6, lookHeight: 1.2, fov: 54, endDriftX: 3, endDriftY: 1.8, endDriftZ: 4 },
+      ],
+    };
+  }
+  if (kind === 'mission_stage') {
+    return {
+      badge: opts.badge ?? 'CARGO SECURED · 階段交接',
+      title: opts.title,
+      speaker: opts.speaker ?? '現場接應',
+      subtitle: opts.subtitle ?? '貨物與乘客已就位，立刻出發前往下一站交差！',
+      accentColor: opts.accentColor ?? '#38bdf8',
+      durationSec: 3.2,
+      targetX: opts.targetX,
+      targetZ: opts.targetZ,
+      shots: [
+        { camOffsetX: 7.5, camOffsetY: 3.2, camOffsetZ: 8, lookHeight: 1.4, fov: 46, endDriftX: -4, endDriftY: 0.9, endDriftZ: -2 },
+      ],
+    };
+  }
+  return {
+    badge: opts.badge ?? 'MISSION BRIEFING · 任務簡報',
+    title: opts.title,
+    speaker: opts.speaker ?? '派單總台 · 漁市情報',
+    subtitle: opts.subtitle ?? '鎖定路線與目標據點，抵達後依指示完成現場作業！',
+    accentColor: opts.accentColor ?? '#fbbf24',
+    durationSec: 4.0,
+    targetX: opts.targetX,
+    targetZ: opts.targetZ,
+    shots: [
+      { camOffsetX: 9.5, camOffsetY: 4.4, camOffsetZ: 10.5, lookHeight: 1.6, fov: 50, endDriftX: -4, endDriftY: 0.8, endDriftZ: -4 },
+      { camOffsetX: -8, camOffsetY: 6.2, camOffsetZ: -8, lookHeight: 1.8, fov: 56, endDriftX: 5, endDriftY: -0.6, endDriftZ: 5 },
+    ],
+  };
+}
+
+export interface DiverseTrafficSpawnSpec {
+  archetypeId: string;
+  kind: VehicleKind;
+  name: string;
+  colorHex: number;
+  cruiseSpeedMs: number;
+  variant?: TaiwanStreetCarVariant;
+}
+
+/**
+ * 依加權比例與路段（台61快速道路／一般市區街道）挑選多樣化路面交通車輛規格：
+ * 包含經典國產房車／掀背車、台式小黃計程車、外送／通勤機車、都會 SUV、漁業／冷凍貨卡與西濱 GT 轎跑。
+ */
+export function selectDiverseTrafficSpawnSpec(
+  index: number,
+  isHighway61: boolean
+): DiverseTrafficSpawnSpec {
+  const seed = Math.abs(Math.floor(index));
+  // 週期權重池（約 38% 國產房車、62% 其它多樣化車種）
+  const slot = (seed * 7 + Math.floor(seed / 3) * 5) % 100;
+  if (slot < 38) {
+    const v =
+      TAIWAN_STREET_CAR_VARIANTS[
+        (seed * 3 + Math.floor(seed / 4)) % TAIWAN_STREET_CAR_VARIANTS.length
+      ];
+    const colorHex = v.defaultColors[seed % v.defaultColors.length];
+    const baseSpd = v.vehicleKind === 'sports' ? 16.4 : v.bodyStyle === 'hatchback' ? 13.4 : 14.2;
+    return {
+      archetypeId: `${v.id}_${v.bodyStyle}`,
+      kind: v.vehicleKind,
+      name: v.name,
+      colorHex,
+      cruiseSpeedMs: isHighway61 ? Math.max(24.5, baseSpd + 9.5) : baseSpd + ((seed % 3) - 1) * 0.7,
+      variant: v,
+    };
+  }
+
+  const eligible = TRAFFIC_VEHICLE_ARCHETYPES.filter((a) => !isHighway61 || a.allowHighway61);
+  let totalWeight = 0;
+  for (let i = 0; i < eligible.length; i++) totalWeight += eligible[i].weight;
+
+  let roll = ((seed * 19 + 11) % Math.max(1, totalWeight));
+  let chosen = eligible[0];
+  for (let i = 0; i < eligible.length; i++) {
+    if (roll < eligible[i].weight) {
+      chosen = eligible[i];
+      break;
+    }
+    roll -= eligible[i].weight;
+  }
+
+  let variant: TaiwanStreetCarVariant | undefined = chosen.variant;
+  let displayName = chosen.name;
+  if (chosen.customEdition === 'taiwan_taxi') {
+    const taxiV = TAIWAN_STREET_TAXI_VARIANTS[seed % TAIWAN_STREET_TAXI_VARIANTS.length];
+    variant = taxiV;
+    displayName = taxiV.name;
+  } else if (chosen.customEdition === 'delivery_scooter' || chosen.customEdition === 'harbor_freight') {
+    variant = {
+      id: 'toyota_altis',
+      year: 2023,
+      name: chosen.name,
+      vehicleKind: chosen.kind,
+      bodyStyle: 'sedan',
+      defaultColors: chosen.colors,
+      customEdition: chosen.customEdition,
+    };
+  }
+
+  const colorHex = chosen.colors[seed % chosen.colors.length];
+  const cruiseSpeedMs = isHighway61
+    ? Math.max(23.5, chosen.cruiseSpeedMs + 8.5)
+    : chosen.cruiseSpeedMs + ((seed % 3) - 1) * 0.65;
+
+  return {
+    archetypeId: chosen.archetypeId,
+    kind: chosen.kind,
+    name: displayName,
+    colorHex,
+    cruiseSpeedMs,
+    variant,
+  };
+}
+
+export interface TrafficSpawnOccupiedVehicle {
+  x: number;
+  z: number;
+  laneCoord: number;
+  axis: 'x' | 'z';
+}
+
+/**
+ * 尋找安全且不與同車道既有車輛／玩家重疊的路面補車座標
+ */
+export function findSafeTrafficRespawnAlongCoord(params: {
+  axis: 'x' | 'z';
+  dir: 1 | -1;
+  laneCoord: number;
+  routeMin: number;
+  routeMax: number;
+  playerAlong: number;
+  vehicleId: number;
+  occupied: readonly TrafficSpawnOccupiedVehicle[];
+  minSpacingMeters?: number;
+  minPlayerClearanceMeters?: number;
+}): number | null {
+  const minSpacing = params.minSpacingMeters ?? 22;
+  const minPlayerClearance = params.minPlayerClearanceMeters ?? 95;
+  const spanLen = params.routeMax - params.routeMin;
+  if (spanLen < 40) return null;
+
+  const stagger = (Math.abs(params.vehicleId) % 7) * 24;
+  const offsets = [
+    params.dir > 0 ? -(180 + stagger) : 180 + stagger,
+    params.dir > 0 ? 220 + stagger : -(220 + stagger),
+    params.dir > 0 ? -(310 + stagger * 0.5) : 310 + stagger * 0.5,
+    params.dir > 0 ? 340 + stagger * 0.5 : -(340 + stagger * 0.5),
+    150 + stagger,
+    -(150 + stagger),
+  ];
+
+  for (let oi = 0; oi < offsets.length; oi++) {
+    const rawPos = params.playerAlong + offsets[oi];
+    const cand = Math.max(params.routeMin, Math.min(params.routeMax, rawPos));
+    if (Math.abs(cand - params.playerAlong) < minPlayerClearance && spanLen > minPlayerClearance * 2.1) {
+      continue;
+    }
+
+    let blocked = false;
+    for (let i = 0; i < params.occupied.length; i++) {
+      const o = params.occupied[i];
+      const alongO = params.axis === 'z' ? o.z : o.x;
+      const latO = params.axis === 'z' ? o.x : o.z;
+      if (Math.abs(latO - params.laneCoord) < 3.4 && Math.abs(alongO - cand) < minSpacing) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) {
+      return cand;
+    }
+  }
+  return null;
+}
+
+export interface TrafficObstacleProbe {
+  x: number;
+  z: number;
+  radius: number;
+  speedMs: number;
+  isStaticObstacle: boolean;
+  isPedestrian?: boolean;
+}
+
+export interface TrafficVehicleAiInput {
+  x: number;
+  z: number;
+  speed: number;
+  cruiseSpeed: number;
+  radius: number;
+  aiAxis: 'x' | 'z';
+  aiDir: 1 | -1;
+  aiBaseRoute: number;
+  aiLaneCoord: number;
+  currentLaneOffset: number;
+  lanes: 2 | 4;
+  isScooter: boolean;
+  signalSpeedLimit: number;
+  obstacles: readonly TrafficObstacleProbe[];
+  dt: number;
+}
+
+export interface TrafficVehicleAiResult {
+  targetSpeed: number;
+  nextSpeed: number;
+  targetLaneOffset: number;
+  nextLaneOffset: number;
+  yawDelta: number;
+  steerAngle: number;
+  braking: boolean;
+  avoidingObstacle: boolean;
+}
+
+/**
+ * 路面交通避障與跟車駕駛 AI：
+ * 1. 前瞻偵測同向慢車、路邊靜止障礙物、玩家停泊車輛與穿越行人，平滑調整車速與保持安全車距。
+ * 2. 遇靜止障礙物阻塞車道時，主動評估相鄰車道（4 線道）或安全路幅閃避空間（2 線道／機車）進行側向變道繞行，通過後自動回正。
+ */
+export function evaluateTrafficVehicleAi(input: TrafficVehicleAiInput): TrafficVehicleAiResult {
+  const dt = Math.max(0.001, Math.min(0.1, input.dt));
+  const dirX = input.aiAxis === 'x' ? input.aiDir : 0;
+  const dirZ = input.aiAxis === 'z' ? input.aiDir : 0;
+  // 右手側向法向量（與 shouldTrafficYieldToPlayer 一致）
+  const rightX = -dirZ;
+  const rightZ = dirX;
+
+  const nominalX = input.aiAxis === 'z' ? input.aiLaneCoord : input.x;
+  const nominalZ = input.aiAxis === 'z' ? input.z : input.aiLaneCoord;
+
+  const lookahead = Math.max(20, 18 + input.speed * 0.72);
+  let targetSpeed = Math.min(input.cruiseSpeed, input.signalSpeedLimit);
+
+  let closestBlockingForward = Infinity;
+  let closestBlockingObstacle: TrafficObstacleProbe | null = null;
+  let obstacleNearZeroOffset = false;
+
+  const selfLatHalfW = input.isScooter ? 0.52 : Math.min(1.08, Math.max(0.55, input.radius * 0.44));
+
+  for (let i = 0; i < input.obstacles.length; i++) {
+    const obs = input.obstacles[i];
+    const dx = obs.x - nominalX;
+    const dz = obs.z - nominalZ;
+    const forward = dx * dirX + dz * dirZ;
+    if (forward <= 0.25 || forward > lookahead) continue;
+
+    const lat = dx * rightX + dz * rightZ;
+    const obsLatHalfW = obs.isPedestrian
+      ? 0.55
+      : Math.min(1.08, Math.max(0.5, obs.radius * 0.44));
+    const clearanceNeed = selfLatHalfW + obsLatHalfW + 0.55;
+
+    if (forward < 16 && Math.abs(lat) < clearanceNeed) {
+      obstacleNearZeroOffset = true;
+    }
+
+    if (Math.abs(lat - input.currentLaneOffset) < clearanceNeed) {
+      if (forward < closestBlockingForward) {
+        closestBlockingForward = forward;
+        closestBlockingObstacle = obs;
+      }
+    }
+  }
+
+  let targetLaneOffset = obstacleNearZeroOffset ? input.currentLaneOffset : 0;
+  let avoidingObstacle = Math.abs(input.currentLaneOffset) > 0.25;
+
+  if (closestBlockingObstacle) {
+    const gap = closestBlockingForward - (input.radius + closestBlockingObstacle.radius);
+    const isSlowOrStopped =
+      closestBlockingObstacle.isStaticObstacle || closestBlockingObstacle.speedMs < 2.6;
+    const canAttemptBypass =
+      isSlowOrStopped &&
+      !closestBlockingObstacle.isPedestrian &&
+      input.signalSpeedLimit > 4.0 &&
+      gap > 2.2;
+
+    let foundBypass = false;
+    if (canAttemptBypass) {
+      const distFromCenter = Math.abs(input.aiLaneCoord - input.aiBaseRoute);
+      let candidates: number[];
+      if (input.lanes === 4) {
+        // 4 線道（具中央分隔島）：內側車道向右切入外側車道 (+3.4m)，外側車道向左切入內側車道 (-3.4m)
+        candidates = distFromCenter < 5.0 ? [3.4] : [-3.4];
+      } else if (input.isScooter) {
+        // 2 線道機車靈活靠右或稍微左繞
+        candidates = [1.85, -1.95];
+      } else {
+        // 2 線道汽車謹慎評估左側對向無車時稍微繞行或右側路肩禮讓
+        candidates = [-2.2, 1.65];
+      }
+
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const candOffset = candidates[ci];
+        let candBlocked = false;
+        for (let oi = 0; oi < input.obstacles.length; oi++) {
+          const obs = input.obstacles[oi];
+          const dx = obs.x - nominalX;
+          const dz = obs.z - nominalZ;
+          const fwd = dx * dirX + dz * dirZ;
+          if (fwd < -3.5 || fwd > lookahead + 6) continue;
+          const lat = dx * rightX + dz * rightZ;
+          const obsLatHalfW = obs.isPedestrian
+            ? 0.55
+            : Math.min(1.08, Math.max(0.5, obs.radius * 0.44));
+          if (Math.abs(lat - candOffset) < selfLatHalfW + obsLatHalfW + 0.45) {
+            candBlocked = true;
+            break;
+          }
+        }
+        if (!candBlocked) {
+          targetLaneOffset = candOffset;
+          avoidingObstacle = true;
+          foundBypass = true;
+          targetSpeed = Math.min(targetSpeed, input.cruiseSpeed * 0.78);
+          break;
+        }
+      }
+    }
+
+    if (!foundBypass) {
+      if (gap <= 3.0) {
+        targetSpeed = 0;
+      } else if (gap < 11.5) {
+        const scale = Math.max(0, (gap - 3.0) / 8.5);
+        const matchSpeed = closestBlockingObstacle.isPedestrian
+          ? 0
+          : Math.max(0, closestBlockingObstacle.speedMs * 0.88);
+        targetSpeed = Math.min(targetSpeed, Math.max(matchSpeed * scale, input.cruiseSpeed * scale * 0.65));
+      }
+    }
+  }
+
+  // 平滑更新車速與側向閃避偏移
+  const accelRate = targetSpeed > input.speed ? 6.2 : 11.5;
+  const diffSpd = targetSpeed - input.speed;
+  const maxStepSpd = accelRate * dt;
+  const nextSpeed =
+    Math.abs(diffSpd) <= maxStepSpd
+      ? targetSpeed
+      : input.speed + Math.sign(diffSpd) * maxStepSpd;
+
+  const latRate = 3.2;
+  const diffLat = targetLaneOffset - input.currentLaneOffset;
+  const maxStepLat = latRate * dt;
+  const nextLaneOffset =
+    Math.abs(diffLat) <= maxStepLat
+      ? targetLaneOffset
+      : input.currentLaneOffset + Math.sign(diffLat) * maxStepLat;
+
+  const latVel = (nextLaneOffset - input.currentLaneOffset) / dt;
+  const yawDelta =
+    nextSpeed > 0.6
+      ? Math.max(-0.26, Math.min(0.26, Math.atan2(-latVel, Math.max(5.5, nextSpeed))))
+      : 0;
+  const steerAngle = Math.max(-0.42, Math.min(0.42, -diffLat * 0.16));
+  const braking = targetSpeed < input.speed - 0.9 || nextSpeed < 0.8;
+
+  return {
+    targetSpeed,
+    nextSpeed,
+    targetLaneOffset,
+    nextLaneOffset,
+    yawDelta,
+    steerAngle,
+    braking,
+    avoidingObstacle,
+  };
+}
+
+

@@ -50,6 +50,9 @@ interface DesktopHudProps {
   onSwitchProtagonist: () => void;
   onCycleTime: () => void;
   onCycleCamera: () => void;
+  onToggleTransmission?: () => void;
+  onShiftUp?: () => void;
+  onShiftDown?: () => void;
   onToggleMute: () => void;
   onCycleRadio: () => void;
   onOpenActionWheel: () => void;
@@ -74,6 +77,9 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
   onSwitchProtagonist,
   onCycleTime,
   onCycleCamera,
+  onToggleTransmission,
+  onShiftUp,
+  onShiftDown,
   onToggleMute,
   onCycleRadio,
   onOpenActionWheel,
@@ -229,6 +235,37 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                 </div>
               </div>
               <p className="text-xs text-slate-200 mt-1 leading-relaxed">{hud.mission.objective}</p>
+              {hud.missionTask && hud.missionTask.kind !== 'waypoint' && (
+                <div
+                  className={`mt-2 rounded-md border px-2.5 py-1.5 ${
+                    hud.missionTask.inZone
+                      ? 'border-amber-300/70 bg-amber-500/15'
+                      : 'border-white/10 bg-black/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <span className={hud.missionTask.inZone ? 'text-amber-300' : 'text-slate-300'}>
+                      {hud.missionTask.inZone ? `● 已就位：${hud.missionTask.holdKeyLabel}` : `現場步驟：${hud.missionTask.holdKeyLabel}`}
+                    </span>
+                    {hud.missionTask.progress > 0 && (
+                      <span className="font-mono-num text-emerald-300">
+                        {Math.round(hud.missionTask.progress * 100)}%
+                      </span>
+                    )}
+                  </div>
+                  {(hud.missionTask.inZone || hud.missionTask.progress > 0) &&
+                    (hud.missionTask.kind === 'cargo_load' ||
+                      hud.missionTask.kind === 'cargo_unload' ||
+                      hud.missionTask.kind === 'decrypt_signal') && (
+                      <div className="mt-1.5 h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-75"
+                          style={{ width: `${Math.round(hud.missionTask.progress * 100)}%` }}
+                        />
+                      </div>
+                    )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -701,10 +738,16 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
             <span>{dockCollapsed ? '顯示操作鍵' : '隱藏操作鍵'}</span>
           </button>
           {!dockCollapsed && (
-            <div className="bg-[#0b111c]/92 border border-white/12 px-4 py-2 rounded-lg text-xs text-slate-200 flex items-center gap-2.5 whitespace-nowrap">
+            <div className="bg-[#0b111c]/92 border border-white/12 px-4 py-2 rounded-lg text-xs text-slate-200 flex items-center gap-2.5 flex-wrap justify-center max-w-[780px]">
               <span><strong className="text-amber-400">WASD</strong> 移動</span>
               <span aria-hidden="true">·</span>
               <span><strong className="text-amber-400">F</strong> 上車/偷車</span>
+              <span aria-hidden="true">·</span>
+              <span><strong className="text-sky-300">C</strong> 視角/駕駛艙</span>
+              <span aria-hidden="true">·</span>
+              <span><strong className="text-emerald-300">G</strong> 自/手排</span>
+              <span aria-hidden="true">·</span>
+              <span><strong className="text-emerald-300">[ / ]</strong> 進退檔</span>
               <span aria-hidden="true">·</span>
               <span><strong className="text-amber-300">H</strong> 喇叭</span>
               <span aria-hidden="true">·</span>
@@ -769,6 +812,8 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
               speedKmh={hud.speedKmh}
               engineRpm={hud.engineRpm}
               currentGear={hud.currentGear}
+              transmissionMode={hud.transmissionMode}
+              isShifting={hud.isShifting}
               throttleInput={hud.throttleInput}
               brakeInput={hud.brakeInput}
               nitro={hud.nitro}
@@ -777,6 +822,9 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
               surfaceType={hud.surfaceType}
               tireGrip={hud.tireGrip}
               tireSlipIntensity={hud.tireSlipIntensity}
+              onToggleTransmission={onToggleTransmission}
+              onShiftUp={onShiftUp}
+              onShiftDown={onShiftDown}
             />
           ) : hud.nearVehiclePrompt ? (
             <div className="bg-[#0b111c]/92 border border-white/12 px-5 py-3 rounded-lg min-w-[190px] text-right">

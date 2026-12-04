@@ -37,7 +37,9 @@ export interface VehicleWorkshopState {
 
 export type GamePhase = 'title' | 'intro' | 'playing' | 'paused' | 'wasted';
 
-export type CameraMode = 'chase' | 'hood' | 'cinematic';
+export type CameraMode = 'chase' | 'cockpit' | 'hood' | 'cinematic';
+
+export type TransmissionMode = 'auto' | 'manual';
 
 export type VehicleKind = 'sports' | 'sedan' | 'suv' | 'pickup' | 'police' | 'scooter' | 'boat';
 
@@ -160,6 +162,35 @@ export interface MissionState {
   total: number;
   /** 可重複任務階段：接取或送達 */
   missionStage?: 'pickup' | 'dropoff';
+}
+
+export type MissionTaskKind =
+  | 'waypoint'
+  | 'cargo_load'
+  | 'cargo_unload'
+  | 'honk_signal'
+  | 'photo_evidence'
+  | 'decrypt_signal';
+
+export interface MissionTaskHudState {
+  active: boolean;
+  kind: MissionTaskKind;
+  prompt: string;
+  progress: number;
+  inZone: boolean;
+  holdKeyLabel: string;
+}
+
+export interface MissionCutsceneState {
+  active: boolean;
+  badge: string;
+  title: string;
+  speaker: string;
+  subtitle: string;
+  accentColor: string;
+  shotIndex: number;
+  totalShots: number;
+  progress: number;
 }
 
 export interface StoryDialogue {
@@ -317,6 +348,8 @@ export interface HudSnapshot {
   speedKmh: number;
   engineRpm: number;
   currentGear: number;
+  transmissionMode: TransmissionMode;
+  isShifting: boolean;
   throttleInput: boolean;
   brakeInput: boolean;
   engineStalled: boolean;
@@ -340,6 +373,8 @@ export interface HudSnapshot {
   saltDryingProgress: number;
   saltDryingSecondsLeft: number;
   mission: MissionState;
+  missionTask: MissionTaskHudState | null;
+  missionCutscene: MissionCutsceneState | null;
   story: StoryState;
   intro: IntroState;
   lockpick: LockpickState;

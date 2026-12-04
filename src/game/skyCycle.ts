@@ -358,9 +358,17 @@ export class WeatherDirector {
   private target: WeatherLevels = { ...WEATHER_TARGET.clear };
   private stateTimer = randRange(120, 240); // 真實秒數
   private thunderTimer = 0;
+  private transitionQueue: WeatherState[] = [];
+  private stageHoldSec = 14;
+
+  /** 查詢目前排隊中的分段天氣過場步驟數 */
+  getTransitionQueueLength(): number {
+    return this.transitionQueue.length;
+  }
 
   /** 手動切換天氣（測試與選單用）：立即推進大半過渡強度，其餘平滑補齊，讓視覺與抓地力即時有感。 */
   force(next: WeatherState): void {
+    this.transitionQueue.length = 0;
     this.state = next;
     this.target = WEATHER_TARGET[next];
     this.stateTimer = randRange(140, 260);
@@ -376,29 +384,93 @@ export class WeatherDirector {
     }
   }
 
+  /**
+   * 啟動連續動態天氣過場序列（例如：晴朗 → 多雲時陰 → 雷陣雨）
+   * 每個階段會依 stageDurationSec 平滑演進並更新路面濕滑度與反射係數
+   */
+  startTransitionSequence(sequence: WeatherState[], stageDurationSec = 12): WeatherState | null {
+    if (sequence.length === 0) return null;
+    this.stageHoldSec = Math.max(1.5, stageDurationSec);
+    const [first, ...rest] = sequence;
+    this.transitionQueue = [...rest];
+    if (first === this.state && rest.length > 0) {
+      const next = this.transitionQueue.shift()!;
+      this.state = next;
+      this.target = WEATHER_TARGET[next];
+      this.stateTimer = this.stageHoldSec;
+      return next;
+    }
+    this.state = first;
+    this.target = WEATHER_TARGET[first];
+    this.stateTimer = this.stageHoldSec;
+    return first;
+  }
+
+  /**
+   * 平滑轉換至目標天氣：若從晴朗轉雷陣雨（或反之），自動安插「多雲時陰」過場階段
+   */
+  transitionTo(next: WeatherState, stageDurationSec = 12): WeatherState | null {
+    if (next === this.state && this.transitionQueue.length === 0) return null;
+    if (
+      (this.state === 'clear' && next === 'thunderstorm') ||
+      (this.state === 'thunderstorm' && next === 'clear')
+    ) {
+      return this.startTransitionSequence(['overcast', next], stageDurationSec);
+    }
+    return this.startTransitionSequence([next], stageDurationSec);
+  }
+
   /** 回傳天氣是否在這一幀切換（供 UI 提示）。 */
   update(dt: number): WeatherState | null {
     let changed: WeatherState | null = null;
 
     this.stateTimer -= dt;
     if (this.stateTimer <= 0) {
-      this.stateTimer = randRange(120, 240);
-      const next = this.pickNext();
-      if (next !== this.state) {
-        this.state = next;
-        this.target = WEATHER_TARGET[next];
-        changed = next;
+      if (this.transitionQueue.length > 0) {
+        const next = this.transitionQueue.shift()!;
+        this.stateTimer = this.transitionQueue.length > 0 ? this.stageHoldSec : randRange(120, 240);
+        if (next !== this.state) {
+          this.state = next;
+          this.target = WEATHER_TARGET[next];
+          changed = next;
+          if (next === 'thunderstorm') {
+            this.thunderTimer = randRange(3.5, 8);
+          }
+        }
+      } else {
+        this.stateTimer = randRange(120, 240);
+        let next = this.pickNext();
+        // 自然天氣演變：晴朗不直接跳暴雨、暴雨不直接跳晴朗，先經多雲過渡累積雲層／逐漸放晴
+        if (
+          (this.state === 'clear' && next === 'thunderstorm') ||
+          (this.state === 'thunderstorm' && next === 'clear')
+        ) {
+          this.transitionQueue.push(next);
+          next = 'overcast';
+          this.stageHoldSec = randRange(22, 38);
+          this.stateTimer = this.stageHoldSec;
+        }
+        if (next !== this.state) {
+          this.state = next;
+          this.target = WEATHER_TARGET[next];
+          changed = next;
+          if (next === 'thunderstorm') {
+            this.thunderTimer = randRange(3.5, 8);
+          }
+        }
       }
     }
 
-    const k = 1 - Math.exp(-1.1 * dt);
+    const cloudRate = this.target.cloud > this.levels.cloud ? 0.95 : 0.72;
+    const kc = 1 - Math.exp(-cloudRate * dt);
+    const kr = 1 - Math.exp(-0.88 * dt);
     const wetRate = this.target.wetness > this.levels.wetness ? 0.9 : 0.4; // 雨停後路面較慢乾燥
     const kw = 1 - Math.exp(-wetRate * dt);
 
-    this.levels.cloud += (this.target.cloud - this.levels.cloud) * k;
-    this.levels.rain += (this.target.rain - this.levels.rain) * k;
-    this.levels.storm += (this.target.storm - this.levels.storm) * k;
-    this.levels.haze += (this.target.haze - this.levels.haze) * k;
+    this.levels.cloud += (this.target.cloud - this.levels.cloud) * kc;
+    this.levels.rain += (this.target.rain - this.levels.rain) * kr;
+    this.levels.storm += (this.target.storm - this.levels.storm) * kr;
+    this.levels.haze += (this.target.haze - this.levels.haze) * kc;
     this.levels.wetness += (this.target.wetness - this.levels.wetness) * kw;
 
     if (this.state === 'thunderstorm' && this.levels.storm > 0.35) {

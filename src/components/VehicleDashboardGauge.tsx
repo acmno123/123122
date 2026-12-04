@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Flame } from 'lucide-react';
-import { DrivingSurfaceKind, VehicleKind } from '../types/game';
+import { DrivingSurfaceKind, TransmissionMode, VehicleKind } from '../types/game';
 
 interface VehicleDashboardGaugeProps {
   vehicleName: string;
@@ -8,6 +8,11 @@ interface VehicleDashboardGaugeProps {
   speedKmh: number;
   engineRpm: number;
   currentGear: number;
+  transmissionMode?: TransmissionMode;
+  isShifting?: boolean;
+  onToggleTransmission?: () => void;
+  onShiftUp?: () => void;
+  onShiftDown?: () => void;
   throttleInput: boolean;
   brakeInput: boolean;
   nitro: number;
@@ -46,6 +51,11 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
   speedKmh,
   engineRpm,
   currentGear,
+  transmissionMode = 'auto',
+  isShifting = false,
+  onToggleTransmission,
+  onShiftUp,
+  onShiftDown,
   throttleInput,
   brakeInput,
   nitro,
@@ -108,7 +118,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
       <div
         data-vehicle-dashboard="true"
         data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
-        className={`w-[186px] rounded-xl bg-[#070b12]/94 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
+        className={`w-[196px] rounded-xl bg-[#070b12]/94 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
       >
         <div className="flex items-center justify-between gap-2">
           <div className={`relative w-[78px] h-[72px] shrink-0 ${gaugeShakeClass}`}>
@@ -172,9 +182,24 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
           </div>
 
           <div className="flex-1 min-w-0 flex flex-col items-end gap-1">
-            <div className="flex items-baseline gap-1.5">
+            <div className="flex items-center gap-1">
+              {onToggleTransmission && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
+                <button
+                  type="button"
+                  onClick={onToggleTransmission}
+                  className={`px-1 py-0.5 rounded text-[8px] font-black border transition-colors ${
+                    transmissionMode === 'manual'
+                      ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
+                      : 'bg-slate-900 border-white/15 text-slate-300'
+                  }`}
+                >
+                  {transmissionMode === 'manual' ? '手排' : '自排'}
+                </button>
+              )}
               <div
-                className={`px-1.5 py-0.5 rounded border font-display font-mono-num text-xs font-black leading-none ${
+                className={`px-1.5 py-0.5 rounded border font-display font-mono-num text-xs font-black leading-none transition-transform ${
+                  isShifting ? 'scale-110 ring-1 ring-sky-400' : ''
+                } ${
                   isBlackedOut
                     ? 'bg-slate-950 border-slate-800 text-slate-600'
                     : isRedline
@@ -189,6 +214,25 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
               </span>
               <span className="text-[9px] font-bold text-slate-400">KM/H</span>
             </div>
+
+            {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
+              <div className="w-full grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={onShiftDown}
+                  className="h-4 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[9px] font-black text-amber-300"
+                >
+                  退檔 -
+                </button>
+                <button
+                  type="button"
+                  onClick={onShiftUp}
+                  className="h-4 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[9px] font-black text-sky-300"
+                >
+                  進檔 +
+                </button>
+              </div>
+            )}
 
             <div className={`w-full grid grid-cols-2 gap-1 ${scaleFlickerClass}`}>
               <div
@@ -340,20 +384,60 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
         <div className="flex-1 min-w-0 flex flex-col gap-2">
           <div className="flex items-end justify-between gap-2">
             <div className="flex flex-col">
-              <span className="text-[9px] tracking-wider text-slate-400 uppercase">檔位 GEAR</span>
-              <div
-                data-gear-display="true"
-                className={`mt-0.5 w-10 h-10 rounded-lg border flex items-center justify-center font-display font-mono-num text-xl font-black ${
-                  isBlackedOut
-                    ? 'bg-slate-950 border-slate-800 text-slate-600'
-                    : isRedline
-                      ? 'bg-rose-500/20 border-rose-400/75 text-rose-300'
-                      : currentGear === 0
-                        ? 'bg-amber-500/20 border-amber-400/65 text-amber-300'
-                        : 'bg-[#0b1220] border-sky-400/45 text-white'
-                }`}
-              >
-                {gearLabel}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[9px] tracking-wider text-slate-400 uppercase">檔位</span>
+                {onToggleTransmission && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
+                  <button
+                    type="button"
+                    onClick={onToggleTransmission}
+                    title="切換自排 / 手排變速箱 (G)"
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black border cursor-pointer transition-colors ${
+                      transmissionMode === 'manual'
+                        ? 'bg-amber-500/25 border-amber-400/65 text-amber-200'
+                        : 'bg-[#0b1220] border-white/15 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {transmissionMode === 'manual' ? '手排 [G]' : '自排 [G]'}
+                  </button>
+                )}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1">
+                <div
+                  data-gear-display="true"
+                  className={`w-10 h-10 rounded-lg border flex items-center justify-center font-display font-mono-num text-xl font-black transition-transform ${
+                    isShifting ? 'scale-110 ring-2 ring-sky-400/80' : ''
+                  } ${
+                    isBlackedOut
+                      ? 'bg-slate-950 border-slate-800 text-slate-600'
+                      : isRedline
+                        ? 'bg-rose-500/20 border-rose-400/75 text-rose-300'
+                        : currentGear === 0
+                          ? 'bg-amber-500/20 border-amber-400/65 text-amber-300'
+                          : 'bg-[#0b1220] border-sky-400/45 text-white'
+                  }`}
+                >
+                  {gearLabel}
+                </div>
+                {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={onShiftUp}
+                      title="手動進檔 ( ] 或 . )"
+                      className="h-4.5 px-1.5 rounded bg-[#0b1220] hover:bg-sky-500/25 border border-sky-400/40 text-[9px] font-black text-sky-300 cursor-pointer leading-none"
+                    >
+                      進 ]
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onShiftDown}
+                      title="手動退檔 ( [ 或 , )"
+                      className="h-4.5 px-1.5 rounded bg-[#0b1220] hover:bg-amber-500/25 border border-amber-400/40 text-[9px] font-black text-amber-300 cursor-pointer leading-none"
+                    >
+                      退 [
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

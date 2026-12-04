@@ -4,19 +4,35 @@ import * as THREE from 'three';
 import {
   CHIAYI_HORN_ANGRY_LINES,
   CHIAYI_HORN_SURPRISED_LINES,
+  ENGINE_STARTUP_DURATION_SEC,
   IdleAnimationManager,
   PEDESTRIAN_INTERACTION_CLEANUP_DIST_M,
   SEVERE_CRASH_EXPLOSION_SPEED_MS,
+  buildMissionCutscenePreset,
   computeCrashDamageAndExplosion,
+  evaluateEngineStartupEnvelope,
+  evaluateMissionHoldTask,
   evaluatePedestrianHornOrProximityReaction,
   evaluatePedestrianIdleBehavior,
   evaluatePedestrianWaterfrontCycle,
   evaluateShiftOrBrakeDamageAudio,
+  evaluateTrafficVehicleAi,
   evaluateVehicleGearAndRpm,
+  findSafeTrafficRespawnAlongCoord,
   getHornReactionRangeMeters,
   pickChiayiHornReactionLine,
+  resolveMissionTaskConfig,
+  selectDiverseTrafficSpawnSpec,
   shouldCleanupPedestrianInteraction,
 } from './gtaSystems';
+import {
+  LATEST_UPDATE_LOG_HIGHLIGHTS,
+  LATEST_UPDATE_LOG_VERSION,
+  MinimalStorageLike,
+  clearUpdateLogSeen,
+  hasSeenUpdateLog,
+  markUpdateLogSeen,
+} from './changelogData';
 import {
   BUDAI_WATERFRONT_WALK_ROUTES,
   classifyDrivingSurface,
@@ -583,6 +599,322 @@ test('vehicle RPM syncs gear shifts, triggers exhaust backfire, and triggers dam
   assert.ok(damagedCar.crunchStrength > 0.6);
   assert.equal(damagedCar.triggerEngineStall, true);
   assert.ok(damagedCar.stallDurationSec >= 1.5);
+});
+
+test('multi-gear transmission models upshift RPM drop, downshift rev-match/engine brake, and manual mode', () => {
+  const upshift = evaluateVehicleGearAndRpm({
+    speedMs: 18,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 2,
+    prevThrottle: true,
+    throttle: true,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+  });
+  assert.equal(upshift.upshifted, true);
+  assert.equal(upshift.shiftType, 'upshift');
+  assert.ok(upshift.rpm < 0.78, 'upshift should drop RPM cleanly into next gear powerband');
+  assert.ok(upshift.torqueMult < 0.5, 'clutch shift cut briefly reduces torque during upshift');
+
+  const downshift = evaluateVehicleGearAndRpm({
+    speedMs: 14,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 4,
+    prevThrottle: false,
+    throttle: false,
+    brake: true,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+  });
+  assert.equal(downshift.downshifted, true);
+  assert.equal(downshift.shiftType, 'downshift');
+  assert.ok(downshift.rpm > 0.5, 'downshift rev-match blips RPM upward');
+  assert.ok(downshift.engineBrakeMult >= 1.0, 'coasting in lower gear provides engine braking');
+
+  const manualHold = evaluateVehicleGearAndRpm({
+    speedMs: 5,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 4,
+    prevThrottle: true,
+    throttle: true,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+    transmissionMode: 'manual',
+    manualGear: 4,
+  });
+  assert.equal(manualHold.gear, 4, 'manual transmission holds requested gear');
+  assert.ok(manualHold.torqueMult < 0.7, 'lugging at low speed in high manual gear reduces torque');
+});
+
+test('interactive mission tasks require hold/action completion and build multi-shot cutscene presets', () => {
+  const freightPickup = resolveMissionTaskConfig('freight_haul', 'pickup');
+  assert.equal(freightPickup.kind, 'cargo_load');
+  assert.ok(freightPickup.durationSec >= 1.5);
+
+  const smugglerCfg = resolveMissionTaskConfig('salt_smuggler', 'main');
+  assert.equal(smugglerCfg.kind, 'decrypt_signal');
+  assert.equal(smugglerCfg.triggerPoliceAmbush, true);
+
+  const movingEval = evaluateMissionHoldTask({
+    kind: 'cargo_load',
+    inZone: true,
+    speedMs: 14,
+    holdingAction: true,
+    currentProgress: 0.2,
+    durationSec: 2.0,
+    dt: 0.5,
+  });
+  assert.equal(movingEval.speedTooHigh, true);
+  assert.equal(movingEval.completed, false);
+  assert.equal(movingEval.progress, 0.2);
+
+  const parkedEval = evaluateMissionHoldTask({
+    kind: 'cargo_load',
+    inZone: true,
+    speedMs: 0.5,
+    holdingAction: true,
+    currentProgress: 0.8,
+    durationSec: 2.0,
+    dt: 0.5,
+  });
+  assert.equal(parkedEval.speedTooHigh, false);
+  assert.equal(parkedEval.completed, true);
+
+  const cutscene = buildMissionCutscenePreset('mission_start', {
+    title: '測試差事',
+    targetX: -120,
+    targetZ: 45,
+  });
+  assert.ok(cutscene.shots.length >= 2);
+  assert.ok(cutscene.durationSec >= 3.0);
+});
+
+test('engine braking applies stronger deceleration in lower gears and downshifts, and startup envelope drives crank-flare-idle vibration', () => {
+  const lowGearCoast = evaluateVehicleGearAndRpm({
+    speedMs: 14,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 2,
+    prevThrottle: false,
+    throttle: false,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+    transmissionMode: 'manual',
+    manualGear: 2,
+  });
+  const highGearCoast = evaluateVehicleGearAndRpm({
+    speedMs: 14,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 5,
+    prevThrottle: false,
+    throttle: false,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+    transmissionMode: 'manual',
+    manualGear: 5,
+  });
+  assert.ok(
+    lowGearCoast.engineBrakeDecelMs2 > highGearCoast.engineBrakeDecelMs2,
+    'lower gear compression must produce stronger engine braking resistance than higher gear'
+  );
+
+  const activeDownshiftBrake = evaluateVehicleGearAndRpm({
+    speedMs: 18,
+    maxSpeedMs: 48,
+    gears: 6,
+    prevGear: 4,
+    prevThrottle: false,
+    throttle: false,
+    brake: false,
+    handbrake: false,
+    nitroActive: false,
+    stalled: false,
+    isBoat: false,
+    transmissionMode: 'manual',
+    manualGear: 3,
+  });
+  assert.equal(activeDownshiftBrake.downshifted, true);
+  assert.ok(activeDownshiftBrake.engineBrakeDecelMs2 > 4.0);
+  assert.ok(activeDownshiftBrake.shiftPitchImpulse > 0.01);
+
+  const crank = evaluateEngineStartupEnvelope(0.18, ENGINE_STARTUP_DURATION_SEC);
+  assert.equal(crank.active, true);
+  assert.equal(crank.phase, 'crank');
+  assert.equal(crank.cranking, true);
+  assert.ok(crank.vibrationIntensity >= 0.6);
+
+  const flare = evaluateEngineStartupEnvelope(ENGINE_STARTUP_DURATION_SEC * 0.56, ENGINE_STARTUP_DURATION_SEC);
+  assert.equal(flare.active, true);
+  assert.equal(flare.phase, 'flare');
+  assert.ok(flare.rpm >= 0.5);
+  assert.ok(flare.vibrationIntensity >= 0.65);
+
+  const idle = evaluateEngineStartupEnvelope(ENGINE_STARTUP_DURATION_SEC + 0.1, ENGINE_STARTUP_DURATION_SEC);
+  assert.equal(idle.active, false);
+  assert.equal(idle.phase, 'idle');
+  assert.equal(idle.vibrationIntensity, 0);
+});
+
+test('diverse traffic spawn selector mixes sedans, taxis, scooters, SUVs, pickups, and sports cars while keeping scooters off Hwy 61', () => {
+  const urbanKinds = new Set<string>();
+  const urbanArchetypes = new Set<string>();
+  for (let i = 0; i < 96; i++) {
+    const spec = selectDiverseTrafficSpawnSpec(i, false);
+    urbanKinds.add(spec.kind);
+    urbanArchetypes.add(spec.archetypeId);
+  }
+  assert.deepEqual(
+    urbanKinds,
+    new Set(['sedan', 'scooter', 'suv', 'pickup', 'sports']),
+    'urban traffic should contain all 5 road vehicle categories'
+  );
+  assert.ok(urbanArchetypes.has('taiwan_taxi'), 'urban traffic should include Taiwan yellow taxis');
+  assert.ok(urbanArchetypes.has('delivery_scooter'), 'urban traffic should include delivery scooters');
+  assert.ok(urbanArchetypes.has('harbor_freight_pickup'), 'urban traffic should include harbor freight pickups');
+
+  for (let i = 0; i < 48; i++) {
+    const hwySpec = selectDiverseTrafficSpawnSpec(i, true);
+    assert.notEqual(hwySpec.kind, 'scooter', 'Highway 61 expressway must not spawn scooters');
+    assert.ok(hwySpec.cruiseSpeedMs >= 22, 'Highway 61 vehicles should cruise at expressway speeds');
+  }
+});
+
+test('safe traffic respawn placement avoids overlapping occupied vehicles and maintains player clearance', () => {
+  const occupied = [
+    { x: 1052.4, z: -180, laneCoord: 1052.4, axis: 'z' as const },
+    { x: 1052.4, z: 210, laneCoord: 1052.4, axis: 'z' as const },
+  ];
+  const slot = findSafeTrafficRespawnAlongCoord({
+    axis: 'z',
+    dir: 1,
+    laneCoord: 1052.4,
+    routeMin: -1200,
+    routeMax: 1200,
+    playerAlong: 0,
+    vehicleId: 14,
+    occupied,
+  });
+  assert.ok(slot !== null, 'should find an open respawn slot');
+  assert.ok(Math.abs(slot!) >= 95, 'respawn slot must stay clear of player proximity');
+  for (const occ of occupied) {
+    assert.ok(Math.abs(slot! - occ.z) >= 22, 'respawn slot must stay >=22m away from occupied cars');
+  }
+});
+
+test('traffic obstacle-avoidance AI swerves around stationary lane obstructions, returns to lane when clear, and brakes when boxed in or yielding to pedestrians', () => {
+  // 4-lane road inner lane (1052.4 around baseRoute 1056): obstacle blocking right ahead -> swerve +3.4m to outer lane
+  const bypassRes = evaluateTrafficVehicleAi({
+    x: 1052.4,
+    z: 0,
+    speed: 14,
+    cruiseSpeed: 15,
+    radius: 2.3,
+    aiAxis: 'z',
+    aiDir: 1,
+    aiBaseRoute: 1056,
+    aiLaneCoord: 1052.4,
+    currentLaneOffset: 0,
+    lanes: 4,
+    isScooter: false,
+    signalSpeedLimit: 15,
+    obstacles: [
+      { x: 1052.4, z: 14, radius: 2.3, speedMs: 0, isStaticObstacle: true },
+    ],
+    dt: 0.05,
+  });
+  assert.equal(bypassRes.avoidingObstacle, true);
+  assert.ok(bypassRes.targetLaneOffset > 2.5, 'inner-lane car should swerve toward open outer lane');
+  assert.ok(bypassRes.nextLaneOffset > 0, 'lateral offset should smoothly advance toward bypass lane');
+
+  // If adjacent lane is also blocked, do not swerve blindly — decelerate smoothly and illuminate brake lights
+  const boxedInRes = evaluateTrafficVehicleAi({
+    x: 1052.4,
+    z: 0,
+    speed: 12,
+    cruiseSpeed: 15,
+    radius: 2.3,
+    aiAxis: 'z',
+    aiDir: 1,
+    aiBaseRoute: 1056,
+    aiLaneCoord: 1052.4,
+    currentLaneOffset: 0,
+    lanes: 4,
+    isScooter: false,
+    signalSpeedLimit: 15,
+    obstacles: [
+      { x: 1052.4, z: 7, radius: 2.3, speedMs: 0, isStaticObstacle: true },
+      { x: 1049.0, z: 8, radius: 2.3, speedMs: 0, isStaticObstacle: true },
+    ],
+    dt: 0.05,
+  });
+  assert.equal(boxedInRes.targetLaneOffset, 0);
+  assert.ok(boxedInRes.targetSpeed < 4, 'boxed-in traffic should slow/stop cleanly');
+  assert.equal(boxedInRes.braking, true);
+
+  // Pedestrian crossing ahead: stop completely without swerving at pedestrians
+  const pedRes = evaluateTrafficVehicleAi({
+    x: -68 - 3.2,
+    z: 0,
+    speed: 10,
+    cruiseSpeed: 14,
+    radius: 2.2,
+    aiAxis: 'z',
+    aiDir: 1,
+    aiBaseRoute: -68,
+    aiLaneCoord: -68 - 3.2,
+    currentLaneOffset: 0,
+    lanes: 2,
+    isScooter: false,
+    signalSpeedLimit: 14,
+    obstacles: [
+      { x: -68 - 3.2, z: 4.5, radius: 0.65, speedMs: 1.2, isStaticObstacle: false, isPedestrian: true },
+    ],
+    dt: 0.05,
+  });
+  assert.equal(pedRes.targetSpeed, 0);
+  assert.equal(pedRes.braking, true);
+});
+
+test('UpdateLogModal seen-state storage helpers persist viewed version and cover required technical pillars', () => {
+  const mem = new Map<string, string>();
+  const mockStorage: MinimalStorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+    removeItem: (k) => {
+      mem.delete(k);
+    },
+  };
+
+  assert.equal(hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION, mockStorage), false);
+  assert.equal(markUpdateLogSeen(LATEST_UPDATE_LOG_VERSION, mockStorage), true);
+  assert.equal(hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION, mockStorage), true);
+  assert.equal(hasSeenUpdateLog('v99.0', mockStorage), false, 'future versions should appear unread again');
+
+  clearUpdateLogSeen(mockStorage);
+  assert.equal(hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION, mockStorage), false);
+
+  const sectionIds = new Set(LATEST_UPDATE_LOG_HIGHLIGHTS.map((s) => s.id));
+  assert.deepEqual(sectionIds, new Set(['physics', 'cockpit', 'traffic', 'graphics']));
 });
 
 

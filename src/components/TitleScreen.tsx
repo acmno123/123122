@@ -26,6 +26,8 @@ interface TitleScreenProps {
   cloudUser: CloudUserSummary | null;
   cloudSyncing: boolean;
   authError?: string | null;
+  hasSeenUpdateLog?: boolean;
+  onOpenUpdateLog?: () => void;
   onSelectPlatform: (mode: PlatformMode) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
   onStart: () => void;
@@ -43,6 +45,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   cloudUser,
   cloudSyncing,
   authError,
+  hasSeenUpdateLog = true,
+  onOpenUpdateLog,
   onSelectPlatform,
   onSelectTimeOfDay,
   onStart,
@@ -272,10 +276,24 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   timeOfDay === 'sunset' ? 'noon' : timeOfDay === 'noon' ? 'night' : 'sunset'
                 )
               }
-              className="h-12 px-4 rounded-xl bg-[#0b111c]/95 hover:bg-slate-800 border border-white/15 text-slate-200 text-sm font-medium flex items-center gap-2 cursor-pointer"
+              className="h-12 px-4 rounded-xl bg-[#0b111c]/95 hover:bg-slate-800 border border-white/15 text-slate-200 text-sm font-medium flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Sun className="w-4 h-4 text-amber-400" />
               <span>切換天色</span>
+            </button>
+
+            <button
+              type="button"
+              data-open-update-log="true"
+              onClick={() => (onOpenUpdateLog ? onOpenUpdateLog() : setShowFullChangelog(true))}
+              className={`h-12 px-4 rounded-xl bg-[#0b111c]/95 hover:bg-slate-800 border text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                hasSeenUpdateLog
+                  ? 'border-white/15 text-slate-200'
+                  : 'border-amber-400/55 text-amber-300'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              <span>{hasSeenUpdateLog ? '更新日誌 · 已檢視' : '更新日誌 · 新版未讀'}</span>
             </button>
 
           </div>
@@ -330,8 +348,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setShowFullChangelog(true)}
-              className="px-3 rounded-lg border border-amber-400/35 bg-amber-500/10 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0"
+              onClick={() => (onOpenUpdateLog ? onOpenUpdateLog() : setShowFullChangelog(true))}
+              className="px-3 rounded-lg border border-amber-400/35 bg-amber-500/10 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer shrink-0 whitespace-nowrap"
             >
               完整檢視
             </button>

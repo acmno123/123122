@@ -1158,6 +1158,12 @@ export const BUDAI_FISHPONDS: Array<[number, number, number, number, boolean]> =
   [1920, 10800, 380, 580, true],
   [1920, 11700, 380, 580, true],
   [1920, 12600, 380, 560, false],
+  // Fishponds inside grassy meadow areas (草原魚塭)
+  [1830, -4140, 140, 180, true],   // grass_guogou_east
+  [875, -1020, 200, 150, false],   // grass_salt_north
+  [3325, -180, 150, 190, true],    // grass_jingshan_south
+  [-965, 4220, 190, 170, true],    // grass_haomeili_east
+  [465, 11710, 175, 290, true],    // grass_beimen_east
 ];
 
 // [cx, cz, w, d]
@@ -1224,6 +1230,14 @@ export const BUDAI_PADDY_FIELDS: Array<[number, number, number, number]> = [
   [2650, 12600, 520, 560],
   [3300, 12600, 520, 560],
   [3920, 12600, 480, 560],
+  // Farmlands inside grassy meadow areas (草原農田)
+  [2005, -4140, 145, 180],  // grass_guogou_east
+  [1920, -195, 190, 130],   // grass_daliao_nw (dry north side)
+  [3510, -180, 155, 190],   // grass_jingshan_south
+  [430, 2180, 175, 170],    // grass_xincen_meadow
+  [-750, 4220, 180, 170],   // grass_haomeili_east
+  [690, 11710, 180, 290],   // grass_beimen_east
+  [-920, 10290, 220, 130],  // grass_beimen_west (dry south side)
 ];
 
 export interface SmallStreamDef {
@@ -1994,7 +2008,7 @@ export interface TaiwanStreetCarVariant {
   vehicleKind: VehicleKind;
   bodyStyle: 'sedan' | 'hatchback';
   defaultColors: number[];
-  customEdition?: 'altis_60th_hybrid';
+  customEdition?: 'altis_60th_hybrid' | 'taiwan_taxi' | 'delivery_scooter' | 'harbor_freight';
 }
 
 export const PROTAGONIST_ALTIS_VARIANT: TaiwanStreetCarVariant = {
@@ -2021,6 +2035,93 @@ export const TAIWAN_STREET_CAR_VARIANTS: TaiwanStreetCarVariant[] = [
   { id: 'nissan_teana', year: 2011, name: '2011 Nissan Teana 2.5 XV', vehicleKind: 'sedan', bodyStyle: 'sedan', defaultColors: [0x0f172a, 0xe2e8f0, 0x581c87] },
   { id: 'nissan_tiida', year: 2009, name: '2009 Nissan Tiida 5D', vehicleKind: 'sedan', bodyStyle: 'hatchback', defaultColors: [0x94a3b8, 0x0284c7, 0xf8fafc, 0xbe123c] },
   { id: 'nissan_tiida', year: 2016, name: '2016 Nissan Big Tiida 5D', vehicleKind: 'sedan', bodyStyle: 'hatchback', defaultColors: [0xe2e8f0, 0xdc2626, 0x38bdf8, 0x1e293b] },
+];
+
+export const TAIWAN_STREET_TAXI_VARIANTS: TaiwanStreetCarVariant[] = [
+  { id: 'toyota_altis', year: 2021, name: '布袋市區計程車 (Altis 小黃)', vehicleKind: 'sedan', bodyStyle: 'sedan', defaultColors: [0xfacc15], customEdition: 'taiwan_taxi' },
+  { id: 'toyota_camry', year: 2018, name: '嘉南跨區計程車 (Camry 小黃)', vehicleKind: 'sedan', bodyStyle: 'sedan', defaultColors: [0xeab308], customEdition: 'taiwan_taxi' },
+  { id: 'nissan_sentra', year: 2020, name: '高跟鞋接駁計程車 (Sentra 小黃)', vehicleKind: 'sedan', bodyStyle: 'sedan', defaultColors: [0xfacc15], customEdition: 'taiwan_taxi' },
+];
+
+export interface TrafficVehicleArchetype {
+  archetypeId: string;
+  kind: VehicleKind;
+  name: string;
+  colors: number[];
+  cruiseSpeedMs: number;
+  weight: number;
+  allowHighway61: boolean;
+  variant?: TaiwanStreetCarVariant;
+  customEdition?: TaiwanStreetCarVariant['customEdition'];
+}
+
+export const TRAFFIC_VEHICLE_ARCHETYPES: TrafficVehicleArchetype[] = [
+  {
+    archetypeId: 'taiwan_taxi',
+    kind: 'sedan',
+    name: '台式小黃計程車',
+    colors: [0xfacc15, 0xeab308],
+    cruiseSpeedMs: 14.8,
+    weight: 14,
+    allowHighway61: true,
+    customEdition: 'taiwan_taxi',
+  },
+  {
+    archetypeId: 'commuter_scooter',
+    kind: 'scooter',
+    name: '台式白牌 125 通勤機車',
+    colors: [0xdc2626, 0xf8fafc, 0x0f172a, 0x0284c7, 0x10b981],
+    cruiseSpeedMs: 12.2,
+    weight: 12,
+    allowHighway61: false,
+  },
+  {
+    archetypeId: 'delivery_scooter',
+    kind: 'scooter',
+    name: '布袋鮮蚵外送機車',
+    colors: [0xf97316, 0x10b981, 0xec4899],
+    cruiseSpeedMs: 12.8,
+    weight: 8,
+    allowHighway61: false,
+    customEdition: 'delivery_scooter',
+  },
+  {
+    archetypeId: 'urban_suv',
+    kind: 'suv',
+    name: '都會休旅 Crossover SUV',
+    colors: [0xf1f5f9, 0x334155, 0x1e3a8a, 0x15803d, 0x991b1b],
+    cruiseSpeedMs: 14.4,
+    weight: 14,
+    allowHighway61: true,
+  },
+  {
+    archetypeId: 'oyster_pickup',
+    kind: 'pickup',
+    name: '鮮蚵海港漁業貨卡',
+    colors: [0x0369a1, 0xf8fafc, 0x475569, 0x0f766e],
+    cruiseSpeedMs: 12.4,
+    weight: 7,
+    allowHighway61: true,
+  },
+  {
+    archetypeId: 'harbor_freight_pickup',
+    kind: 'pickup',
+    name: '布袋商港冷凍宅配貨卡',
+    colors: [0xf8fafc, 0x1d4ed8, 0xd97706],
+    cruiseSpeedMs: 12.0,
+    weight: 6,
+    allowHighway61: true,
+    customEdition: 'harbor_freight',
+  },
+  {
+    archetypeId: 'coastal_sports',
+    kind: 'sports',
+    name: '西濱海岸 GT 雙門轎跑',
+    colors: [0xea580c, 0x0ea5e9, 0xdc2626, 0x111827, 0xfacc15],
+    cruiseSpeedMs: 17.6,
+    weight: 7,
+    allowHighway61: true,
+  },
 ];
 
 export interface MultiplayerSessionState {
@@ -2056,4 +2157,245 @@ export function transitionBackToSingleplayer(): MultiplayerSessionState {
     connected: false,
     room: '',
   };
+}
+
+/** 稀疏鄉村路段電線桿附掛路燈燈臂長度（約等於一台台式機車車長 ~1.85m） */
+export const UTILITY_POLE_LAMP_ARM_LENGTH_M = 1.85;
+
+/**
+ * 判斷指定世界座標是否屬於聚落密度極低、房屋稀少的空曠鄉村路段
+ * （用於決定路燈改支撐於電線桿上，而非單獨增設成排獨立燈桿）
+ */
+export function isSparseRuralStreetZone(x: number, z: number): boolean {
+  for (const c of SETTLEMENT_CLUSTERS) {
+    if (x >= c.minX - 35 && x <= c.maxX + 35 && z >= c.minZ - 35 && z <= c.maxZ + 35) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export interface SparseRuralHomesteadSpec {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  totalW: number;
+  totalD: number;
+  houseX: number;
+  houseZ: number;
+  houseW: number;
+  houseD: number;
+  houseH: number;
+  yardX: number;
+  yardZ: number;
+  yardW: number;
+  yardD: number;
+  gateX: number;
+  gateZ: number;
+  gateWidth: number;
+  doorSide: RoadEdgeDoorSide;
+  rotY: number;
+  styleIdx: number;
+  roadName: string;
+}
+
+/**
+ * 在原本空曠、房屋稀少的台灣鄉下路段配置少量（約 14–18 戶）獨立農村平房／鄉村宅院，
+ * 每戶皆含屋前水泥磚砌前院（院子）與臨路雙開大鐵門（鐵門路口），
+ * 並嚴格避開既有聚落、道路、橋梁、水道、魚塭、農田、草原與學校。
+ */
+export function resolveSparseRuralHomesteads(
+  existingFootprints: OccupiedFootprint[] = [],
+  maxHomesteads = 16
+): SparseRuralHomesteadSpec[] {
+  const occupied: OccupiedFootprint[] = existingFootprints.map((f) => ({ ...f }));
+  const placed: SparseRuralHomesteadSpec[] = [];
+
+  interface RuralCandidate {
+    roadAxis: 'ns' | 'ew';
+    roadCoord: number;
+    roadWidth: number;
+    roadName: string;
+    pos: number;
+    sideSign: -1 | 1;
+    name: string;
+  }
+
+  const candidates: RuralCandidate[] = [
+    // 東側大寮 / 景山曠野農路
+    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 1860, sideSign: 1, name: '布袋東郊磚瓦農舍' },
+    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 2560, sideSign: -1, name: '振寮田野鐵門宅院' },
+    { roadAxis: 'ew', roadCoord: -720, roadWidth: 12, roadName: '洲南鹽場 · 景山路', pos: 3180, sideSign: 1, name: '景山北坡鄉村古厝' },
+    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 2580, sideSign: 1, name: '大寮東段鄉間平房' },
+    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 3020, sideSign: -1, name: '縣道172旁農家庭院' },
+    { roadAxis: 'ew', roadCoord: 16, roadWidth: 22, roadName: '中山路 / 縣道172線', pos: 3420, sideSign: 1, name: '景山路口鄉下民宅' },
+    { roadAxis: 'ew', roadCoord: 480, roadWidth: 12, roadName: '布袋南外環路', pos: 1320, sideSign: 1, name: '南外環田邊鐵門老宅' },
+    { roadAxis: 'ew', roadCoord: 480, roadWidth: 12, roadName: '布袋南外環路', pos: 1860, sideSign: -1, name: '大寮南畔紅磚瓦舍' },
+    // 過溝—鹽田開闊台17線北段
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -3350, sideSign: 1, name: '過溝南郊水產宅院' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -2620, sideSign: 1, name: '海風鹽田守望農舍' },
+    { roadAxis: 'ew', roadCoord: -1800, roadWidth: 12, roadName: '漁電共生聯絡道', pos: 1280, sideSign: -1, name: '漁電平原獨棟平房' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路北段', pos: -1280, sideSign: 1, name: '洲南鹽路旁鄉下古宅' },
+    // 龍江—新岑—新塭—好美里開闊公路
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 1420, sideSign: 1, name: '永安魚塭路邊農宅' },
+    { roadAxis: 'ew', roadCoord: 2540, roadWidth: 12, roadName: '新岑漁村路', pos: 640, sideSign: -1, name: '新岑平原院落鐵門宅' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 3720, sideSign: 1, name: '新塭東側養殖人家' },
+    { roadAxis: 'ew', roadCoord: 4380, roadWidth: 22, roadName: '好美里交流道聯外道', pos: 520, sideSign: -1, name: '好美東郊鄉下平房' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線濱海公路南段', pos: 5650, sideSign: 1, name: '八掌溪北岸鄉村宅院' },
+    // 台南北門空曠鄉間路段
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線北門段', pos: 8920, sideSign: 1, name: '北門北郊鐵門磚房' },
+    { roadAxis: 'ns', roadCoord: 1056, roadWidth: 22, roadName: '台17線北門段', pos: 11260, sideSign: 1, name: '鹽鄉台17旁鄉村老屋' },
+    { roadAxis: 'ew', roadCoord: 13040, roadWidth: 12, roadName: '井仔腳瓦盤鹽田大道', pos: -420, sideSign: -1, name: '井仔腳東側海風平房' },
+  ];
+
+  const isClear = (cx: number, cz: number, tw: number, td: number): boolean => {
+    const x0 = cx - tw / 2 - 1.5;
+    const x1 = cx + tw / 2 + 1.5;
+    const z0 = cz - td / 2 - 1.5;
+    const z1 = cz + td / 2 + 1.5;
+
+    if (!isSparseRuralStreetZone(cx, cz)) return false;
+    if (isWaterPure(cx, cz) || isWaterPure(x0, z0) || isWaterPure(x1, z1) || isWaterPure(x0, z1) || isWaterPure(x1, z0)) {
+      return false;
+    }
+    if (z1 > -88 && z0 < -12 && x0 < 2480) return false;
+    if (x1 > HWY61_X - 30 && x0 < HWY61_X + 30) return false;
+
+    for (const conn of HWY61_CONNECTORS) {
+      const ch = conn.width / 2 + 2;
+      if (conn.axis === 'ns') {
+        if (x1 > conn.coord - ch && x0 < conn.coord + ch && z1 > conn.min - 3 && z0 < conn.max + 3) return false;
+      } else {
+        if (z1 > conn.coord - ch && z0 < conn.coord + ch && x1 > conn.min - 3 && x0 < conn.max + 3) return false;
+      }
+    }
+    for (const span of ROAD_SPANS) {
+      const roadHalf = span.width / 2 + 1.4;
+      if (span.axis === 'ns') {
+        if (x1 > span.coord - roadHalf && x0 < span.coord + roadHalf && z1 > span.min - 4 && z0 < span.max + 4) return false;
+      } else {
+        if (z1 > span.coord - roadHalf && z0 < span.coord + roadHalf && x1 > span.min - 4 && x0 < span.max + 4) return false;
+      }
+    }
+    for (const nr of BUDAI_NARROW_ROADS) {
+      const nh = nr.width / 2 + 1.4;
+      if (nr.axis === 'ns') {
+        if (x1 > nr.coord - nh && x0 < nr.coord + nh && z1 > nr.min - 2 && z0 < nr.max + 2) return false;
+      } else {
+        if (z1 > nr.coord - nh && z0 < nr.coord + nh && x1 > nr.min - 2 && x0 < nr.max + 2) return false;
+      }
+    }
+    for (const st of BUDAI_SMALL_STREAMS) {
+      if (x1 > st.minX - 5 && x0 < st.maxX + 5 && z1 > st.minZ - 5 && z0 < st.maxZ + 5) return false;
+    }
+    for (const sc of BUDAI_SCHOOL_CAMPUSES) {
+      if (x1 > sc.x - sc.w / 2 - 12 && x0 < sc.x + sc.w / 2 + 12 && z1 > sc.z - sc.d / 2 - 12 && z0 < sc.z + sc.d / 2 + 12) return false;
+    }
+    for (const lm of BUDAI_LANDMARKS) {
+      if (Math.hypot(cx - lm.x, cz - lm.z) < 34) return false;
+    }
+    for (const [px, pz, pw, pd] of BUDAI_FISHPONDS) {
+      if (x1 > px - pw / 2 - 5 && x0 < px + pw / 2 + 5 && z1 > pz - pd / 2 - 5 && z0 < pz + pd / 2 + 5) return false;
+    }
+    for (const [px, pz, pw, pd] of BUDAI_PADDY_FIELDS) {
+      if (x1 > px - pw / 2 - 4 && x0 < px + pw / 2 + 4 && z1 > pz - pd / 2 - 4 && z0 < pz + pd / 2 + 4) return false;
+    }
+    for (const gr of BUDAI_GRASSLANDS) {
+      if (x1 > gr.cx - gr.w / 2 - 2 && x0 < gr.cx + gr.w / 2 + 2 && z1 > gr.cz - gr.d / 2 - 2 && z0 < gr.cz + gr.d / 2 + 2) return false;
+    }
+    for (const fp of occupied) {
+      if (x1 > fp.x - fp.w / 2 - 2 && x0 < fp.x + fp.w / 2 + 2 && z1 > fp.z - fp.d / 2 - 2 && z0 < fp.z + fp.d / 2 + 2) return false;
+    }
+    for (const prev of placed) {
+      if (Math.hypot(cx - prev.x, cz - prev.z) < 160) return false;
+    }
+    return true;
+  };
+
+  candidates.forEach((cand, idx) => {
+    if (placed.length >= maxHomesteads) return;
+
+    const frontMargin = 2.6; // roadside shoulder setback before iron gate
+    const yardFront = 15.6 + (idx % 3) * 1.4; // width parallel to road
+    const yardDepth = 8.4 + (idx % 2) * 1.0; // courtyard depth from gate to house front
+    const houseFront = 11.4 + (idx % 2) * 1.4;
+    const houseDepth = 8.2 + (idx % 2) * 0.8;
+    const totalDepth = yardDepth + houseDepth;
+    const totalFront = yardFront;
+
+    const centerDistFromRoadCenter = cand.roadWidth / 2 + frontMargin + totalDepth / 2;
+    const gateDistFromRoadCenter = cand.roadWidth / 2 + frontMargin;
+    const yardCenterDist = gateDistFromRoadCenter + yardDepth / 2;
+    const houseCenterDist = gateDistFromRoadCenter + yardDepth + houseDepth / 2;
+
+    const cx = cand.roadAxis === 'ns' ? cand.roadCoord + cand.sideSign * centerDistFromRoadCenter : cand.pos;
+    const cz = cand.roadAxis === 'ns' ? cand.pos : cand.roadCoord + cand.sideSign * centerDistFromRoadCenter;
+    const totalW = cand.roadAxis === 'ns' ? totalDepth : totalFront;
+    const totalD = cand.roadAxis === 'ns' ? totalFront : totalDepth;
+
+    if (!isClear(cx, cz, totalW, totalD)) return;
+
+    const yardX = cand.roadAxis === 'ns' ? cand.roadCoord + cand.sideSign * yardCenterDist : cand.pos;
+    const yardZ = cand.roadAxis === 'ns' ? cand.pos : cand.roadCoord + cand.sideSign * yardCenterDist;
+    const yardW = cand.roadAxis === 'ns' ? yardDepth : yardFront;
+    const yardD = cand.roadAxis === 'ns' ? yardFront : yardDepth;
+
+    const houseX = cand.roadAxis === 'ns' ? cand.roadCoord + cand.sideSign * houseCenterDist : cand.pos;
+    const houseZ = cand.roadAxis === 'ns' ? cand.pos : cand.roadCoord + cand.sideSign * houseCenterDist;
+    const houseW = cand.roadAxis === 'ns' ? houseDepth : houseFront;
+    const houseD = cand.roadAxis === 'ns' ? houseFront : houseDepth;
+
+    const gateX = cand.roadAxis === 'ns' ? cand.roadCoord + cand.sideSign * gateDistFromRoadCenter : cand.pos;
+    const gateZ = cand.roadAxis === 'ns' ? cand.pos : cand.roadCoord + cand.sideSign * gateDistFromRoadCenter;
+
+    const doorSide: RoadEdgeDoorSide =
+      cand.roadAxis === 'ns'
+        ? cand.sideSign < 0
+          ? 'east'
+          : 'west'
+        : cand.sideSign < 0
+          ? 'south'
+          : 'north';
+
+    // Local +Z faces outward to the road when rotY=0 (front yard/gate at +Z side)
+    const rotY =
+      cand.roadAxis === 'ns'
+        ? cand.sideSign < 0
+          ? Math.PI / 2
+          : -Math.PI / 2
+        : cand.sideSign < 0
+          ? 0
+          : Math.PI;
+
+    const spec: SparseRuralHomesteadSpec = {
+      id: `rural_homestead_${placed.length}`,
+      name: cand.name,
+      x: cx,
+      z: cz,
+      totalW,
+      totalD,
+      houseX,
+      houseZ,
+      houseW,
+      houseD,
+      houseH: 5.2 + (idx % 3) * 0.55,
+      yardX,
+      yardZ,
+      yardW,
+      yardD,
+      gateX,
+      gateZ,
+      gateWidth: 4.4,
+      doorSide,
+      rotY,
+      styleIdx: idx % 6,
+      roadName: cand.roadName,
+    };
+
+    placed.push(spec);
+    occupied.push({ x: cx, z: cz, w: totalW, d: totalD });
+  });
+
+  return placed;
 }

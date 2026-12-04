@@ -4425,7 +4425,7 @@ export function buildBudaiWorld(
       });
 
       if (idx % 3 === 0) {
-        addInteriorAction(bCtx, `${rh.id}_yard`, rh.yardX, rh.yardZ, `造訪${rh.name}前院（鐵門老宅）`, 'rest', 0xf59e0b);
+        addInteriorAction(bCtx, `${rh.id}_yard`, rh.yardX, rh.yardZ, `造訪${rh.name}前院（鐵門老宅）`, 'house_rest', 0xf59e0b);
       }
     });
   }

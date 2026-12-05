@@ -38,6 +38,7 @@ import {
 import { useI18n } from '../i18n/I18nContext';
 import { RepeatableJobId, WEAPON_CATALOG } from '../game/gtaSystems';
 import { HudSnapshot, MobileInputState, WeaponId, WeatherState } from '../types/game';
+import { DrivingAssistBar } from './DrivingAssistBar';
 import { RadarMinimap } from './RadarMinimap';
 import { VehicleDashboardGauge } from './VehicleDashboardGauge';
 import { useWeatherDialogueLine } from '../hooks/useWeatherDialogueLine';
@@ -415,7 +416,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                 animate={{ opacity: 1, x: 0, scale: 1 }}
                 exit={{ opacity: 0, x: 14, scale: 0.94 }}
                 transition={mobileSpring}
-                className={`flex items-center gap-0.5 bg-[#070b13]/94 border rounded-md px-1.5 h-8 ${
+                className={`flex items-center gap-0.5 bg-[#060a12]/94 border rounded-lg px-2 h-10 ${
                   hud.wantedLevel > 0 ? 'border-rose-400/50' : 'border-amber-400/30'
                 }`}
               >
@@ -428,15 +429,15 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               </motion.div>
             )}
           </AnimatePresence>
-          <div className="h-8 flex items-center gap-1.5 bg-[#070b13]/94 border border-white/14 rounded-md px-2">
-            <span className="text-xs font-bold text-emerald-400 font-mono-num tabular-nums">${hud.cash.toLocaleString()}</span>
+          <div className="h-10 flex items-center gap-1.5 bg-[#060a12]/94 border border-white/14 rounded-lg px-2.5 shadow-lg">
+            <span className="text-xs font-bold text-emerald-400 font-display font-mono-num tabular-nums">${hud.cash.toLocaleString()}</span>
             {hud.inVehicle && hud.vehicleKind !== 'boat' && (hud.surfaceType === 'sand' || hud.surfaceType === 'gravel' || hud.tireSlipIntensity >= 0.2) && (
               <span
                 className={`text-[10px] font-bold font-mono-num border-l border-white/15 pl-1.5 ${
-                  hud.tireSlipIntensity >= 0.2 ? 'text-rose-400' : hud.surfaceType === 'gravel' ? 'text-stone-300' : 'text-amber-300'
+                  hud.tireSlipIntensity >= 0.2 ? 'text-sky-300' : hud.surfaceType === 'gravel' ? 'text-stone-300' : 'text-amber-300'
                 }`}
               >
-                {hud.tireSlipIntensity >= 0.2 ? t('gauge.skid') : formatSurface(hud.surfaceType)}
+                {hud.tireSlipIntensity >= 0.2 ? t('gauge.slip') : formatSurface(hud.surfaceType)}
               </span>
             )}
           </div>
@@ -444,16 +445,16 @@ export const MobileHud: React.FC<MobileHudProps> = ({
             onClick={() => setMenuOpen((v) => !v)}
             aria-label={menuOpen ? t('common.close') : t('hud.quickToggle')}
             aria-expanded={menuOpen}
-            className="h-8 w-8 rounded-md bg-[#070b13]/95 border border-white/15 text-white flex items-center justify-center active:scale-95"
+            className="h-10 w-10 rounded-lg bg-[#060a12]/95 border border-white/16 text-white flex items-center justify-center active:scale-95 cursor-pointer"
           >
             {menuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
           <button
             onClick={onPause}
             aria-label={t('pause.resume')}
-            className="h-8 w-8 rounded-md bg-[#070b13]/95 border border-white/15 text-white flex items-center justify-center active:scale-95"
+            className="h-10 w-10 rounded-lg bg-[#060a12]/95 border border-white/16 text-white flex items-center justify-center active:scale-95 cursor-pointer"
           >
-            <Pause className="w-3.5 h-3.5" />
+            <Pause className="w-4 h-4" />
           </button>
         </div>
 
@@ -726,6 +727,30 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           )
         )}
       </div>
+
+      {/* ---------- 底部中央：反饋轉向駕駛輔助狀態條 ---------- */}
+      <AnimatePresence>
+        {hud.inVehicle && hud.vehicleKind !== 'boat' && !menuOpen && (
+          <motion.div
+            key="mobile-driving-assist-bar"
+            initial={{ opacity: 0, y: 10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={mobileSpring}
+            className="fixed bottom-[164px] sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none"
+          >
+            <DrivingAssistBar
+              compact
+              active={hud.counterSteerActive}
+              intensity={hud.counterSteerIntensity}
+              compensation={hud.counterSteerCompensation}
+              driftAngleDeg={hud.driftAngleDeg}
+              tireGrip={hud.tireGrip}
+              surfaceType={hud.surfaceType}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ---------- 底部：步行搖桿 / 車內雙模式方向盤+左右箭頭（左）+ 操作鍵（右） ---------- */}
       <motion.div

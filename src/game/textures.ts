@@ -248,15 +248,18 @@ export function createWaterNormalTexture(maxAnisotropy: number): THREE.Texture {
  * Tileable asphalt aggregate normal map so sunlight grazes roads naturally.
  */
 export function createAsphaltNormalTexture(maxAnisotropy: number): THREE.Texture {
-  const size = maxAnisotropy >= 8 ? 256 : 128;
+  const size = maxAnisotropy >= 8 ? 512 : 256;
   return heightFieldToNormalTexture(
     size,
     (x, y) => {
+      const macro =
+        Math.sin((x / size) * Math.PI * 4) * Math.cos((y / size) * Math.PI * 4) * 0.08;
+      const patch = (hash2D(Math.floor(x / 6), Math.floor(y / 6)) - 0.5) * 0.14;
       const coarse = (hash2D(Math.floor(x / 2), Math.floor(y / 2)) - 0.5) * 0.28;
-      const fine = (hash2D(x, y) - 0.5) * 0.22;
-      return coarse + fine;
+      const fine = (hash2D(x, y) - 0.5) * 0.24;
+      return macro + patch + coarse + fine;
     },
-    1.95,
+    2.25,
     maxAnisotropy,
     8,
     24
@@ -264,28 +267,39 @@ export function createAsphaltNormalTexture(maxAnisotropy: number): THREE.Texture
 }
 
 /**
- * Linear asphalt roughness map (worn tire tracks slightly smoother than coarse shoulders)
+ * Tileable deterministic linear asphalt roughness map (multi-scale mineral aggregate + subtle roller sheen).
+ * Lane-agnostic so 2-lane, 4-lane, ramps, bridges, expressways, and intersections share clean PBR variation.
  */
 export function createAsphaltRoughnessTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = createProceduralCanvas(256, 256);
+  const size = maxAnisotropy >= 8 ? 512 : 256;
+  const sc = size / 256;
+  const canvas = createProceduralCanvas(size, size);
   const ctx = getProcedural2DContext(canvas);
+  ctx.scale(sc, sc);
 
-  ctx.fillStyle = '#dcdcdc';
+  ctx.fillStyle = '#cfcfcf';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Smooth polished tire-wear lanes
-  ctx.fillStyle = '#a8a8a8';
-  [34, 78, 158, 202].forEach((tx) => {
-    ctx.fillRect(tx, 0, 22, 256);
-  });
-
-  // Mineral aggregate roughness jitter
-  for (let i = 0; i < 2400; i++) {
-    const v = 165 + Math.floor(Math.random() * 65);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  // Subtle weathered asphalt patch sheen variation (deterministic & tileable)
+  for (let py = 0; py < 256; py += 16) {
+    for (let px = 0; px < 256; px += 16) {
+      const n = hash2D(px * 0.19, py * 0.23);
+      const val = Math.round(188 + n * 42);
+      ctx.fillStyle = `rgb(${val},${val},${val})`;
+      ctx.fillRect(px, py, 16, 16);
+    }
   }
-  return configureLinearTexture(canvas, maxAnisotropy, 1, 1);
+
+  // Fine mineral aggregate roughness speckle
+  const grains = maxAnisotropy >= 8 ? 5200 : 2600;
+  for (let i = 0; i < grains; i++) {
+    const x = Math.floor(hash2D(i * 1.37, 9.41) * 256);
+    const y = Math.floor(hash2D(5.13, i * 1.91) * 256);
+    const v = 148 + Math.floor(hash2D(x * 1.1, y * 1.3) * 84);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, y, 1.5, 1.5);
+  }
+  return configureLinearTexture(canvas, maxAnisotropy, 4, 8);
 }
 
 /**
@@ -430,48 +444,76 @@ export function createAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture
   const ctx = getProcedural2DContext(canvas);
   ctx.scale(sc, sc);
 
-  ctx.fillStyle = '#252a33';
+  ctx.fillStyle = '#242933';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle realistic tire-wear tracks in both lanes
-  ctx.fillStyle = 'rgba(13, 16, 22, 0.46)';
-  ctx.fillRect(68, 0, 40, 512);
-  ctx.fillRect(156, 0, 40, 512);
-  ctx.fillRect(316, 0, 40, 512);
-  ctx.fillRect(404, 0, 40, 512);
+  // Subtle paved asphalt repair patches & mineral gradation
+  for (let i = 0; i < 10; i++) {
+    const px = hash2D(i * 3.1, 1.7) * 420 + 24;
+    const py = hash2D(2.9, i * 4.3) * 440 + 16;
+    const pw = 36 + hash2D(i, 8.2) * 58;
+    const ph = 44 + hash2D(7.3, i) * 72;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(18, 22, 29, 0.24)' : 'rgba(54, 62, 74, 0.16)';
+    ctx.fillRect(px, py, pw, ph);
+  }
+
+  // Soft-feathered realistic tire-wear tracks in both lanes
+  [68, 156, 316, 404].forEach((tx) => {
+    const grad = ctx.createLinearGradient(tx, 0, tx + 44, 0);
+    grad.addColorStop(0, 'rgba(12, 15, 22, 0)');
+    grad.addColorStop(0.28, 'rgba(12, 15, 22, 0.44)');
+    grad.addColorStop(0.72, 'rgba(12, 15, 22, 0.44)');
+    grad.addColorStop(1, 'rgba(12, 15, 22, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, 0, 44, 512);
+  });
 
   // Crisp mineral aggregate speckle & tar repair seams
-  const grains = maxAnisotropy >= 8 ? 6400 : 3200;
+  const grains = maxAnisotropy >= 8 ? 8200 : 4000;
   for (let i = 0; i < grains; i++) {
     const x = (hash2D(i * 1.13, 7.1) * 512) | 0;
     const y = (hash2D(3.7, i * 2.17) * 512) | 0;
-    const v = 28 + Math.floor(hash2D(x, y) * 32);
+    const v = 26 + Math.floor(hash2D(x, y) * 36);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
     ctx.fillRect(x, y, 1.5, 1.5);
   }
-  ctx.strokeStyle = 'rgba(11, 13, 18, 0.62)';
+  ctx.strokeStyle = 'rgba(9, 11, 16, 0.68)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(45, 90);
-  ctx.lineTo(185, 145);
+  ctx.quadraticCurveTo(118, 108, 185, 145);
   ctx.moveTo(280, 340);
-  ctx.lineTo(445, 375);
+  ctx.quadraticCurveTo(362, 352, 445, 375);
   ctx.moveTo(95, 420);
-  ctx.lineTo(220, 455);
+  ctx.quadraticCurveTo(155, 442, 220, 455);
   ctx.stroke();
 
   // Crisp white shoulder edge lines & subtle drainage curb shadow
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
-  ctx.fillRect(0, 0, 14, 512);
-  ctx.fillRect(498, 0, 14, 512);
+  const gutterL = ctx.createLinearGradient(0, 0, 22, 0);
+  gutterL.addColorStop(0, 'rgba(12, 16, 24, 0.48)');
+  gutterL.addColorStop(1, 'rgba(12, 16, 24, 0)');
+  ctx.fillStyle = gutterL;
+  ctx.fillRect(0, 0, 22, 512);
+
+  const gutterR = ctx.createLinearGradient(490, 0, 512, 0);
+  gutterR.addColorStop(0, 'rgba(12, 16, 24, 0)');
+  gutterR.addColorStop(1, 'rgba(12, 16, 24, 0.48)');
+  ctx.fillStyle = gutterR;
+  ctx.fillRect(490, 0, 22, 512);
+
   ctx.fillStyle = '#e2e8f0';
   ctx.fillRect(18, 0, 10, 512);
   ctx.fillRect(484, 0, 10, 512);
 
-  // Taiwanese double yellow center line
+  // Taiwanese double yellow center line with slight asphalt wear flecks
   ctx.fillStyle = '#facc15';
   ctx.fillRect(244, 0, 8, 512);
   ctx.fillRect(260, 0, 8, 512);
+  for (let i = 0; i < 90; i++) {
+    const wy = hash2D(i * 2.3, 19.1) * 512;
+    ctx.fillStyle = 'rgba(36, 41, 51, 0.42)';
+    ctx.fillRect(244 + (i % 2) * 16 + hash2D(i, 4.4) * 6, wy, 2.5, 4);
+  }
 
   return configureColorTexture(canvas, maxAnisotropy, 1, 1);
 }
@@ -580,48 +622,63 @@ export function createTempleLanternTexture(maxAnisotropy: number): THREE.CanvasT
  * Multi-lane expressway asphalt texture for 台61線 西濱快速公路
  */
 export function createHighwayAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const res = maxAnisotropy >= 8 ? 1024 : 512;
+  const sc = res / 512;
   const canvas = createProceduralCanvas();
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = res;
+  canvas.height = res;
   const ctx = getProcedural2DContext(canvas);
+  ctx.scale(sc, sc);
 
-  ctx.fillStyle = '#222730';
+  ctx.fillStyle = '#202630';
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle paved emergency shoulder band tint
-  ctx.fillStyle = '#2a303b';
+  ctx.fillStyle = '#2a303c';
   ctx.fillRect(0, 0, 34, 512);
   ctx.fillRect(478, 0, 34, 512);
 
-  // 4 tire wear tracks per side (2 main expressway lanes each direction)
-  ctx.fillStyle = 'rgba(12, 15, 20, 0.44)';
+  // Soft-feathered tire wear tracks per expressway lane
   [54, 98, 146, 192, 320, 366, 414, 458].forEach((tx) => {
-    ctx.fillRect(tx, 0, 22, 512);
+    const grad = ctx.createLinearGradient(tx, 0, tx + 24, 0);
+    grad.addColorStop(0, 'rgba(10, 13, 19, 0)');
+    grad.addColorStop(0.3, 'rgba(10, 13, 19, 0.42)');
+    grad.addColorStop(0.7, 'rgba(10, 13, 19, 0.42)');
+    grad.addColorStop(1, 'rgba(10, 13, 19, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, 0, 24, 512);
   });
 
-  for (let i = 0; i < 3400; i++) {
-    const v = 28 + Math.floor(Math.random() * 26);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
-    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  const grains = maxAnisotropy >= 8 ? 6400 : 3400;
+  for (let i = 0; i < grains; i++) {
+    const x = (hash2D(i * 1.43, 3.1) * 512) | 0;
+    const y = (hash2D(6.7, i * 1.97) * 512) | 0;
+    const v = 26 + Math.floor(hash2D(x, y) * 28);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(x, y, 1.5, 1.5);
   }
 
   // Rumble strip notches along outer road shoulder
-  ctx.fillStyle = 'rgba(10, 12, 16, 0.55)';
+  ctx.fillStyle = 'rgba(9, 11, 16, 0.58)';
   for (let y = 0; y < 512; y += 16) {
     ctx.fillRect(18, y, 10, 5);
     ctx.fillRect(484, y, 10, 5);
   }
 
-  // Crisp Taiwan expressway outer white solid shoulder lines (15cm equivalent)
+  // Crisp Taiwan expressway outer white solid shoulder lines
   ctx.fillStyle = '#f1f5f9';
   ctx.fillRect(32, 0, 8, 512);
   ctx.fillRect(472, 0, 8, 512);
 
-  // Dashed white lane dividers for 2 expressway lanes each side
+  // Dashed white lane dividers for 2 expressway lanes each side + subtle Botts dots
   ctx.fillStyle = '#e2e8f0';
   for (let y = 12; y < 512; y += 64) {
     ctx.fillRect(132, y, 6, 30);
     ctx.fillRect(374, y, 6, 30);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(133, y + 44, 4, 4);
+    ctx.fillRect(375, y + 44, 4, 4);
+    ctx.fillStyle = '#e2e8f0';
   }
 
   // Concrete Jersey median strip + inner yellow expressway edge lines
@@ -638,25 +695,46 @@ export function createHighwayAsphaltTexture(maxAnisotropy: number): THREE.Canvas
  * 4-lane Taiwanese divided arterial asphalt texture (2 lanes per direction + central median edge lines)
  */
 export function createFourLaneAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const res = maxAnisotropy >= 8 ? 1024 : 512;
+  const sc = res / 512;
   const canvas = createProceduralCanvas();
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = res;
+  canvas.height = res;
   const ctx = getProcedural2DContext(canvas);
+  ctx.scale(sc, sc);
 
-  ctx.fillStyle = '#252b34';
+  ctx.fillStyle = '#242a34';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle tire-wear tracks across all 4 lanes
-  ctx.fillStyle = 'rgba(11, 15, 20, 0.42)';
+  // Feathered tire-wear tracks across all 4 lanes
   [44, 88, 138, 182, 330, 374, 424, 468].forEach((tx) => {
-    ctx.fillRect(tx, 0, 18, 512);
+    const grad = ctx.createLinearGradient(tx, 0, tx + 20, 0);
+    grad.addColorStop(0, 'rgba(10, 14, 20, 0)');
+    grad.addColorStop(0.3, 'rgba(10, 14, 20, 0.42)');
+    grad.addColorStop(0.7, 'rgba(10, 14, 20, 0.42)');
+    grad.addColorStop(1, 'rgba(10, 14, 20, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, 0, 20, 512);
   });
 
-  for (let i = 0; i < 3200; i++) {
-    const v = 30 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
-    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  const grains = maxAnisotropy >= 8 ? 6200 : 3200;
+  for (let i = 0; i < grains; i++) {
+    const x = (hash2D(i * 1.61, 4.9) * 512) | 0;
+    const y = (hash2D(8.3, i * 1.33) * 512) | 0;
+    const v = 28 + Math.floor(hash2D(x, y) * 28);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(x, y, 1.5, 1.5);
   }
+
+  // Tar repair cracks
+  ctx.strokeStyle = 'rgba(10, 12, 18, 0.56)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(42, 130);
+  ctx.lineTo(148, 168);
+  ctx.moveTo(335, 390);
+  ctx.lineTo(465, 425);
+  ctx.stroke();
 
   // Outer solid white edge stripes
   ctx.fillStyle = '#f8fafc';
@@ -693,14 +771,22 @@ export function createSingleLaneRampTexture(maxAnisotropy: number): THREE.Canvas
   ctx.fillRect(0, 0, 256, 512);
 
   // Center tire tracks for 1 lane
-  ctx.fillStyle = 'rgba(10, 14, 20, 0.45)';
-  ctx.fillRect(72, 0, 26, 512);
-  ctx.fillRect(158, 0, 26, 512);
+  [70, 156].forEach((tx) => {
+    const grad = ctx.createLinearGradient(tx, 0, tx + 30, 0);
+    grad.addColorStop(0, 'rgba(10, 14, 20, 0)');
+    grad.addColorStop(0.3, 'rgba(10, 14, 20, 0.45)');
+    grad.addColorStop(0.7, 'rgba(10, 14, 20, 0.45)');
+    grad.addColorStop(1, 'rgba(10, 14, 20, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, 0, 30, 512);
+  });
 
-  for (let i = 0; i < 1800; i++) {
-    const v = 30 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 512, 2, 2);
+  for (let i = 0; i < 2000; i++) {
+    const x = (hash2D(i * 1.29, 2.7) * 256) | 0;
+    const y = (hash2D(5.3, i * 1.77) * 512) | 0;
+    const v = 28 + Math.floor(hash2D(x, y) * 28);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(x, y, 1.5, 1.5);
   }
 
   // Left solid yellow/white edge line + right solid white edge line
@@ -725,17 +811,25 @@ export function createNarrowAlleyTexture(maxAnisotropy: number): THREE.CanvasTex
   ctx.fillRect(0, 0, 256, 512);
 
   // Center tire-wear band for narrow single lane
-  ctx.fillStyle = 'rgba(12, 16, 23, 0.36)';
-  ctx.fillRect(66, 0, 34, 512);
-  ctx.fillRect(156, 0, 34, 512);
+  [64, 154].forEach((tx) => {
+    const grad = ctx.createLinearGradient(tx, 0, tx + 38, 0);
+    grad.addColorStop(0, 'rgba(12, 16, 23, 0)');
+    grad.addColorStop(0.3, 'rgba(12, 16, 23, 0.38)');
+    grad.addColorStop(0.7, 'rgba(12, 16, 23, 0.38)');
+    grad.addColorStop(1, 'rgba(12, 16, 23, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, 0, 38, 512);
+  });
 
-  for (let i = 0; i < 1600; i++) {
-    const v = 34 + Math.floor(Math.random() * 26);
+  for (let i = 0; i < 1800; i++) {
+    const x = (hash2D(i * 1.71, 6.2) * 256) | 0;
+    const y = (hash2D(4.1, i * 1.53) * 512) | 0;
+    const v = 32 + Math.floor(hash2D(x, y) * 30);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 512, 2, 2);
+    ctx.fillRect(x, y, 1.5, 1.5);
   }
 
-  // Thin white edge lines along both alley sides
+  // Thin white edge lines along both alley sides + slight red no-parking shoulder tint
   ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
   ctx.fillRect(8, 0, 6, 512);
   ctx.fillRect(242, 0, 6, 512);
@@ -1170,22 +1264,34 @@ export function createSandbarTexture(maxAnisotropy: number): THREE.CanvasTexture
 }
 
 export function createIntersectionTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const res = maxAnisotropy >= 8 ? 1024 : 512;
+  const sc = res / 512;
   const canvas = createProceduralCanvas();
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = res;
+  canvas.height = res;
   const ctx = getProcedural2DContext(canvas);
+  ctx.scale(sc, sc);
 
-  ctx.fillStyle = '#292e38';
+  ctx.fillStyle = '#272c36';
   ctx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 4500; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 34 + Math.floor(Math.random() * 24);
+  // Subtle worn wheel-turning radial polish in junction center
+  const centerWear = ctx.createRadialGradient(256, 256, 28, 256, 256, 210);
+  centerWear.addColorStop(0, 'rgba(14, 18, 26, 0.34)');
+  centerWear.addColorStop(1, 'rgba(14, 18, 26, 0)');
+  ctx.fillStyle = centerWear;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const grains = maxAnisotropy >= 8 ? 6400 : 3800;
+  for (let i = 0; i < grains; i++) {
+    const x = (hash2D(i * 1.49, 3.8) * 512) | 0;
+    const y = (hash2D(7.1, i * 1.87) * 512) | 0;
+    const v = 30 + Math.floor(hash2D(x, y) * 28);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(x, y, 2, 2);
+    ctx.fillRect(x, y, 1.5, 1.5);
   }
 
+  // Crisp Taiwanese crosswalk zebra stripes + subtle asphalt wear speckles across paint
   ctx.fillStyle = '#e2e8f0';
   for (let i = 0; i < 8; i++) {
     const offset = 68 + i * 48;
@@ -1194,6 +1300,13 @@ export function createIntersectionTexture(maxAnisotropy: number): THREE.CanvasTe
     ctx.fillRect(14, offset, 52, 24);
     ctx.fillRect(446, offset, 52, 24);
   }
+
+  // Subtle stop-line bars ahead of crosswalks
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+  ctx.fillRect(72, 2, 168, 5);
+  ctx.fillRect(272, 505, 168, 5);
+  ctx.fillRect(2, 272, 5, 168);
+  ctx.fillRect(505, 72, 5, 168);
 
   return configureColorTexture(canvas, maxAnisotropy, 1, 1);
 }
@@ -1612,17 +1725,35 @@ export function createFoliageTexture(maxAnisotropy: number): THREE.CanvasTexture
 }
 
 export function createBridgeDeckTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const res = maxAnisotropy >= 8 ? 512 : 256;
+  const sc = res / 256;
   const canvas = createProceduralCanvas();
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = res;
+  canvas.height = res;
   const ctx = getProcedural2DContext(canvas);
+  ctx.scale(sc, sc);
 
-  ctx.fillStyle = '#2d3440';
+  ctx.fillStyle = '#2b323f';
   ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2500; i++) {
-    const v = 36 + Math.floor(Math.random() * 24);
+
+  // Subtle bridge tire wear lanes
+  [36, 82, 148, 194].forEach((tx) => {
+    const grad = ctx.createLinearGradient(tx, 0, tx + 24, 0);
+    grad.addColorStop(0, 'rgba(12, 16, 22, 0)');
+    grad.addColorStop(0.3, 'rgba(12, 16, 22, 0.34)');
+    grad.addColorStop(0.7, 'rgba(12, 16, 22, 0.34)');
+    grad.addColorStop(1, 'rgba(12, 16, 22, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, 0, 24, 256);
+  });
+
+  const grains = maxAnisotropy >= 8 ? 3600 : 2200;
+  for (let i = 0; i < grains; i++) {
+    const x = (hash2D(i * 1.19, 8.3) * 256) | 0;
+    const y = (hash2D(4.7, i * 1.63) * 256) | 0;
+    const v = 32 + Math.floor(hash2D(x, y) * 28);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    ctx.fillRect(x, y, 1.5, 1.5);
   }
   ctx.fillStyle = '#e2e8f0';
   ctx.fillRect(10, 0, 7, 256);
@@ -1630,8 +1761,13 @@ export function createBridgeDeckTexture(maxAnisotropy: number): THREE.CanvasText
   ctx.fillStyle = '#facc15';
   ctx.fillRect(123, 0, 4, 256);
   ctx.fillRect(129, 0, 4, 256);
-  ctx.fillStyle = 'rgba(15,23,42,0.45)';
-  ctx.fillRect(0, 124, 256, 6);
+
+  // Steel finger-plate expansion joint across deck
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 123, 256, 8);
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+  ctx.fillRect(0, 125, 256, 2);
+
   return configureColorTexture(canvas, maxAnisotropy, 1, 6);
 }
 
@@ -1812,121 +1948,153 @@ export function createHumanFaceTexture(
   maxAnisotropy = 4
 ): THREE.CanvasTexture {
   const canvas = createProceduralCanvas();
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = getProcedural2DContext(canvas);
 
   ctx.fillStyle = skinHex;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Forehead highlight & soft jawline contour shading
-  const foreheadGlow = ctx.createRadialGradient(128, 92, 6, 128, 92, 48);
-  foreheadGlow.addColorStop(0, 'rgba(255, 244, 232, 0.24)');
-  foreheadGlow.addColorStop(1, 'rgba(255, 244, 232, 0)');
+  // Subtle deterministic skin micro-tone variation so skin doesn't read as flat plastic
+  for (let i = 0; i < 650; i++) {
+    const px = hash2D(i, 11) * 512;
+    const py = hash2D(i, 29) * 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 240, 226, 0.035)' : 'rgba(110, 62, 42, 0.03)';
+    ctx.fillRect(px, py, 3, 3);
+  }
+
+  // Forehead highlight & soft jawline/temple contour shading
+  const foreheadGlow = ctx.createRadialGradient(256, 182, 12, 256, 182, 98);
+  foreheadGlow.addColorStop(0, 'rgba(255, 246, 234, 0.28)');
+  foreheadGlow.addColorStop(1, 'rgba(255, 246, 234, 0)');
   ctx.fillStyle = foreheadGlow;
-  ctx.fillRect(72, 48, 112, 84);
+  ctx.fillRect(140, 92, 232, 172);
 
-  // Subtle subsurface warmth across cheeks & nose (u=0.5 -> x=128)
-  const cheekGradL = ctx.createRadialGradient(98, 134, 4, 98, 134, 30);
-  cheekGradL.addColorStop(0, 'rgba(222, 118, 98, 0.3)');
-  cheekGradL.addColorStop(1, 'rgba(222, 118, 98, 0)');
+  const chinGlow = ctx.createRadialGradient(256, 338, 6, 256, 338, 34);
+  chinGlow.addColorStop(0, 'rgba(255, 240, 226, 0.18)');
+  chinGlow.addColorStop(1, 'rgba(255, 240, 226, 0)');
+  ctx.fillStyle = chinGlow;
+  ctx.fillRect(216, 300, 80, 74);
+
+  // Subtle subsurface warmth across cheeks & nose (u=0.5 -> x=256)
+  const cheekGradL = ctx.createRadialGradient(196, 268, 8, 196, 268, 62);
+  cheekGradL.addColorStop(0, 'rgba(222, 116, 94, 0.30)');
+  cheekGradL.addColorStop(1, 'rgba(222, 116, 94, 0)');
   ctx.fillStyle = cheekGradL;
-  ctx.fillRect(60, 100, 76, 68);
+  ctx.fillRect(120, 200, 152, 136);
 
-  const cheekGradR = ctx.createRadialGradient(158, 134, 4, 158, 134, 30);
-  cheekGradR.addColorStop(0, 'rgba(222, 118, 98, 0.3)');
-  cheekGradR.addColorStop(1, 'rgba(222, 118, 98, 0)');
+  const cheekGradR = ctx.createRadialGradient(316, 268, 8, 316, 268, 62);
+  cheekGradR.addColorStop(0, 'rgba(222, 116, 94, 0.30)');
+  cheekGradR.addColorStop(1, 'rgba(222, 116, 94, 0)');
   ctx.fillStyle = cheekGradR;
-  ctx.fillRect(120, 100, 76, 68);
+  ctx.fillRect(240, 200, 152, 136);
 
-  // Brow & eyelid crease shading
+  // Brow & orbital eye socket shading
   ctx.fillStyle = 'rgba(84, 48, 34, 0.16)';
   ctx.beginPath();
-  ctx.ellipse(106, 115, 13, 7, 0, 0, Math.PI * 2);
-  ctx.ellipse(150, 115, 13, 7, 0, 0, Math.PI * 2);
+  ctx.ellipse(212, 230, 28, 15, 0, 0, Math.PI * 2);
+  ctx.ellipse(300, 230, 28, 15, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp realistic eyes: sclera, warm brown iris gradient, upper lash line, pupil & dual catchlights
-  [106, 150].forEach((ex) => {
+  // Crisp realistic eyes: sclera, warm hazel-brown iris with limbal ring, upper eyelid crease, pupil & dual catchlights
+  [212, 300].forEach((ex) => {
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
-    ctx.ellipse(ex, 116, 9.5, 5.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(ex, 232, 19, 10.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const irisGrad = ctx.createRadialGradient(ex, 116, 1.2, ex, 116, 4.6);
+    // Soft upper sclera shadow cast by eyelid
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(ex, 227, 18, 4.5, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    const irisGrad = ctx.createRadialGradient(ex, 232, 2.2, ex, 232, 9.2);
     irisGrad.addColorStop(0, '#1c0f08');
-    irisGrad.addColorStop(0.65, '#3b2213');
-    irisGrad.addColorStop(1, '#1a0d07');
+    irisGrad.addColorStop(0.62, '#4a2b18');
+    irisGrad.addColorStop(0.88, '#29150b');
+    irisGrad.addColorStop(1, '#140a05');
     ctx.fillStyle = irisGrad;
     ctx.beginPath();
-    ctx.arc(ex, 116, 4.5, 0, Math.PI * 2);
+    ctx.arc(ex, 232, 9.0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#09090b';
     ctx.beginPath();
-    ctx.arc(ex, 116, 2.2, 0, Math.PI * 2);
+    ctx.arc(ex, 232, 4.3, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(ex + 1.5, 114.3, 1.2, 0, Math.PI * 2);
-    ctx.arc(ex - 1.3, 117.4, 0.6, 0, Math.PI * 2);
+    ctx.arc(ex + 3.0, 228.6, 2.3, 0, Math.PI * 2);
+    ctx.arc(ex - 2.6, 234.8, 1.1, 0, Math.PI * 2);
     ctx.fill();
 
-    // Upper eyelash arc
+    // Upper eyelash arc & subtle lower lid line
     ctx.strokeStyle = '#181412';
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.ellipse(ex, 116, 9.6, 5.2, 0, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.ellipse(ex, 232, 19.2, 10.4, 0, Math.PI * 1.07, Math.PI * 1.93);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(84, 48, 34, 0.25)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(ex, 224, 17, 6.2, 0, Math.PI * 1.15, Math.PI * 1.85);
     ctx.stroke();
   });
 
-  // Eyebrows
+  // Tapered natural eyebrows
   ctx.strokeStyle = options.eyebrows ?? '#1a1412';
-  ctx.lineWidth = 3.8;
+  ctx.lineWidth = 7.2;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(94, 105);
-  ctx.quadraticCurveTo(106, 100, 117, 104);
-  ctx.moveTo(139, 104);
-  ctx.quadraticCurveTo(150, 100, 162, 105);
+  ctx.moveTo(188, 210);
+  ctx.quadraticCurveTo(212, 200, 234, 208);
+  ctx.moveTo(278, 208);
+  ctx.quadraticCurveTo(300, 200, 324, 210);
   ctx.stroke();
 
-  // Nose bridge highlight & nostril shadow
-  ctx.fillStyle = 'rgba(255, 240, 224, 0.25)';
+  // Nose bridge highlight, tip & nostril contour
+  ctx.fillStyle = 'rgba(255, 240, 224, 0.28)';
   ctx.beginPath();
-  ctx.ellipse(128, 126, 3.0, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, 252, 6.0, 20, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = 'rgba(90, 46, 32, 0.34)';
   ctx.beginPath();
-  ctx.arc(124, 138, 2.2, 0, Math.PI * 2);
-  ctx.arc(132, 138, 2.2, 0, Math.PI * 2);
+  ctx.arc(248, 276, 4.4, 0, Math.PI * 2);
+  ctx.arc(264, 276, 4.4, 0, Math.PI * 2);
   ctx.fill();
 
-  // Natural contoured lips with subtle shine
+  // Philtrum shadow
+  ctx.fillStyle = 'rgba(96, 52, 38, 0.16)';
+  ctx.fillRect(253, 282, 6, 12);
+
+  // Natural contoured lips with cupid's bow & lower lip highlight
   ctx.fillStyle = options.lipstick ? '#be4b5a' : '#ba6e62';
   ctx.beginPath();
-  ctx.ellipse(128, 152, 11.2, 3.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, 304, 22.4, 7.6, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255, 232, 236, 0.28)';
+  ctx.fillStyle = 'rgba(255, 232, 236, 0.32)';
   ctx.beginPath();
-  ctx.ellipse(128, 153.2, 6.2, 1.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, 306.6, 12.4, 2.6, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(84, 34, 28, 0.45)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(84, 34, 28, 0.48)';
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.moveTo(118, 152);
-  ctx.quadraticCurveTo(128, 154, 138, 152);
+  ctx.moveTo(236, 304);
+  ctx.quadraticCurveTo(248, 301, 256, 304);
+  ctx.quadraticCurveTo(264, 301, 276, 304);
   ctx.stroke();
 
   // Jaw stubble for rugged male look
   if (options.stubble) {
-    ctx.fillStyle = 'rgba(28, 25, 23, 0.16)';
-    for (let i = 0; i < 160; i++) {
-      const sx = 96 + ((i * 37) % 64);
-      const sy = 148 + ((i * 53) % 36);
-      if (Math.hypot(sx - 128, sy - 152) < 9) continue;
-      ctx.fillRect(sx, sy, 1.5, 1.5);
+    ctx.fillStyle = 'rgba(28, 25, 23, 0.17)';
+    for (let i = 0; i < 360; i++) {
+      const sx = 186 + hash2D(i, 71) * 140;
+      const sy = 294 + hash2D(i, 97) * 76;
+      if (Math.hypot(sx - 256, sy - 304) < 20) continue;
+      ctx.fillRect(sx, sy, 2.2, 2.2);
     }
   }
 
@@ -1949,87 +2117,154 @@ export function createClothingTexture(
   maxAnisotropy = 4
 ): THREE.CanvasTexture {
   const canvas = createProceduralCanvas();
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = getProcedural2DContext(canvas);
 
   ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
 
   // Fine cloth weave texture
-  for (let y = 0; y < 256; y += 3) {
-    ctx.fillStyle = y % 6 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
-    ctx.fillRect(0, y, 256, 1.5);
+  for (let y = 0; y < 512; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
+    ctx.fillRect(0, y, 512, 2);
   }
-  for (let x = 0; x < 256; x += 4) {
-    ctx.fillStyle = 'rgba(0,0,0,0.035)';
-    ctx.fillRect(x, 0, 1.5, 256);
+  for (let x = 0; x < 512; x += 6) {
+    ctx.fillStyle = 'rgba(0,0,0,0.032)';
+    ctx.fillRect(x, 0, 2, 512);
   }
 
+  // Subtle torso waist & shoulder ambient shading
+  const shadeGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  shadeGrad.addColorStop(0, 'rgba(0,0,0,0.12)');
+  shadeGrad.addColorStop(0.35, 'rgba(255,255,255,0.06)');
+  shadeGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
+  ctx.fillStyle = shadeGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
   if (pattern === 'hawaiian') {
-    const leafColors = ['#fbbf24', '#38bdf8', '#f97316', '#ecfdf5'];
-    for (let i = 0; i < 24; i++) {
-      const px = (i * 59) % 240 + 8;
-      const py = (i * 83) % 240 + 8;
+    const leafColors = ['#fbbf24', '#38bdf8', '#f97316', '#ecfdf5', '#34d399'];
+    for (let i = 0; i < 36; i++) {
+      const px = 20 + hash2D(i, 13) * 472;
+      const py = 20 + hash2D(i, 37) * 472;
+      const ang = hash2D(i, 59) * Math.PI * 2;
       ctx.fillStyle = leafColors[i % leafColors.length];
-      ctx.globalAlpha = 0.68;
+      ctx.globalAlpha = 0.72;
+      for (let p = 0; p < 4; p++) {
+        ctx.beginPath();
+        ctx.ellipse(
+          px + Math.cos(ang + p * 0.7) * 9,
+          py + Math.sin(ang + p * 0.7) * 9,
+          16,
+          6.5,
+          ang + p * 0.7,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+      ctx.fillStyle = '#fef08a';
       ctx.beginPath();
-      ctx.ellipse(px, py, 12, 5, (i * 0.7) % Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(px + 6, py + 4, 10, 4, (i * 0.7 + 0.9) % Math.PI, 0, Math.PI * 2);
+      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    // Front button placket & buttons
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.fillRect(249, 0, 14, 512);
+    ctx.fillStyle = '#f8fafc';
+    for (let by = 90; by <= 450; by += 72) {
+      ctx.beginPath();
+      ctx.arc(256, by, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (pattern === 'jacket') {
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 88, 256, 12);
+    ctx.fillRect(0, 176, 512, 22);
     ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(0, 104, 256, 6);
-    ctx.fillStyle = 'rgba(15,23,42,0.45)';
-    ctx.fillRect(124, 0, 8, 256);
+    ctx.fillRect(0, 206, 512, 12);
+    // Tailored front seam & brushed metal zipper
+    ctx.fillStyle = 'rgba(15,23,42,0.52)';
+    ctx.fillRect(246, 0, 20, 512);
+    ctx.fillStyle = '#cbd5e1';
+    for (let zy = 12; zy < 504; zy += 12) {
+      ctx.fillRect(253, zy, 6, 5);
+    }
+    // Side chest pockets
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(140, 152, 64, 56);
+    ctx.strokeRect(308, 152, 64, 56);
   } else if (pattern === 'police') {
     ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(0, 118, 256, 8);
+    ctx.fillRect(0, 236, 512, 16);
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.72)';
+    ctx.fillRect(0, 256, 512, 5);
+    // Front button placket
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.35)';
+    ctx.fillRect(248, 0, 16, 512);
+    // Chest pockets & metallic Taiwan Police emblem
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(144, 148, 66, 72);
+    ctx.strokeRect(302, 148, 66, 72);
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(160, 74, 28, 14);
+    ctx.fillRect(308, 132, 54, 14);
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(177, 172, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   } else if (pattern === 'uniform_jhs') {
     // Classic Taiwanese Junior High school shirt with front placket, crest pocket & navy trim
     ctx.fillStyle = '#1e3a8a';
-    ctx.fillRect(0, 210, 256, 14);
-    ctx.fillRect(122, 0, 12, 256);
+    ctx.fillRect(0, 420, 512, 28);
+    ctx.fillRect(244, 0, 24, 512);
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(154, 78, 32, 34);
+    ctx.fillRect(308, 156, 64, 68);
     ctx.strokeStyle = '#1e3a8a';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(154, 78, 32, 34);
+    ctx.lineWidth = 5;
+    ctx.strokeRect(308, 156, 64, 68);
     ctx.fillStyle = '#dc2626';
-    ctx.fillRect(160, 86, 20, 6);
+    ctx.fillRect(320, 172, 40, 12);
   } else if (pattern === 'uniform_elem') {
     // Taiwanese Elementary school bright collar shirt with emblem pocket & yellow/sky stripe
     ctx.fillStyle = '#0284c7';
-    ctx.fillRect(0, 206, 256, 16);
+    ctx.fillRect(0, 412, 512, 32);
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(0, 224, 256, 6);
-    ctx.fillStyle = 'rgba(15,23,42,0.22)';
-    ctx.fillRect(125, 0, 6, 256);
+    ctx.fillRect(0, 448, 512, 12);
+    ctx.fillStyle = 'rgba(15,23,42,0.24)';
+    ctx.fillRect(250, 0, 12, 512);
     ctx.fillStyle = '#fef08a';
-    ctx.fillRect(152, 82, 28, 28);
+    ctx.fillRect(304, 164, 56, 56);
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(304, 164, 56, 56);
   } else if (pattern === 'pe_track') {
     // Taiwanese school PE tracksuit with sporty twin side/chest stripes
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 86, 256, 10);
+    ctx.fillRect(0, 172, 512, 20);
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(0, 100, 256, 6);
+    ctx.fillRect(0, 200, 512, 12);
+    ctx.fillStyle = 'rgba(15,23,42,0.28)';
+    ctx.fillRect(250, 0, 12, 512);
   } else if (pattern === 'denim') {
-    for (let i = 0; i < 256; i += 6) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-      ctx.lineWidth = 1;
+    for (let i = 0; i < 512; i += 8) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.065)';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(i, 0);
-      ctx.lineTo(i - 32, 256);
+      ctx.lineTo(i - 64, 512);
       ctx.stroke();
     }
+    // Subtle denim seam stitching
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+    ctx.setLineDash([8, 6]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 0, 476, 512);
+    ctx.setLineDash([]);
   }
 
   return configureColorTexture(canvas, maxAnisotropy, 1, 1);

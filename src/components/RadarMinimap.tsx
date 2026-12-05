@@ -580,36 +580,51 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     ctx.restore();
   }, [playerX, playerZ, playerYaw, camYaw, blips, size, navTarget]);
 
+  const hpPct = Math.max(0, Math.min(100, Math.round(health)));
+  const apPct = Math.max(0, Math.min(100, Math.round(armor)));
+
   return (
     <div className="relative flex flex-col items-center gap-1.5" style={{ width: size }}>
       <button
         type="button"
         onClick={onOpenMap}
         title={t('radar.title')}
-        className="pointer-events-auto relative rounded-full border-2 border-slate-300/65 hover:border-amber-400 bg-[#080d16] shadow-xl overflow-hidden cursor-pointer transition-colors"
+        className="pointer-events-auto relative rounded-full border-2 border-slate-200/55 hover:border-amber-400 bg-[#060b14] shadow-[0_10px_28px_rgba(2,6,23,0.72)] overflow-hidden cursor-pointer transition-colors"
         style={{ width: size, height: size }}
       >
         <canvas ref={canvasRef} style={{ width: size, height: size }} />
-        <div className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-black tracking-wider text-amber-300 bg-[#080c14]/90 border border-white/10 px-1.5 rounded">
+        <div className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-black tracking-wider text-amber-300 bg-[#060a12]/92 border border-white/15 px-1.5 rounded">
           N
         </div>
-        <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[8px] font-mono-num font-bold text-slate-300 bg-[#080c14]/85 px-1.5 rounded whitespace-nowrap">
+        <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[8px] font-mono-num font-bold text-slate-200 bg-[#060a12]/88 border border-white/10 px-1.5 rounded whitespace-nowrap">
           {t('radar.radiusTag')}
         </div>
       </button>
 
-      <div className="w-full grid grid-cols-2 gap-1.5 px-1">
-        <div className="h-2 bg-[#080d16] border border-white/15 rounded-xs overflow-hidden">
-          <div
-            className="h-full bg-emerald-500 transition-[width] duration-150"
-            style={{ width: `${Math.max(0, Math.min(100, health))}%` }}
-          />
+      <div className="w-full grid grid-cols-2 gap-1.5 px-0.5">
+        <div className="flex flex-col gap-0.5">
+          <div className="h-2 bg-[#060b14] border border-emerald-400/25 rounded-xs overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-[width] duration-150"
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[8px] font-mono-num tabular-nums leading-none text-emerald-300/90 px-0.5">
+            <span>HP</span>
+            <span>{hpPct}</span>
+          </div>
         </div>
-        <div className="h-2 bg-[#080d16] border border-white/15 rounded-xs overflow-hidden">
-          <div
-            className="h-full bg-sky-400 transition-[width] duration-150"
-            style={{ width: `${Math.max(0, Math.min(100, armor))}%` }}
-          />
+        <div className="flex flex-col gap-0.5">
+          <div className="h-2 bg-[#060b14] border border-sky-400/25 rounded-xs overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-[width] duration-150"
+              style={{ width: `${apPct}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[8px] font-mono-num tabular-nums leading-none text-sky-300/90 px-0.5">
+            <span>AP</span>
+            <span>{apPct}</span>
+          </div>
         </div>
       </div>
     </div>

@@ -139,6 +139,10 @@ const INITIAL_HUD: HudSnapshot = {
   tireGrip: 1,
   surfaceType: 'asphalt',
   tireSlipIntensity: 0,
+  counterSteerActive: false,
+  counterSteerIntensity: 0,
+  counterSteerCompensation: 0,
+  driftAngleDeg: 0,
   renderScale: 1,
   cameraMode: 'chase',
   protagonist: 'ahhai',
@@ -743,20 +747,20 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
         <div
           aria-hidden="true"
           className="fixed inset-0 z-[5] pointer-events-none budai-rain-overlay transition-opacity duration-300"
-          style={{ opacity: Math.min(0.85, hud.rainScreenIntensity * 0.9) }}
+          style={{ opacity: Math.min(0.36, hud.rainScreenIntensity * 0.4) }}
         />
       )}
 
-      {hud.phase === 'playing' && hud.inVehicle && hud.tireSlipIntensity > 0.14 && (
+      {hud.phase === 'playing' && hud.inVehicle && hud.tireSlipIntensity > 0.22 && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-[6] pointer-events-none transition-opacity duration-150"
           style={{
-            opacity: Math.min(0.92, hud.tireSlipIntensity),
+            opacity: Math.min(0.6, hud.tireSlipIntensity * 0.65),
             background:
               hud.surfaceType === 'sand'
-                ? `radial-gradient(circle at center, transparent 52%, rgba(217, 159, 76, ${(hud.tireSlipIntensity * 0.28).toFixed(2)}) 100%)`
-                : `radial-gradient(circle at center, transparent 52%, rgba(56, 189, 248, ${(hud.tireSlipIntensity * 0.25).toFixed(2)}) 100%)`,
+                ? `radial-gradient(circle at center, transparent 64%, rgba(217, 159, 76, ${(hud.tireSlipIntensity * 0.15).toFixed(2)}) 100%)`
+                : `radial-gradient(circle at center, transparent 64%, rgba(56, 189, 248, ${(hud.tireSlipIntensity * 0.14).toFixed(2)}) 100%)`,
           }}
         />
       )}

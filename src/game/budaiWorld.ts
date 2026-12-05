@@ -1063,6 +1063,82 @@ export function buildBudaiWorld(
   const asphaltRoughTex = track(createAsphaltRoughnessTexture(maxAnisotropy));
   const interTex = track(createIntersectionTexture(maxAnisotropy));
 
+  const roadWetnessUniform = { value: 0 };
+  const attachRoadPuddleShader = (mat: THREE.MeshPhysicalMaterial) => {
+    mat.userData.uRoadWetness = roadWetnessUniform;
+    mat.customProgramCacheKey = () => 'budai_wet_road_puddle_v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRoadWetness = roadWetnessUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vBudaiWorldPos;'
+        )
+        .replace(
+          '#include <project_vertex>',
+          `vec4 mvPosition = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  mvPosition = batchingMatrix * mvPosition;
+#endif
+#ifdef USE_INSTANCING
+  mvPosition = instanceMatrix * mvPosition;
+#endif
+vBudaiWorldPos = ( modelMatrix * mvPosition ).xyz;
+mvPosition = modelViewMatrix * mvPosition;
+gl_Position = projectionMatrix * mvPosition;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vBudaiWorldPos;
+uniform float uRoadWetness;
+float budaiRoadHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+float budaiRoadNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(budaiRoadHash(i), budaiRoadHash(i + vec2(1.0, 0.0)), u.x),
+    mix(budaiRoadHash(i + vec2(0.0, 1.0)), budaiRoadHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+float budaiPuddleMask = 0.0;
+if (uRoadWetness > 0.01) {
+  float macroPuddle = budaiRoadNoise(vBudaiWorldPos.xz * 0.062);
+  float detailPuddle = budaiRoadNoise(vBudaiWorldPos.xz * 0.23 + vec2(17.3, 9.1));
+  float nPuddle = macroPuddle * 0.72 + detailPuddle * 0.28;
+  float threshold = mix(0.84, 0.44, clamp(uRoadWetness, 0.0, 1.0));
+  budaiPuddleMask = smoothstep(threshold - 0.09, threshold + 0.08, nPuddle) * clamp(uRoadWetness * 1.15, 0.0, 1.0);
+  float dampMask = clamp(uRoadWetness * 0.85, 0.0, 1.0);
+  roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.62, dampMask);
+  roughnessFactor = mix(roughnessFactor, 0.045, budaiPuddleMask);
+  diffuseColor.rgb *= mix(1.0, 0.78, dampMask * 0.55);
+  diffuseColor.rgb *= mix(1.0, 0.68, budaiPuddleMask * 0.85);
+}`
+        )
+        .replace(
+          '#include <normal_fragment_begin>',
+          `#include <normal_fragment_begin>
+vec3 budaiGeomNormal = normal;`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+if (budaiPuddleMask > 0.01) {
+  normal = normalize(mix(normal, budaiGeomNormal, budaiPuddleMask * 0.88));
+}`
+        );
+    };
+  };
+
   const interMat = track(
     new THREE.MeshPhysicalMaterial({
       map: interTex,
@@ -1079,6 +1155,7 @@ export function buildBudaiWorld(
       polygonOffsetUnits: -2,
     })
   );
+  attachRoadPuddleShader(interMat);
   const sharedRoadMat = track(
     new THREE.MeshPhysicalMaterial({
       map: asphaltTex,
@@ -1095,6 +1172,7 @@ export function buildBudaiWorld(
       polygonOffsetUnits: -1,
     })
   );
+  attachRoadPuddleShader(sharedRoadMat);
   const road4LaneMat = track(
     new THREE.MeshPhysicalMaterial({
       map: road4LaneTex,
@@ -1111,6 +1189,7 @@ export function buildBudaiWorld(
       polygonOffsetUnits: -1,
     })
   );
+  attachRoadPuddleShader(road4LaneMat);
   const rampLaneMat = track(
     new THREE.MeshPhysicalMaterial({
       map: rampLaneTex,
@@ -1127,6 +1206,7 @@ export function buildBudaiWorld(
       polygonOffsetUnits: -1,
     })
   );
+  attachRoadPuddleShader(rampLaneMat);
   const narrowAlleyMat = track(
     new THREE.MeshPhysicalMaterial({
       map: narrowAlleyTex,
@@ -1143,6 +1223,7 @@ export function buildBudaiWorld(
       polygonOffsetUnits: -1,
     })
   );
+  attachRoadPuddleShader(narrowAlleyMat);
 
   const makeUvScaledPlane = (w: number, len: number, repY: number, isTracked = true) => {
     const rawGeo = new THREE.PlaneGeometry(w, len);
@@ -2840,6 +2921,7 @@ export function buildBudaiWorld(
       map: bridgeDeckTex,
       normalMap: asphaltNormalTex,
       normalScale: new THREE.Vector2(0.32, 0.32),
+      roughnessMap: asphaltRoughTex,
       roughness: 0.85,
       metalness: 0.05,
       clearcoat: 0,
@@ -2847,6 +2929,7 @@ export function buildBudaiWorld(
       envMapIntensity: 0.25,
     })
   );
+  attachRoadPuddleShader(bridgeDeckMat);
   const bridgeArchMat = track(
     new THREE.MeshStandardMaterial({
       map: steelRedTex,
@@ -2958,6 +3041,7 @@ export function buildBudaiWorld(
       map: hwyTex,
       normalMap: asphaltNormalTex,
       normalScale: new THREE.Vector2(0.24, 0.24),
+      roughnessMap: asphaltRoughTex,
       roughness: 0.86,
       metalness: 0.0,
       clearcoat: 0,
@@ -2968,6 +3052,7 @@ export function buildBudaiWorld(
       polygonOffsetUnits: -1,
     })
   );
+  attachRoadPuddleShader(hwyRoadMat);
 
   const hwy61Deck = new THREE.Mesh(track(new THREE.BoxGeometry(30, 1.35, hwyLen)), hwy61DeckMat);
   hwy61Deck.position.set(HWY61_X, 10.82, hwyMidZ);

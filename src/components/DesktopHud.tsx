@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { RepeatableJobId, WEAPON_CATALOG } from '../game/gtaSystems';
 import { HudSnapshot, PlayerToolId, WeaponId, WeatherState } from '../types/game';
+import { DrivingAssistBar } from './DrivingAssistBar';
 import { RadarMinimap } from './RadarMinimap';
 import { VehicleDashboardGauge } from './VehicleDashboardGauge';
 
@@ -223,54 +224,56 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
       {/* Top Row: District + Story/Mission Tracker (Left) + Wanted/Cash/Controls (Right) */}
       <div className="flex items-start justify-between gap-4">
         {/* Top-Left: District, Storyline & Side Mission Status */}
-        <div className="flex flex-col gap-2.5 max-w-sm">
+        <div className="flex flex-col gap-2 max-w-sm">
           <motion.div
             initial={{ opacity: 0, x: -16 }}
             animate={{ opacity: 1, x: 0 }}
             transition={hudSpring}
-            className="bg-[#070b13]/95 border border-white/14 shadow-xl px-4 py-2.5 rounded-xl"
+            className="bg-[#060a12]/92 border border-white/14 border-l-2 border-l-amber-400 shadow-[0_12px_30px_rgba(2,6,23,0.68)] px-4 py-2.5 rounded-xl"
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-[11px] text-amber-400 font-bold tracking-wider">
+            <div className="flex items-center justify-between gap-3 text-[11px] font-mono-num tabular-nums">
+              <span className="text-amber-300 font-bold tracking-wider truncate">
                 {t('hud.worldTag')}
-              </div>
-              <span className="text-[11px] font-bold text-rose-300">
-                {heroLabel}
+              </span>
+              <span className="text-rose-300 font-bold shrink-0">
+                {heroLabel} · {`${String(Math.floor(hud.worldHour)).padStart(2, '0')}:${String(
+                  Math.floor((hud.worldHour % 1) * 60)
+                ).padStart(2, '0')}`}
               </span>
             </div>
-            <div className="text-lg font-black text-white tracking-tight mt-0.5">
+            <div className="text-lg font-black text-white tracking-tight mt-0.5 font-display">
               {hud.district}
             </div>
             <div className="text-xs text-slate-300 mt-1 flex items-center gap-2 flex-wrap font-mono-num tabular-nums">
               {hud.packagesFound > 0 && (
                 <>
                   <span>{t('hud.packages')} {hud.packagesFound}/{hud.packagesTotal}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
                 </>
               )}
               {(hud.saltBags > 0 || hud.saltDryingActive) && (
                 <>
                   <span className="text-amber-200">{t('hud.salt')} {hud.saltBags} {t('hud.bags')}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
                 </>
               )}
               {(hud.salvageFound > 0 || hud.vehicleKind === 'boat') && (
                 <>
                   <span className="text-sky-300">{t('hud.salvage')} {hud.salvageFound}/{hud.salvageTotal}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
                 </>
               )}
               {hud.speedTrapsCleared > 0 && (
                 <>
                   <span className="text-amber-300">{t('hud.speedTraps')} {hud.speedTrapsCleared}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
                 </>
               )}
               <span className="text-sky-300">{t('hud.equipped')}: {toolLabelMap[hud.activeTool]}</span>
             </div>
             {hud.gpsTarget && (
-              <div className="text-[11px] text-sky-400 mt-0.5 truncate">
-                {t('hud.gpsTarget')}: {hud.gpsTarget.name}
+              <div className="text-[11px] text-sky-400 mt-1 truncate font-mono-num">
+                {t('hud.gpsTarget')}: {hud.gpsTarget.name} · {navCardinal} {navDistM}m
               </div>
             )}
           </motion.div>
@@ -383,143 +386,128 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
           </AnimatePresence>
         </div>
 
-        {/* Top-Right: GTA Wanted Stars, Live Police Threat, and Quick Actions */}
+        {/* Top-Right: Streamlined Command Dock + Unified Cash/Wanted Strip */}
         <div className="flex flex-col items-end gap-2">
-          <div className="flex items-center gap-2">
-            <div
-              className={`flex items-center gap-1 bg-[#070b13]/94 border px-3 py-1.5 rounded-lg ${
-                hud.wantedLevel > 0 ? 'border-rose-400/50' : 'border-white/14'
+          <div className="pointer-events-auto relative flex items-center justify-end gap-1.5 flex-wrap">
+            <button
+              data-save-btn="true"
+              onClick={onQuickSave}
+              title={t('hud.saveF5')}
+              className="h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border border-emerald-400/45 text-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{hud.cloudSyncing ? t('hud.syncing') : t('hud.saveF5')}</span>
+            </button>
+
+            <button
+              data-workshop-btn="true"
+              onClick={onOpenWorkshop}
+              title={t('hud.workshopB')}
+              className="h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border border-amber-400/45 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Wrench className="w-3.5 h-3.5 text-amber-400" />
+              <span>{t('hud.workshopB')}</span>
+            </button>
+
+            <button
+              data-aaa-btn="true"
+              onClick={onOpenAaaShowcase}
+              title={t('hud.aaaU')}
+              className="h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border border-cyan-400/45 text-cyan-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Box className="w-3.5 h-3.5 text-cyan-400" />
+              <span>{t('hud.aaaU')}</span>
+            </button>
+
+            <button
+              data-camera-btn="true"
+              onClick={onCycleCamera}
+              title={t('hud.cameraC')}
+              className={`h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                hud.cameraMode === 'cockpit'
+                  ? 'border-sky-400/60 text-sky-200'
+                  : 'border-white/15 text-slate-200'
               }`}
             >
-              {[1, 2, 3, 4, 5].map((s) => (
-                <Star
-                  key={s}
-                  className={`w-4 h-4 ${
-                    s <= hud.wantedLevel
-                      ? 'fill-amber-400 text-amber-400'
-                      : 'text-slate-600'
-                  }`}
-                />
-              ))}
-            </div>
+              <Camera className="w-3.5 h-3.5 text-sky-400" />
+              <span>
+                {hud.cameraMode === 'cockpit'
+                  ? hud.inVehicle
+                    ? t('hud.cockpitC')
+                    : t('hud.firstPersonC')
+                  : t('hud.cameraC')}
+              </span>
+            </button>
 
-            <div className="pointer-events-auto flex items-center justify-end gap-1.5 flex-wrap">
-              <button
-                data-save-btn="true"
-                onClick={onQuickSave}
-                title={t('hud.saveF5')}
-                className="h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border border-emerald-400/45 text-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Save className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{hud.cloudSyncing ? t('hud.syncing') : t('hud.saveF5')}</span>
-              </button>
-
-              <button
-                data-workshop-btn="true"
-                onClick={onOpenWorkshop}
-                title={t('hud.workshopB')}
-                className="h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border border-amber-400/45 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Wrench className="w-3.5 h-3.5 text-amber-400" />
-                <span>{t('hud.workshopB')}</span>
-              </button>
-
-              <button
-                data-aaa-btn="true"
-                onClick={onOpenAaaShowcase}
-                title={t('hud.aaaU')}
-                className="h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border border-cyan-400/45 text-cyan-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Box className="w-3.5 h-3.5 text-cyan-400" />
-                <span>{t('hud.aaaU')}</span>
-              </button>
-
-              <button
-                data-camera-btn="true"
-                onClick={onCycleCamera}
-                title={t('hud.cameraC')}
-                className={`h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                  hud.cameraMode === 'cockpit'
-                    ? 'border-sky-400/60 text-sky-200'
+            <button
+              data-weather-btn="true"
+              onClick={onCycleWeather}
+              title={weatherLocalized}
+              className={`h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                hud.weather === 'thunderstorm'
+                  ? 'border-sky-400/60 text-sky-200'
+                  : hud.weather === 'haze'
+                    ? 'border-amber-300/45 text-amber-100'
                     : 'border-white/15 text-slate-200'
+              }`}
+            >
+              <WeatherIcon className="w-3.5 h-3.5 text-sky-400" />
+              <span>
+                {hud.weatherTransitioning && hud.weatherNextLabel
+                  ? `${weatherLocalized} → ${hud.weatherNextLabel}`
+                  : weatherLocalized}
+              </span>
+              <span
+                className={`text-[10px] font-mono-num tabular-nums border-l border-white/15 pl-1.5 ${
+                  hud.tireSlipIntensity >= 0.2
+                    ? 'text-sky-300 font-bold'
+                    : hud.surfaceType === 'sand'
+                      ? 'text-amber-300'
+                      : hud.surfaceType === 'gravel'
+                        ? 'text-stone-300'
+                        : 'text-slate-400'
                 }`}
               >
-                <Camera className="w-3.5 h-3.5 text-sky-400" />
-                <span>
-                  {hud.cameraMode === 'cockpit'
-                    ? hud.inVehicle
-                      ? t('hud.cockpitC')
-                      : t('hud.firstPersonC')
-                    : t('hud.cameraC')}
-                </span>
-              </button>
+                {formatSurface(hud.surfaceType)} · {t('gauge.grip')} {Math.round(hud.tireGrip * 100)}%
+              </span>
+            </button>
 
-              <button
-                data-weather-btn="true"
-                onClick={onCycleWeather}
-                title={weatherLocalized}
-                className={`h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                  hud.weather === 'thunderstorm'
-                    ? 'border-sky-400/60 text-sky-200'
-                    : hud.weather === 'haze'
-                      ? 'border-amber-300/45 text-amber-100'
-                      : 'border-white/15 text-slate-200'
-                }`}
-              >
-                <WeatherIcon className="w-3.5 h-3.5 text-sky-400" />
-                <span>
-                  {hud.weatherTransitioning && hud.weatherNextLabel
-                    ? `${weatherLocalized} → ${hud.weatherNextLabel}`
-                    : weatherLocalized}
-                </span>
-                <span
-                  className={`text-[10px] font-mono-num tabular-nums border-l border-white/15 pl-1.5 ${
-                    hud.tireSlipIntensity >= 0.2
-                      ? 'text-rose-300 font-bold'
-                      : hud.surfaceType === 'sand'
-                        ? 'text-amber-300'
-                        : hud.surfaceType === 'gravel'
-                          ? 'text-stone-300'
-                          : 'text-slate-400'
-                  }`}
+            <button
+              data-mp-btn="true"
+              onClick={onOpenMultiplayer}
+              title={t('hud.mpLobbyL')}
+              className={`h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                hud.mpConnected
+                  ? 'border-emerald-400/55 text-emerald-200'
+                  : 'border-white/15 text-slate-200'
+              }`}
+            >
+              {hud.mpConnected ? (
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span>
+                {hud.mpConnected
+                  ? `${t('hud.mpJoined')} ${hud.mpRoom} (${hud.mpPlayers.length + 1})`
+                  : t('hud.mpLobbyL')}
+              </span>
+            </button>
+
+            {hud.gtaFlags.missions && !hud.mission.active && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickOpen(false);
+                    setJobsOpen((v) => !v);
+                  }}
+                  className="h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border border-amber-400/50 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  {formatSurface(hud.surfaceType)} · {t('gauge.grip')} {Math.round(hud.tireGrip * 100)}%
-                </span>
-              </button>
-
-              <button
-                data-mp-btn="true"
-                onClick={onOpenMultiplayer}
-                title={t('hud.mpLobbyL')}
-                className={`h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                  hud.mpConnected
-                    ? 'border-emerald-400/55 text-emerald-200'
-                    : 'border-white/15 text-slate-200'
-                }`}
-              >
-                {hud.mpConnected ? (
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-                )}
-                <span>
-                  {hud.mpConnected
-                    ? `${t('hud.mpJoined')} ${hud.mpRoom} (${hud.mpPlayers.length + 1})`
-                    : t('hud.mpLobbyL')}
-                </span>
-              </button>
-
-              {hud.gtaFlags.missions && !hud.mission.active && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setJobsOpen((v) => !v)}
-                    className="h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border border-amber-400/50 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    <ClipboardList className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t('hud.jobsBtn')}</span>
-                  </button>
-                  <AnimatePresence>
+                  <ClipboardList className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{t('hud.jobsBtn')}</span>
+                </button>
+                <AnimatePresence>
                   {jobsOpen && (
                     <motion.div
                       key="desktop-jobs-menu"
@@ -527,7 +515,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -8, scale: 0.96 }}
                       transition={hudSpring}
-                      className="absolute right-0 top-11 z-30 w-64 rounded-xl bg-[#070b13]/98 border border-white/15 shadow-2xl p-2 space-y-1"
+                      className="absolute right-0 top-12 z-30 w-64 rounded-xl bg-[#060a12]/98 border border-white/15 shadow-2xl p-2 space-y-1"
                     >
                       <button
                         type="button"
@@ -535,7 +523,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('delivery_loop');
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-amber-300">{t('hud.job.delivery')}</div>
                         <div className="text-[10px] text-slate-400">{t('hud.job.deliveryDesc')}</div>
@@ -546,7 +534,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('taxi_fare');
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-sky-300">{t('hud.job.taxi')}</div>
                         <div className="text-[10px] text-slate-400">{t('hud.job.taxiDesc')}</div>
@@ -557,7 +545,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('freight_haul');
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-emerald-300">{t('hud.job.freight')}</div>
                         <div className="text-[10px] text-slate-400">{t('hud.job.freightDesc')}</div>
@@ -571,7 +559,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('dongshi_heist');
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-rose-300">{t('hud.job.dongshi')}</div>
                         <div className="text-[10px] text-slate-400">{t('hud.job.dongshiDesc')}</div>
@@ -582,7 +570,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('thsr_intercept');
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-violet-300">{t('hud.job.thsr')}</div>
                         <div className="text-[10px] text-slate-400">{t('hud.job.thsrDesc')}</div>
@@ -593,189 +581,199 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('alishan_convoy');
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-amber-200">{t('hud.job.alishan')}</div>
                         <div className="text-[10px] text-slate-400">{t('hud.job.alishanDesc')}</div>
                       </button>
                     </motion.div>
                   )}
-                  </AnimatePresence>
-                </div>
-              )}
+                </AnimatePresence>
+              </div>
+            )}
 
-              <button
-                onClick={() => setQuickOpen((v) => !v)}
-                className="h-9 px-2.5 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border border-white/15 text-slate-200 text-xs flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                {quickOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                <span>{t('hud.quickToggle')}</span>
-              </button>
-              <AnimatePresence>
+            <button
+              onClick={() => {
+                setJobsOpen(false);
+                setQuickOpen((v) => !v);
+              }}
+              className="h-10 px-3 rounded-lg bg-[#060a12]/94 hover:bg-slate-800 border border-white/16 text-slate-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              {quickOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>{t('hud.quickToggle')}</span>
+            </button>
+
+            <AnimatePresence>
               {quickOpen && (
                 <motion.div
                   key="desktop-quick-drawer"
-                  initial={{ opacity: 0, x: 20, scale: 0.96 }}
-                  animate={{ opacity: 1, x: 0, scale: 1 }}
-                  exit={{ opacity: 0, x: 16, scale: 0.96 }}
+                  initial={{ opacity: 0, y: -10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -8, scale: 0.96 }}
                   transition={hudSpring}
-                  className="flex items-center gap-1.5 flex-wrap justify-end max-w-[680px]"
+                  className="absolute right-0 top-12 z-30 w-[320px] rounded-xl bg-[#060a12]/97 border border-white/16 shadow-2xl p-2 grid grid-cols-2 gap-1.5"
                 >
                   <button
-                    onClick={onOpenMultiplayer}
-                    className={`h-9 px-3 rounded-lg bg-[#070b13]/95 hover:bg-slate-800 border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                      hud.mpConnected
-                        ? 'border-emerald-400/50 text-emerald-200'
-                        : 'border-amber-400/40 text-amber-200'
-                    }`}
+                    onClick={() => {
+                      setQuickOpen(false);
+                      onOpenActionWheel();
+                    }}
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    {hud.mpConnected ? (
-                      <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-                    )}
-                    <span>
-                      {hud.mpConnected
-                        ? `${t('mp.lobbyTitleConnected')} (${hud.mpPlayers.length + 1})`
-                        : t('mp.createTitle')}
-                    </span>
+                    <Briefcase className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span className="truncate">{t('hud.actionWheel')}</span>
                   </button>
 
                   <button
-                    onClick={onOpenActionWheel}
-                    className="h-9 px-3 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-rose-400/45 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      setQuickOpen(false);
+                      onOpenMap();
+                    }}
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-white/14 text-slate-100 text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    <Briefcase className="w-3.5 h-3.5 text-rose-400" />
-                    <span>{t('hud.actionWheel')}</span>
+                    <MapIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">{t('hud.map')} (M)</span>
                   </button>
 
                   {hud.activeTool === 'camera' && (
                     <button
-                      onClick={onUseCamera}
-                      className="h-9 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      onClick={() => {
+                        setQuickOpen(false);
+                        onUseCamera();
+                      }}
+                      className="col-span-2 h-10 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                     >
-                      <Camera className="w-3.5 h-3.5" />
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
                       <span>{t('hud.photoBonus')}</span>
                     </button>
                   )}
 
                   <button
                     onClick={onCycleRadio}
-                    className={`h-9 px-3 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
                       hud.radioStation !== 'off' && hud.bgmEnabled
                         ? 'border-amber-400/45 text-amber-200'
                         : 'border-white/14 text-slate-400'
                     }`}
                   >
-                    <Disc3 className="w-3.5 h-3.5 text-amber-400" />
-                    <span className="max-w-[130px] truncate">{formatRadio(hud.radioStation)}</span>
+                    <Disc3 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">{formatRadio(hud.radioStation)}</span>
                   </button>
 
                   <button
-                    onClick={onOpenLivePartner}
-                    className="h-9 px-3 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-sky-400/45 text-sky-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      setQuickOpen(false);
+                      onOpenLivePartner();
+                    }}
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-sky-400/40 text-sky-200 text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    <Radio className="w-3.5 h-3.5 text-sky-400" />
-                    <span>{t('hud.radioPartner')}</span>
+                    <Radio className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="truncate">{t('hud.radioPartner')}</span>
                   </button>
 
                   <button
-                    onClick={onSwitchProtagonist}
-                    className="h-9 px-3 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    onClick={() => {
+                      setQuickOpen(false);
+                      onSwitchProtagonist();
+                    }}
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-rose-400/35 text-rose-200 text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    <Users className="w-3.5 h-3.5 text-rose-400" />
-                    <span>{hud.protagonist === 'ahhai' ? t('hud.switchToLanV') : t('hud.switchToHaiV')}</span>
-                  </button>
-
-                  <button
-                    onClick={onOpenMap}
-                    className="h-9 px-3 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-white/14 text-slate-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    <MapIcon className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t('hud.map')}</span>
-                  </button>
-
-                  <button
-                    onClick={onToggleBloom}
-                    className={`h-9 px-2.5 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
-                      hud.bloomEnabled
-                        ? 'border-amber-400/50 text-amber-200'
-                        : 'border-emerald-400/40 text-emerald-200'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{hud.bloomEnabled ? t('hud.bloomOn') : t('hud.bloomOff')}</span>
+                    <Users className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span className="truncate">{hud.protagonist === 'ahhai' ? t('hud.switchToLanV') : t('hud.switchToHaiV')}</span>
                   </button>
 
                   <button
                     onClick={onCycleTime}
-                    className="h-9 px-2.5 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-white/14 text-slate-200 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-white/14 text-slate-200 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap font-mono-num"
                   >
-                    <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span>
+                    <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">
                       {`${String(Math.floor(hud.worldHour)).padStart(2, '0')}:${String(
                         Math.floor((hud.worldHour % 1) * 60)
-                      ).padStart(2, '0')}`}{' '}
-                      · {weatherLocalized}
+                      ).padStart(2, '0')}`} · {t('pause.timeOfDay')}
                     </span>
                   </button>
 
                   <button
-                    onClick={onCycleCamera}
-                    className="h-9 px-2.5 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-white/14 text-slate-200 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    onClick={onToggleBloom}
+                    className={`h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                      hud.bloomEnabled
+                        ? 'border-amber-400/45 text-amber-200'
+                        : 'border-emerald-400/40 text-emerald-200'
+                    }`}
                   >
-                    <Camera className="w-3.5 h-3.5 text-sky-400" />
-                    <span>{t('hud.cameraShort')}</span>
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{hud.bloomEnabled ? t('hud.bloomOn') : t('hud.bloomOff')}</span>
                   </button>
 
                   <button
                     onClick={onToggleMute}
-                    aria-label={hud.isMuted ? t('mobile.menuUnmute') : t('mobile.menuMute')}
-                    className="h-9 w-9 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-white/14 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-white/14 text-slate-200 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    {hud.isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+                    {hud.isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-400 shrink-0" /> : <Volume2 className="w-3.5 h-3.5 shrink-0" />}
+                    <span className="truncate">{hud.isMuted ? t('mobile.menuUnmute') : t('mobile.menuMute')}</span>
                   </button>
 
                   <button
                     onClick={onSwitchToTablet}
-                    aria-label={t('pause.tabletHd')}
-                    className="h-9 w-9 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-white/14 text-emerald-400 flex items-center justify-center cursor-pointer transition-colors"
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-white/14 text-emerald-300 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    <Smartphone className="w-4 h-4" />
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('pause.tabletHd')}</span>
                   </button>
 
                   <button
-                    onClick={onPause}
-                    aria-label={t('pause.resume')}
-                    className="h-9 w-9 rounded-lg bg-[#090f1b]/95 hover:bg-slate-800 border border-white/14 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                    onClick={() => {
+                      setQuickOpen(false);
+                      onPause();
+                    }}
+                    className="h-10 px-3 rounded-lg bg-[#0b1220] hover:bg-slate-800 border border-white/14 text-slate-200 text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                   >
-                    <Pause className="w-4 h-4" />
+                    <Pause className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Esc · {t('pause.resume')}</span>
                   </button>
                 </motion.div>
               )}
-              </AnimatePresence>
-            </div>
+            </AnimatePresence>
           </div>
 
           <motion.div
             initial={{ opacity: 0, x: 16 }}
             animate={{ opacity: 1, x: 0 }}
             transition={hudSpring}
-            className="bg-[#070b13]/95 border border-white/14 shadow-xl px-4 py-1.5 rounded-xl text-right flex items-center gap-3"
+            className="bg-[#060a12]/94 border border-white/14 shadow-[0_10px_28px_rgba(2,6,23,0.68)] px-4 py-2 rounded-xl flex items-center gap-3.5"
           >
+            <div
+              className={`flex items-center gap-1 pr-3 border-r border-white/12 ${
+                hud.wantedLevel > 0 ? 'opacity-100' : 'opacity-65'
+              }`}
+            >
+              {[1, 2, 3, 4, 5].map((s) => (
+                <Star
+                  key={s}
+                  className={`w-4 h-4 ${
+                    s <= hud.wantedLevel
+                      ? 'fill-amber-400 text-amber-400'
+                      : 'text-slate-600'
+                  }`}
+                />
+              ))}
+            </div>
             {hud.flashlightOn && (
               <span className="text-xs font-bold text-amber-300 flex items-center gap-1">
                 <Flashlight className="w-3.5 h-3.5" />
                 <span>{t('hud.flashlightOn')}</span>
               </span>
             )}
-            <div>
-              <div className="text-2xl font-bold text-emerald-400 font-display font-mono-num tabular-nums tracking-wider">
+            <div className="text-right">
+              <div className="text-2xl font-bold text-emerald-400 font-display font-mono-num tabular-nums tracking-wider leading-none">
                 ${hud.cash.toLocaleString()}
               </div>
-              <div className="text-[10px] text-slate-300 font-mono-num tabular-nums">
-                {t('hud.saltPriceHint').replace('{count}', String(hud.saltBags))}
-              </div>
+              {hud.saltBags > 0 && (
+                <div className="text-[10px] text-slate-300 font-mono-num tabular-nums mt-0.5">
+                  {t('hud.saltPriceHint').replace('{count}', String(hud.saltBags))}
+                </div>
+              )}
             </div>
           </motion.div>
 
@@ -930,7 +928,9 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 14, scale: 0.97 }}
             transition={hudSpring}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 max-w-xl w-[92%] bg-[#070b13]/96 border border-white/18 rounded-xl px-5 py-3 shadow-2xl pointer-events-none"
+            className={`fixed ${
+              hud.inVehicle && hud.vehicleKind !== 'boat' ? 'bottom-40' : 'bottom-24'
+            } left-1/2 -translate-x-1/2 max-w-xl w-[92%] bg-[#070b13]/96 border border-white/18 rounded-xl px-5 py-3 shadow-2xl pointer-events-none`}
           >
             <div className="flex items-center gap-2 text-xs font-bold">
               <Radio className="w-3.5 h-3.5" style={{ color: hud.story.activeDialogue.accentColor }} />
@@ -961,29 +961,52 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
           onOpenMap={onOpenMap}
         />
 
-        {/* Bottom-Center: Collapsible Desktop Keyboard Guide */}
-        <div className="pointer-events-auto flex flex-col items-center">
-          <button
-            onClick={() => setDockCollapsed((v) => !v)}
-            className="px-3 py-1 bg-[#070b13]/94 border border-b-0 border-white/14 rounded-t-md text-[11px] text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
-          >
-            {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            <span>{dockCollapsed ? t('hud.showControls') : t('hud.hideControls')}</span>
-          </button>
+        {/* Bottom-Center: Driving Assist Status Bar + Collapsible Desktop Keyboard Guide */}
+        <div className="pointer-events-auto flex flex-col items-center gap-2">
           <AnimatePresence>
-            {!dockCollapsed && (
+            {hud.inVehicle && hud.vehicleKind !== 'boat' && (
               <motion.div
-                key="desktop-controls-dock"
-                initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                key="desktop-driving-assist-bar"
+                initial={{ opacity: 0, y: 10, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 10, scale: 0.97 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
                 transition={hudSpring}
-                className="bg-[#070b13]/95 border border-white/14 px-4 py-2 rounded-lg text-xs text-slate-200 flex items-center gap-2.5 flex-wrap justify-center max-w-[780px]"
               >
-                <span>{t('title.controls.desktop')}</span>
+                <DrivingAssistBar
+                  active={hud.counterSteerActive}
+                  intensity={hud.counterSteerIntensity}
+                  compensation={hud.counterSteerCompensation}
+                  driftAngleDeg={hud.driftAngleDeg}
+                  tireGrip={hud.tireGrip}
+                  surfaceType={hud.surfaceType}
+                />
               </motion.div>
             )}
           </AnimatePresence>
+
+          <div className="flex flex-col items-center">
+            <button
+              onClick={() => setDockCollapsed((v) => !v)}
+              className="px-3 py-1 bg-[#070b13]/94 border border-b-0 border-white/14 rounded-t-md text-[11px] text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
+            >
+              {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>{dockCollapsed ? t('hud.showControls') : t('hud.hideControls')}</span>
+            </button>
+            <AnimatePresence>
+              {!dockCollapsed && (
+                <motion.div
+                  key="desktop-controls-dock"
+                  initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.97 }}
+                  transition={hudSpring}
+                  className="bg-[#070b13]/95 border border-white/14 px-4 py-2 rounded-lg text-xs text-slate-200 flex items-center gap-2.5 flex-wrap justify-center max-w-[780px]"
+                >
+                  <span>{t('title.controls.desktop')}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
 
         {/* Bottom-Right: Weapon Status & GTA Digital Speedometer / Nitro */}

@@ -285,6 +285,137 @@ export function evaluateTireFrictionAndSlip(input: TireFrictionInput): TireFrict
   };
 }
 
+export interface DriftDriveInput {
+  speedMs: number;
+  maxSpeedMs: number;
+  steerInput: number;
+  driftAngleRad: number;
+  tireGrip: number;
+  accelTraction: number;
+  lateralRecovery: number;
+  slipIntensity: number;
+  wetSlipFactor: number;
+  gripMult: number;
+  surface: DrivingSurfaceKind;
+  vehicleKind: VehicleKind;
+  throttle: boolean;
+  handbrake: boolean;
+  counterSteerRecoveryRate?: number;
+  dt: number;
+}
+
+export interface DriftDriveResult {
+  forwardTractionMult: number;
+  handbrakeSpeedKeepFactor: number;
+  targetDriftAngleRad: number;
+  driftDampingRate: number;
+  driftYawBoost: number;
+  isActiveDrift: boolean;
+}
+
+/**
+ * 甩尾＋防推頭向前驅動物理（LSD Powerslide Drive）：
+ * 將「橫向輪胎滑移角（甩尾）」與「縱向加速牽引力」解耦，
+ * 在雨天／沙地／急彎打滑時依然保有強勁往前推進咬地力，並能順暢起甩與維持可控側滑。
+ */
+export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriveResult {
+  if (input.vehicleKind === 'boat') {
+    return {
+      forwardTractionMult: input.accelTraction,
+      handbrakeSpeedKeepFactor: input.handbrake ? Math.exp(-2.4 * input.dt) : 1,
+      targetDriftAngleRad: 0,
+      driftDampingRate: 8.0,
+      driftYawBoost: 1.0,
+      isActiveDrift: false,
+    };
+  }
+
+  const dt = Math.max(0.001, Math.min(0.1, input.dt));
+  const absSpeed = Math.abs(input.speedMs);
+  const absSteer = Math.abs(input.steerInput);
+  const absDrift = Math.abs(input.driftAngleRad);
+  const slip = Math.max(0, Math.min(1, input.slipIntensity));
+
+  // 1. 保留縱向強勁推進力：打滑／濕滑不再讓車速被雙重鎖死，全油門甩尾時反以 LSD 限滑差速轉換成前衝推力
+  const baseDriveTraction =
+    input.surface === 'sand'
+      ? Math.max(0.8, input.accelTraction)
+      : input.surface === 'gravel'
+        ? Math.max(0.86, input.accelTraction)
+        : Math.max(0.92, input.accelTraction);
+  const slipBite =
+    input.surface === 'sand'
+      ? Math.max(0.82, 1 - slip * 0.18)
+      : Math.max(0.9, 1 - slip * 0.1);
+  const lsdPowerSlideBoost =
+    input.throttle && !input.handbrake && absDrift > 0.08
+      ? 1 + Math.min(0.24, absDrift * 0.45)
+      : 1;
+  const forwardTractionMult = baseDriveTraction * slipBite * lsdPowerSlideBoost;
+
+  // 2. 手煞車入彎甩尾保留車速慣性；直線手煞則快速煞停
+  const handbrakeDecay =
+    input.handbrake && absSteer > 0.1 && absSpeed > 5.5
+      ? 0.58
+      : 2.25;
+  const handbrakeSpeedKeepFactor = input.handbrake ? Math.exp(-handbrakeDecay * dt) : 1;
+
+  // 3. 順暢起甩與可控甩尾角：濕地／沙地／高轉過彎／輕點手煞自然帶出車尾外甩
+  const speedNorm = Math.min(1, absSpeed / 22);
+  const highSpeedCornerSlip =
+    absSpeed > 15 && absSteer > 0.55
+      ? Math.min(1, (absSpeed - 15) / 20) * 0.14
+      : 0;
+  const gripLoss = Math.max(0.14, 1.06 - Math.min(0.96, input.tireGrip * 0.92)) + highSpeedCornerSlip;
+  const throttleSlide = input.throttle ? 1.28 : 0.86;
+  const handbrakeSwing = input.handbrake ? 1.42 : 1.0;
+
+  let targetDriftAngleRad = 0;
+  if (absSpeed > 4.4 && (absSteer > 0.08 || input.handbrake)) {
+    const steerDir =
+      absSteer > 0.08
+        ? input.steerInput
+        : Math.sign(input.driftAngleRad || 1) * 0.52;
+    targetDriftAngleRad = Math.max(
+      -0.78,
+      Math.min(
+        0.78,
+        steerDir *
+          gripLoss *
+          input.wetSlipFactor *
+          speedNorm *
+          throttleSlide *
+          handbrakeSwing *
+          0.84
+      )
+    );
+  }
+
+  // 4. 油門維持甩尾姿態時緩和車尾回正阻尼；收油或反打救車時迅速回正
+  const isPowersliding = input.throttle && (absSteer > 0.1 || absDrift > 0.12);
+  const csRec = input.counterSteerRecoveryRate ?? 0;
+  const driftDampingRate = isPowersliding
+    ? 2.2 + input.lateralRecovery * input.gripMult * 3.1 + csRec * 0.45
+    : 3.2 + input.lateralRecovery * input.gripMult * 7.0 + csRec;
+
+  const isActiveDrift = absSpeed > 5.0 && (absDrift > 0.1 || (input.handbrake && absSteer > 0.1));
+  const driftYawBoost = input.handbrake
+    ? 1.56
+    : isActiveDrift && input.throttle
+      ? 1.18
+      : 1.0;
+
+  return {
+    forwardTractionMult,
+    handbrakeSpeedKeepFactor,
+    targetDriftAngleRad,
+    driftDampingRate,
+    driftYawBoost,
+    isActiveDrift,
+  };
+}
+
+
 // ---------------------------------------------------------------------------
 // Vehicle Modification Workshop (車輛改裝工作坊)
 // ---------------------------------------------------------------------------

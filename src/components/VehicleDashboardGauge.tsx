@@ -128,7 +128,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
       <div
         data-vehicle-dashboard="true"
         data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
-        className={`w-[200px] rounded-xl bg-[#070b13]/95 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
+        className={`w-[206px] rounded-xl bg-[#060a12]/94 border ${containerBorder} px-2.5 py-2 shadow-[0_10px_28px_rgba(2,6,23,0.7)] select-none`}
       >
         <div className="grid grid-cols-8 gap-1 mb-1.5" aria-hidden="true">
           {SHIFT_LED_THRESHOLDS.map((thresh, idx) => {
@@ -343,10 +343,10 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
     <div
       data-vehicle-dashboard="true"
       data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
-      className={`w-[280px] rounded-xl bg-[#070b13]/95 border ${containerBorder} px-4 py-3 shadow-2xl select-none`}
+      className={`w-[292px] rounded-xl bg-[#060a12]/94 border ${containerBorder} px-4 py-3 shadow-[0_14px_34px_rgba(2,6,23,0.74)] select-none`}
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-        <span className="text-[11px] font-bold text-slate-200 truncate">{vehicleName}</span>
+        <span className="text-[11px] font-bold text-slate-100 truncate font-display">{vehicleName}</span>
         <div className="flex items-center gap-1.5 shrink-0">
           {isShifting && (
             <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/60 text-[9px] font-black text-sky-200 leading-none">
@@ -633,22 +633,22 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                   ? 'text-amber-300 font-bold'
                   : surfaceType === 'gravel'
                     ? 'text-stone-300 font-bold'
-                    : 'text-slate-400'
+                    : 'text-slate-300'
               }
             >
               {formatSurface(surfaceType, true)}
             </span>
-            <span className={tireSlipIntensity >= 0.18 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
+            <span className={tireSlipIntensity >= 0.18 ? 'text-sky-300 font-bold' : 'text-emerald-300'}>
               {tireSlipIntensity >= 0.18
-                ? `${t('gauge.skid')} ${Math.round(Math.min(1, tireSlipIntensity) * 100)}% · ${t('gauge.grip')} ${Math.round(tireGrip * 100)}%`
+                ? `${t('gauge.slip')} ${Math.round(Math.min(1, tireSlipIntensity) * 100)}% · ${t('gauge.grip')} ${Math.round(tireGrip * 100)}%`
                 : `${t('gauge.grip')} ${Math.round(tireGrip * 100)}%`}
             </span>
           </div>
-          <div className="h-1 w-full rounded-xs bg-slate-800 overflow-hidden">
+          <div className="h-1.5 w-full rounded-xs bg-slate-800/90 overflow-hidden">
             <div
               className={`h-full transition-[width] duration-75 ${
                 tireSlipIntensity >= 0.45
-                  ? 'bg-rose-500'
+                  ? 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)]'
                   : tireSlipIntensity >= 0.18
                     ? 'bg-amber-400'
                     : 'bg-emerald-400'

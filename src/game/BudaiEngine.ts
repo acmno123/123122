@@ -136,6 +136,7 @@ import {
 } from './skyCycle';
 import {
   computeUpgradedSpecs,
+  evaluateDriftAndDriveDynamics,
   evaluateTireFrictionAndSlip,
   getBaseSpecsForKind,
   getUpgradeCost,
@@ -283,17 +284,17 @@ const BudaiCoastalShader = {
       }
 
       if (uSlipBlur > 0.008) {
-        float radialMask = smoothstep(0.18, 1.15, dist);
-        float jitter = 1.0 + 0.16 * sin(uSlipTime * 28.0);
-        vec2 dir = normalize(uv + vec2(0.0001)) * radialMask * uSlipBlur * 0.022 * jitter;
-        vec3 blurSum = col * 0.32;
-        blurSum += texture2D(tDiffuse, clamp(vUv - dir * 0.5, 0.0, 1.0)).rgb * 0.22;
-        blurSum += texture2D(tDiffuse, clamp(vUv + dir * 0.5, 0.0, 1.0)).rgb * 0.22;
-        float rShift = texture2D(tDiffuse, clamp(vUv + dir * 1.15, 0.0, 1.0)).r;
-        float bShift = texture2D(tDiffuse, clamp(vUv - dir * 1.15, 0.0, 1.0)).b;
+        float radialMask = smoothstep(0.45, 1.32, dist);
+        float jitter = 1.0 + 0.12 * sin(uSlipTime * 28.0);
+        vec2 dir = normalize(uv + vec2(0.0001)) * radialMask * uSlipBlur * 0.015 * jitter;
+        vec3 blurSum = col * 0.42;
+        blurSum += texture2D(tDiffuse, clamp(vUv - dir * 0.45, 0.0, 1.0)).rgb * 0.29;
+        blurSum += texture2D(tDiffuse, clamp(vUv + dir * 0.45, 0.0, 1.0)).rgb * 0.29;
+        float rShift = texture2D(tDiffuse, clamp(vUv + dir * 0.95, 0.0, 1.0)).r;
+        float bShift = texture2D(tDiffuse, clamp(vUv - dir * 0.95, 0.0, 1.0)).b;
         vec3 chroma = vec3(rShift, blurSum.g, bShift);
-        blurSum = mix(blurSum, chroma, clamp(uSlipBlur * 0.72, 0.0, 0.72));
-        col = mix(col, blurSum, clamp(radialMask * (0.45 + uSlipBlur * 0.55), 0.0, 0.92));
+        blurSum = mix(blurSum, chroma, clamp(uSlipBlur * 0.52, 0.0, 0.52));
+        col = mix(col, blurSum, clamp(radialMask * (0.25 + uSlipBlur * 0.35), 0.0, 0.55));
       }
 
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -303,8 +304,8 @@ const BudaiCoastalShader = {
       vec3 warmHighlight = vec3(1.0 + uWarmth, 1.0 + uWarmth * 0.35, 1.0 - uWarmth * 0.65);
       vec3 coolShadow = vec3(0.96, 0.99, 1.04);
       col *= mix(coolShadow, warmHighlight, smoothstep(0.18, 0.82, luma));
-      float overloadVignette = uVignette + uSlipBlur * 0.36;
-      col *= 1.0 - dist * overloadVignette * 0.42;
+      float overloadVignette = uVignette + uSlipBlur * 0.14;
+      col *= 1.0 - dist * overloadVignette * 0.36;
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
     }
   `,
@@ -1295,6 +1296,10 @@ export class BudaiEngine {
   private currentVehicleStartupRpm: number | undefined = undefined;
   private currentVehicleStartupCranking = false;
   private currentVehicleStartupVib = 0;
+  private currentCounterSteerActive = false;
+  private currentCounterSteerIntensity = 0;
+  private currentCounterSteerComp = 0;
+  private currentDriftAngleDeg = 0;
   private lastCamNear = 0.65;
 
   // Mission & GPS State
@@ -1677,7 +1682,7 @@ export class BudaiEngine {
       this.streetLightPool.push(sl);
     }
 
-    this.vehicleHeadlight = new THREE.SpotLight(0xfff5dc, 0, 98, Math.PI / 3.8, 0.58, 1.15);
+    this.vehicleHeadlight = new THREE.SpotLight(0xfff5dc, 0, 122, Math.PI / 3.2, 0.56, 1.08);
     this.vehicleHeadlightTarget = new THREE.Object3D();
     this.scene.add(this.vehicleHeadlight);
     this.scene.add(this.vehicleHeadlightTarget);
@@ -4194,6 +4199,7 @@ export class BudaiEngine {
         this.isSoftwareGl,
         visualAtmo ? this.weather.levels.cloud : 0
       );
+      const wetnessVal = visualAtmo ? this.weather.levels.wetness : 0;
       for (const rm of this.world.roadMaterials) {
         rm.roughness = roadSurface.roughness;
         rm.metalness = roadSurface.metalness;
@@ -4202,6 +4208,10 @@ export class BudaiEngine {
         rm.clearcoatRoughness = roadSurface.clearcoatRoughness;
         if (rm.normalMap) {
           rm.normalScale.set(roadSurface.normalScale, roadSurface.normalScale);
+        }
+        const wetUniform = rm.userData?.uRoadWetness as { value: number } | undefined;
+        if (wetUniform) {
+          wetUniform.value = wetnessVal;
         }
       }
     }
@@ -5872,6 +5882,10 @@ export class BudaiEngine {
       this.currentThrottleInput = false;
       this.currentBrakeInput = false;
       this.currentVehicleStalled = false;
+      this.currentCounterSteerActive = false;
+      this.currentCounterSteerIntensity = THREE.MathUtils.damp(this.currentCounterSteerIntensity, 0, 14, dt);
+      this.currentCounterSteerComp = THREE.MathUtils.damp(this.currentCounterSteerComp, 0, 14, dt);
+      this.currentDriftAngleDeg = THREE.MathUtils.damp(this.currentDriftAngleDeg, 0, 14, dt);
       this.updatePlayerOnFoot(dt);
       const footSurface = classifyDrivingSurface(this.playerX, this.playerZ, this.playerY);
       this.currentSurfaceType = footSurface;
@@ -5980,19 +5994,23 @@ export class BudaiEngine {
       }
     }
 
-    if (this.currentVehicle && this.skyFrame.lampEmissive > 0.12) {
+    const rainHeadlightStrength = Math.max(this.weather.levels.rain, this.weather.levels.storm);
+    if (this.currentVehicle && (this.skyFrame.lampEmissive > 0.12 || rainHeadlightStrength > 0.22)) {
       const cv = this.currentVehicle;
       const hx = cv.x + Math.sin(cv.yaw) * 2.15;
       const hy = cv.y + 0.95;
       const hz = cv.z + Math.cos(cv.yaw) * 2.15;
       this.vehicleHeadlight.position.set(hx, hy, hz);
       this.vehicleHeadlightTarget.position.set(
-        cv.x + Math.sin(cv.yaw) * 42,
-        cv.y - 1.35,
-        cv.z + Math.cos(cv.yaw) * 42
+        cv.x + Math.sin(cv.yaw) * 48,
+        cv.y - 1.2,
+        cv.z + Math.cos(cv.yaw) * 48
       );
-      const factor = Math.min(1.6, this.skyFrame.lampEmissive * 0.85);
-      this.vehicleHeadlight.intensity = 10.5 * factor;
+      const factor = Math.max(
+        Math.min(1.65, this.skyFrame.lampEmissive * 0.9),
+        rainHeadlightStrength * 1.35
+      );
+      this.vehicleHeadlight.intensity = 11.2 * factor;
     } else {
       this.vehicleHeadlight.intensity = 0;
     }
@@ -6967,6 +6985,10 @@ export class BudaiEngine {
       this.currentThrottleInput = throttle;
       this.currentBrakeInput = brake || handbrake;
       this.currentVehicleStalled = true;
+      this.currentCounterSteerActive = false;
+      this.currentCounterSteerIntensity = 0;
+      this.currentCounterSteerComp = 0;
+      this.currentDriftAngleDeg = 0;
       this.playerX = v.x;
       this.playerY = v.y;
       this.playerZ = v.z;
@@ -7209,15 +7231,46 @@ export class BudaiEngine {
       (rpmState.atGearSpeedCap ||
         (effectiveThrottle && !stalledNow && v.engineRpm >= 0.985));
 
+    const absSpeedForCs = Math.abs(v.speed);
+    const csAssist =
+      useHandling && v.kind !== 'boat'
+        ? evaluateCounterSteerAssist({
+            driftAngleRad: v.driftAngle,
+            steerInput,
+            speedMs: v.speed,
+            tireGrip: tireState.effectiveGrip,
+            handlingLevel: v.handlingLevel,
+            handbrake,
+            kind: v.kind,
+          })
+        : null;
+
+    const driftDynamics = evaluateDriftAndDriveDynamics({
+      speedMs: v.speed,
+      maxSpeedMs: overallTopSpeed,
+      steerInput,
+      driftAngleRad: v.driftAngle,
+      tireGrip: tireState.effectiveGrip,
+      accelTraction: tireState.accelTraction,
+      lateralRecovery: tireState.lateralRecovery,
+      slipIntensity: this.currentTireSlip,
+      wetSlipFactor: wetSlip,
+      gripMult,
+      surface,
+      vehicleKind: v.kind,
+      throttle: effectiveThrottle,
+      handbrake,
+      counterSteerRecoveryRate: csAssist?.driftRecoveryRate ?? 0,
+      dt,
+    });
+
     if (effectiveThrottle) {
       if (!useGearCap || v.speed < gearMaxSpeed) {
-        const slipTractionLoss = v.kind === 'boat' ? 1 : Math.max(0.58, 1 - this.currentTireSlip * 0.42);
         v.speed +=
           v.accel *
           accelMult *
           rpmState.torqueMult *
-          tireState.accelTraction *
-          slipTractionLoss *
+          driftDynamics.forwardTractionMult *
           boostMult *
           dt;
         if (useGearCap && v.speed > gearMaxSpeed) {
@@ -7250,7 +7303,7 @@ export class BudaiEngine {
     }
 
     if (handbrake) {
-      v.speed *= Math.exp(-(2.1 + 0.85 * brakeMult * tireState.brakeFactor) * dt);
+      v.speed *= driftDynamics.handbrakeSpeedKeepFactor;
     }
 
     v.speed = THREE.MathUtils.clamp(
@@ -7261,20 +7314,8 @@ export class BudaiEngine {
 
     const longAccelGs = THREE.MathUtils.clamp((v.speed - prevSpeedForPitch) / Math.max(0.008, dt) / 18, -1.0, 1.0);
 
-    // 速度感應漸進式轉向曲線 + 反饋轉向輔助（Counter-Steer Assist）：打滑嚴重時自動補償轉角並提升救車容錯率
-    const absSpeedNow = Math.abs(v.speed);
-    const csAssist =
-      useHandling && v.kind !== 'boat'
-        ? evaluateCounterSteerAssist({
-            driftAngleRad: v.driftAngle,
-            steerInput,
-            speedMs: v.speed,
-            tireGrip: tireState.effectiveGrip,
-            handlingLevel: v.handlingLevel,
-            handbrake,
-            kind: v.kind,
-          })
-        : null;
+    // 速度感應漸進式轉向曲線 + 反饋轉向輔助（Counter-Steer Assist）：打滑甩尾時保持可控外甩並提升救車容錯率
+    const absSpeedNow = Math.max(absSpeedForCs, Math.abs(v.speed));
     const effectiveSteerInput = csAssist?.active
       ? THREE.MathUtils.clamp(steerInput + csAssist.compensationSteer, -1.1, 1.1)
       : steerInput;
@@ -7284,40 +7325,54 @@ export class BudaiEngine {
       ? csAssist.targetFrontWheelAngleRad * 0.6 + effectiveSteerInput * 0.42
       : progressiveSteer * 0.48;
     v.steerAngle = THREE.MathUtils.damp(v.steerAngle, frontWheelTarget, 12 * steerResp, dt);
-    const speedFactor = THREE.MathUtils.clamp(absSpeedNow / 8.5, 0.18, 1.0);
+    const speedFactor = THREE.MathUtils.clamp(absSpeedNow / 8.5, 0.22, 1.0);
     const dirSign = v.speed >= -0.2 ? 1 : -1;
-    const driftBoost = handbrake ? 1.54 : 1.0;
-    const gripTurnScale = 0.62 + Math.min(1.15, tireState.effectiveGrip * gripMult) * 0.38;
+    const gripTurnScale = 0.76 + Math.min(1.15, tireState.effectiveGrip * gripMult) * 0.24;
     if (absSpeedNow > 0.5) {
       v.yaw +=
         progressiveSteer *
         v.turnSpeed *
         steerResp *
         speedFactor *
-        driftBoost *
+        driftDynamics.driftYawBoost *
         gripTurnScale *
         (csAssist?.yawTurnAuthority ?? 1) *
         dirSign *
         dt;
     }
 
-    // Surface + weather lateral slip angle: wet asphalt / sand / handbrake triggers genuine rear drift & tail swing
-    const speedNorm = THREE.MathUtils.clamp(absSpeedNow / 24, 0, 1);
-    const gripLoss = Math.max(0.06, 1 - Math.min(0.98, tireState.effectiveGrip));
-    const targetDrift =
-      absSpeedNow > 5.2 && (Math.abs(steerInput) > 0.08 || handbrake)
-        ? (Math.abs(steerInput) > 0.08 ? steerInput : Math.sign(v.driftAngle || 1) * 0.45) *
-          gripLoss *
-          wetSlip *
-          speedNorm *
-          (handbrake ? 1.12 : 0.82)
-        : 0;
     v.driftAngle = THREE.MathUtils.damp(
       v.driftAngle,
-      THREE.MathUtils.clamp(targetDrift, -0.78, 0.78),
-      2.2 + tireState.lateralRecovery * gripMult * 6.8 + (csAssist?.driftRecoveryRate ?? 0),
+      driftDynamics.targetDriftAngleRad,
+      driftDynamics.driftDampingRate,
       dt
     );
+
+    const targetCsIntensity = csAssist?.active ? csAssist.intensity : 0;
+    const targetCsComp = csAssist?.active ? csAssist.compensationSteer : 0;
+    this.currentCounterSteerIntensity = THREE.MathUtils.damp(
+      this.currentCounterSteerIntensity,
+      targetCsIntensity,
+      csAssist?.active ? 16 : 11,
+      dt
+    );
+    this.currentCounterSteerComp = THREE.MathUtils.damp(
+      this.currentCounterSteerComp,
+      targetCsComp,
+      csAssist?.active ? 16 : 11,
+      dt
+    );
+    this.currentCounterSteerActive =
+      Boolean(csAssist?.active) || this.currentCounterSteerIntensity > 0.04;
+    this.currentDriftAngleDeg =
+      v.kind === 'boat'
+        ? 0
+        : THREE.MathUtils.damp(
+            this.currentDriftAngleDeg,
+            THREE.MathUtils.radToDeg(v.driftAngle),
+            14,
+            dt
+          );
     const moveYaw = v.yaw - v.driftAngle;
     const nextX = v.x + Math.sin(moveYaw) * v.speed * dt;
     const nextZ = v.z + Math.cos(moveYaw) * v.speed * dt;
@@ -7593,8 +7648,10 @@ export class BudaiEngine {
       }
     }
 
-    v.visual.taillightMat.emissiveIntensity = brake || handbrake ? 2.6 : 0.7;
-    v.visual.headlightMat.emissiveIntensity = this.timeOfDay === 'night' ? 2.4 : 0.85;
+    v.visual.taillightMat.emissiveIntensity = brake || handbrake ? 2.6 : 0.85;
+    const rainLampActive = Math.max(this.weather.levels.rain, this.weather.levels.storm) > 0.22;
+    v.visual.headlightMat.emissiveIntensity =
+      this.timeOfDay === 'night' || rainLampActive ? 2.5 : 0.85;
 
     const wheelSpin = (v.speed * dt) / 0.36;
     v.visual.wheels.forEach((w) => {
@@ -8174,8 +8231,6 @@ export class BudaiEngine {
           const bx = u * u * arc.fromX + 2 * u * arc.t * arc.ctrlX + arc.t * arc.t * arc.toX;
           const bz = u * u * arc.fromZ + 2 * u * arc.t * arc.ctrlZ + arc.t * arc.t * arc.toZ;
           const dxdt = 2 * u * (arc.ctrlX - arc.fromX) + 2 * arc.t * (arc.toX - arc.ctrlX);
-          const dzdt = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ) - 2 * u * arc.t * (arc.toZ - arc.ctrlZ);
-          void dzdt;
           const tanZ = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ);
           v.x = bx;
           v.z = bz;
@@ -8658,10 +8713,11 @@ export class BudaiEngine {
       if (!v.isPolice && !v.isParkedLocked) {
         v.visual.taillightMat.emissiveIntensity = v.aiBraking
           ? 2.5
-          : this.timeOfDay === 'night'
-            ? 0.95
+          : this.timeOfDay === 'night' || this.weather.levels.rain > 0.25
+            ? 1.05
             : 0.65;
-        v.visual.headlightMat.emissiveIntensity = this.timeOfDay === 'night' ? 2.1 : 0.75;
+        v.visual.headlightMat.emissiveIntensity =
+          this.timeOfDay === 'night' || this.weather.levels.rain > 0.25 ? 2.2 : 0.75;
         for (let fi = 0; fi < v.visual.frontSteerPivots.length; fi++) {
           v.visual.frontSteerPivots[fi].rotation.y = v.steerAngle;
         }
@@ -9892,6 +9948,10 @@ export class BudaiEngine {
     v.startupDuration = ENGINE_STARTUP_DURATION_SEC;
     v.startupTimer = silent ? 0 : ENGINE_STARTUP_DURATION_SEC;
     v.manualGear = Math.max(1, v.currentGear ?? 1);
+    this.currentCounterSteerActive = false;
+    this.currentCounterSteerIntensity = 0;
+    this.currentCounterSteerComp = 0;
+    this.currentDriftAngleDeg = 0;
 
     // Clear NPC driver from seat when player takes the wheel
     if (!v.driverRemoved) {
@@ -9937,6 +9997,10 @@ export class BudaiEngine {
     this.currentVehicleStartupRpm = undefined;
     this.currentVehicleStartupCranking = false;
     this.currentVehicleStartupVib = 0;
+    this.currentCounterSteerActive = false;
+    this.currentCounterSteerIntensity = 0;
+    this.currentCounterSteerComp = 0;
+    this.currentDriftAngleDeg = 0;
     v.visual.driverAnchor.remove(this.playerVisual.root);
     this.scene.add(this.playerVisual.root);
 
@@ -10985,7 +11049,11 @@ export class BudaiEngine {
       this.camPos.copy(_vec3B);
       this.camLook.copy(_vec3C);
     } else {
-      const dist = interior
+      const drivePullback =
+        this.currentVehicle && !interior && this.cameraMode === 'chase'
+          ? speedRatio * (this.platform === 'mobile' ? 0.75 : 1.15)
+          : 0;
+      const dist = (interior
         ? this.currentVehicle
           ? 4.6
           : 2.4
@@ -10995,15 +11063,19 @@ export class BudaiEngine {
             ? this.platform === 'mobile'
               ? 8.8
               : 10.2
-            : 5.6;
+            : 5.6) + drivePullback;
       const height = interior
         ? Math.min(interior.ceilingY - 0.85, this.currentVehicle ? 2.1 : 1.58)
         : this.cameraMode === 'cinematic'
           ? 7.5
           : (this.currentVehicle ? 3.8 : 2.6) + this.camPitchOffset * 4.5;
 
-      let desiredX = targetX - Math.sin(yaw) * dist;
-      let desiredZ = targetZ - Math.cos(yaw) * dist;
+      const cornerOrbitYaw =
+        this.currentVehicle && !interior && this.cameraMode === 'chase'
+          ? yaw - this.currentVehicle.driftAngle * 0.24
+          : yaw;
+      let desiredX = targetX - Math.sin(cornerOrbitYaw) * dist;
+      let desiredZ = targetZ - Math.cos(cornerOrbitYaw) * dist;
       const desiredY = targetY + height;
 
       if (interior && !this.currentVehicle) {
@@ -11015,11 +11087,15 @@ export class BudaiEngine {
       this.camPos.y = THREE.MathUtils.damp(this.camPos.y, desiredY, interior ? 12 : 7, dt);
       this.camPos.z = THREE.MathUtils.damp(this.camPos.z, desiredZ, interior ? 12 : 8, dt);
 
-      const lookAhead = interior ? 2.2 : this.currentVehicle ? 4.5 : 1.5;
+      const lookAhead = interior ? 2.2 : this.currentVehicle ? 4.8 : 1.5;
+      const cornerLookYaw =
+        this.currentVehicle && !interior && this.cameraMode === 'chase'
+          ? yaw + this.currentVehicle.steerAngle * 0.14 * speedRatio - this.currentVehicle.driftAngle * 0.18
+          : yaw;
       _vec3C.set(
-        targetX + Math.sin(yaw) * lookAhead,
+        targetX + Math.sin(cornerLookYaw) * lookAhead,
         targetY + (interior ? 1.25 : 1.4),
-        targetZ + Math.cos(yaw) * lookAhead
+        targetZ + Math.cos(cornerLookYaw) * lookAhead
       );
       this.camLook.lerp(_vec3C, 1 - Math.exp(-12 * dt));
     }
@@ -11282,6 +11358,10 @@ export class BudaiEngine {
         tireGrip: 1,
         surfaceType: 'asphalt',
         tireSlipIntensity: 0,
+        counterSteerActive: false,
+        counterSteerIntensity: 0,
+        counterSteerCompensation: 0,
+        driftAngleDeg: 0,
         renderScale: this.renderScale,
         cameraMode: this.cameraMode,
         protagonist: this.activeProtagonist,
@@ -11695,6 +11775,16 @@ export class BudaiEngine {
       tireGrip: Number(this.currentTireGrip.toFixed(2)),
       surfaceType: this.currentSurfaceType,
       tireSlipIntensity: Number(this.currentTireSlip.toFixed(2)),
+      counterSteerActive: Boolean(this.currentVehicle && this.currentVehicle.kind !== 'boat' && this.currentCounterSteerActive),
+      counterSteerIntensity: this.currentVehicle && this.currentVehicle.kind !== 'boat'
+        ? Number(this.currentCounterSteerIntensity.toFixed(3))
+        : 0,
+      counterSteerCompensation: this.currentVehicle && this.currentVehicle.kind !== 'boat'
+        ? Number(this.currentCounterSteerComp.toFixed(3))
+        : 0,
+      driftAngleDeg: this.currentVehicle && this.currentVehicle.kind !== 'boat'
+        ? Number(this.currentDriftAngleDeg.toFixed(1))
+        : 0,
       renderScale: this.renderScale,
       cameraMode: this.cameraMode,
       protagonist: this.activeProtagonist,

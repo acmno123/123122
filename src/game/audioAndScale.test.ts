@@ -32,6 +32,8 @@ import {
   generateAutoUpdateLogPanel,
   markUpdateLogSeen,
 } from './changelogData';
+import { createSkyFrame, sampleSky } from './skyCycle';
+import { evaluateDriftAndDriveDynamics } from './workshopAndWeather';
 
 describe('Road surface ambient audio cross-fade', () => {
   it('mutes all road surface channels when nearly stationary', () => {
@@ -231,13 +233,13 @@ describe('Realistic off-throttle coasting deceleration physics', () => {
   });
 });
 
-describe('v6.1 auto update log detection & permanent dismissal', () => {
-  it('publishes v6.1 metrics, 4 technical pillars, and leading release notes', () => {
-    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v6.1');
+describe('v6.2 auto update log detection & permanent dismissal', () => {
+  it('publishes v6.2 metrics, 4 technical pillars, and leading release notes', () => {
+    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v6.2');
     assert.equal(UPDATE_LOG_METRICS.length, 4);
     assert.equal(LATEST_UPDATE_LOG_HIGHLIGHTS.length, 4);
-    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v6.1'));
-    assert.ok(CHANGELOG_ENTRIES[0].items.length >= 4);
+    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v6.2'));
+    assert.ok(CHANGELOG_ENTRIES[0].items.length >= 5);
   });
 
   it('auto-generates recent changes when version changes and hides after dont-show-again', () => {
@@ -255,16 +257,16 @@ describe('v6.1 auto update log detection & permanent dismissal', () => {
     const firstLaunch = generateAutoUpdateLogPanel(LATEST_UPDATE_LOG_VERSION, memoryStorage);
     assert.equal(firstLaunch.versionChanged, true);
     assert.equal(firstLaunch.shouldAutoShow, true);
-    assert.ok(firstLaunch.recentChanges.length >= 4);
+    assert.ok(firstLaunch.recentChanges.length >= 5);
 
     assert.equal(markUpdateLogSeen(LATEST_UPDATE_LOG_VERSION, memoryStorage), true);
     const afterDontShow = detectUpdateLogVersionChange(LATEST_UPDATE_LOG_VERSION, memoryStorage);
     assert.equal(afterDontShow.changed, false);
     assert.equal(afterDontShow.shouldShow, false);
 
-    const nextRelease = detectUpdateLogVersionChange('v6.2', memoryStorage);
+    const nextRelease = detectUpdateLogVersionChange('v6.3', memoryStorage);
     assert.equal(nextRelease.changed, true);
-    assert.equal(nextRelease.previousVersion, 'v6.1');
+    assert.equal(nextRelease.previousVersion, 'v6.2');
     assert.equal(nextRelease.shouldShow, true);
   });
 });
@@ -392,4 +394,99 @@ describe('Realistic crash damage judgment', () => {
     assert.equal(tinyTap.severity, 'scrape');
   });
 });
+
+describe('v6.2 rain visibility & wet/slip drift drive dynamics', () => {
+  it('keeps storm fog readable while retaining strong haze density and turns lamps on in daytime rain', () => {
+    const clearNoon = createSkyFrame();
+    const stormNoon = createSkyFrame();
+    const hazeNoon = createSkyFrame();
+
+    sampleSky(clearNoon, 12.5, { cloud: 0, rain: 0, storm: 0, haze: 0, wetness: 0 }, 0);
+    sampleSky(stormNoon, 12.5, { cloud: 1, rain: 1, storm: 1, haze: 0.06, wetness: 1 }, 0);
+    sampleSky(hazeNoon, 12.5, { cloud: 0.35, rain: 0, storm: 0, haze: 1, wetness: 0.04 }, 0);
+
+    assert.ok(
+      stormNoon.fogDensity < clearNoon.fogDensity * 2.5,
+      `Storm fog density (${stormNoon.fogDensity}) should remain clearly visible vs clear (${clearNoon.fogDensity})`
+    );
+    assert.ok(stormNoon.hemiIntensity >= 0.62, 'Rainy storm sky should retain diffuse fill light');
+    assert.ok(stormNoon.lampEmissive > 0.8, 'Daytime thunderstorm should turn streetlamps/headlights on');
+    assert.equal(clearNoon.lampEmissive, 0);
+    assert.ok(hazeNoon.fogDensity > clearNoon.fogDensity * 3.0);
+  });
+
+  it('maintains strong forward acceleration traction and initiates smooth drifts while slipping', () => {
+    const straightWetLaunch = evaluateDriftAndDriveDynamics({
+      speedMs: 6.5,
+      maxSpeedMs: 58,
+      steerInput: 0,
+      driftAngleRad: 0,
+      tireGrip: 0.62,
+      accelTraction: 0.84,
+      lateralRecovery: 0.72,
+      slipIntensity: 0.68,
+      wetSlipFactor: 1.35,
+      gripMult: 0.62,
+      surface: 'asphalt',
+      vehicleKind: 'sports',
+      throttle: true,
+      handbrake: false,
+      dt: 0.016,
+    });
+    assert.ok(
+      straightWetLaunch.forwardTractionMult >= 0.85,
+      `Expected brisk wet launch traction >= 0.85, got ${straightWetLaunch.forwardTractionMult}`
+    );
+
+    const wetCornerSlide = evaluateDriftAndDriveDynamics({
+      speedMs: 22,
+      maxSpeedMs: 58,
+      steerInput: 1.0,
+      driftAngleRad: 0.36,
+      tireGrip: 0.62,
+      accelTraction: 0.84,
+      lateralRecovery: 0.72,
+      slipIntensity: 0.72,
+      wetSlipFactor: 1.35,
+      gripMult: 0.62,
+      surface: 'asphalt',
+      vehicleKind: 'sports',
+      throttle: true,
+      handbrake: false,
+      dt: 0.016,
+    });
+    assert.ok(
+      wetCornerSlide.forwardTractionMult >= 0.96,
+      `Active throttle drift should engage LSD forward bite >= 0.96, got ${wetCornerSlide.forwardTractionMult}`
+    );
+    assert.ok(
+      Math.abs(wetCornerSlide.targetDriftAngleRad) >= 0.3,
+      `Expected pronounced controllable drift angle, got ${wetCornerSlide.targetDriftAngleRad}`
+    );
+
+    const sandDrift = evaluateDriftAndDriveDynamics({
+      speedMs: 18,
+      maxSpeedMs: 50,
+      steerInput: -1.0,
+      driftAngleRad: -0.32,
+      tireGrip: 0.56,
+      accelTraction: 0.74,
+      lateralRecovery: 0.52,
+      slipIntensity: 0.75,
+      wetSlipFactor: 1.25,
+      gripMult: 0.56,
+      surface: 'sand',
+      vehicleKind: 'sedan',
+      throttle: true,
+      handbrake: true,
+      dt: 0.016,
+    });
+    assert.ok(sandDrift.targetDriftAngleRad < -0.35, 'Steer + handbrake on sand must whip tail smoothly');
+    assert.ok(
+      sandDrift.handbrakeSpeedKeepFactor > 0.985,
+      `Turning handbrake must preserve drift momentum (> 0.985 per 16ms frame), got ${sandDrift.handbrakeSpeedKeepFactor}`
+    );
+  });
+});
+
 

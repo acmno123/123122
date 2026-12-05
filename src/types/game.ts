@@ -340,6 +340,10 @@ export interface HudSnapshot {
   tireGrip: number;
   surfaceType: DrivingSurfaceKind;
   tireSlipIntensity: number;
+  counterSteerActive: boolean;
+  counterSteerIntensity: number;
+  counterSteerCompensation: number;
+  driftAngleDeg: number;
   renderScale: number;
   cameraMode: CameraMode;
   protagonist: ProtagonistId;

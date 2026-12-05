@@ -2963,8 +2963,12 @@ interface HumanSharedGeos {
   nose: THREE.CapsuleGeometry;
   ear: THREE.SphereGeometry;
   hairCrown: THREE.SphereGeometry;
+  hairBack: THREE.SphereGeometry;
   hairBangs: THREE.CapsuleGeometry;
   hairSideLock: THREE.CapsuleGeometry;
+  hairTie: THREE.TorusGeometry;
+  lapel: THREE.CapsuleGeometry;
+  wristWatch: THREE.TorusGeometry;
   ponytail: THREE.TubeGeometry;
   thigh: THREE.LatheGeometry;
   kneeCap: THREE.SphereGeometry;
@@ -3041,9 +3045,21 @@ function getHumanGeos(): HumanSharedGeos {
   const nose = new THREE.CapsuleGeometry(0.013, 0.028, 4, 8);
   const ear = new THREE.SphereGeometry(0.024, 8, 8);
 
-  const hairCrown = new THREE.SphereGeometry(0.138, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
+  const hairCrown = new THREE.SphereGeometry(0.139, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.64);
+  const hairBack = new THREE.SphereGeometry(
+    0.138,
+    14,
+    10,
+    Math.PI * 1.04,
+    Math.PI * 0.92,
+    Math.PI * 0.34,
+    Math.PI * 0.44
+  );
   const hairBangs = new THREE.CapsuleGeometry(0.036, 0.11, 5, 10);
-  const hairSideLock = new THREE.CapsuleGeometry(0.02, 0.08, 4, 8);
+  const hairSideLock = new THREE.CapsuleGeometry(0.02, 0.085, 4, 8);
+  const hairTie = new THREE.TorusGeometry(0.036, 0.011, 6, 12);
+  const lapel = new THREE.CapsuleGeometry(0.015, 0.13, 4, 8);
+  const wristWatch = new THREE.TorusGeometry(0.038, 0.008, 6, 12);
 
   const tailCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0.24, -0.13),
@@ -3118,8 +3134,12 @@ function getHumanGeos(): HumanSharedGeos {
     nose,
     ear,
     hairCrown,
+    hairBack,
     hairBangs,
     hairSideLock,
+    hairTie,
+    lapel,
+    wristWatch,
     ponytail,
     thigh,
     kneeCap,
@@ -3283,6 +3303,16 @@ export function createRealisticHumanMesh(
   collar.position.set(0, 0.535, 0.018);
   torso.add(collar);
 
+  // Tailored 3D jacket / Hawaiian shirt lapels for strong chest silhouette
+  if (shirtPattern === 'jacket' || shirtPattern === 'hawaiian') {
+    [-1, 1].forEach((sideSign) => {
+      const lapelMesh = new THREE.Mesh(g.lapel, shirtMat);
+      lapelMesh.position.set(sideSign * 0.048, 0.455, 0.128);
+      lapelMesh.rotation.set(0.28, 0, sideSign * -0.34);
+      torso.add(lapelMesh);
+    });
+  }
+
   // Student uniform tie/ribbon when wearing school uniform
   if (opts.tieColorHex || shirtPattern === 'uniform_jhs' || shirtPattern === 'uniform_elem') {
     const tieHex = opts.tieColorHex ?? (shirtPattern === 'uniform_jhs' ? '#1e3a8a' : '#ef4444');
@@ -3387,28 +3417,37 @@ export function createRealisticHumanMesh(
     head.add(shell, rim, visor);
   } else {
     const crown = new THREE.Mesh(g.hairCrown, hairMat);
-    crown.scale.set(0.95, 1.06, 1.04);
-    crown.position.set(0, 0.215, -0.012);
-    crown.rotation.x = -0.24;
+    crown.scale.set(0.95, 1.08, 1.04);
+    crown.position.set(0, 0.214, -0.014);
+    crown.rotation.x = -0.26;
     head.add(crown);
+
+    // Full occiput / lower-nape coverage so the back of the head never shows bare skin from 3rd-person chase camera
+    const backHair = new THREE.Mesh(g.hairBack, hairMat);
+    backHair.scale.set(0.95, 1.08, 1.02);
+    backHair.position.set(0, 0.205, 0.004);
+    head.add(backHair);
 
     const bangs = new THREE.Mesh(g.hairBangs, hairMat);
     bangs.rotation.z = Math.PI / 2 - 0.15;
-    bangs.position.set(0.01, 0.315, 0.082);
+    bangs.position.set(0.01, 0.314, 0.082);
     head.add(bangs);
 
     // Side temple hair locks for refined facial framing
     [-0.112, 0.112].forEach((lx) => {
       const lock = new THREE.Mesh(g.hairSideLock, hairMat);
-      lock.position.set(lx, 0.23, 0.042);
-      lock.rotation.x = -0.12;
+      lock.position.set(lx, 0.228, 0.04);
+      lock.rotation.x = -0.14;
       head.add(lock);
     });
 
     if (headgear === 'ponytail') {
       const tailMesh = new THREE.Mesh(g.ponytail, hairMat);
       tailMesh.castShadow = castShadow;
-      head.add(tailMesh);
+      const tie = new THREE.Mesh(g.hairTie, shirtMat);
+      tie.position.set(0, 0.238, -0.132);
+      tie.rotation.x = Math.PI * 0.38;
+      head.add(tailMesh, tie);
     } else if (headgear === 'police_cap') {
       const capMat = getCachedStdMat('police_cap', () =>
         new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 })
@@ -3503,6 +3542,13 @@ export function createRealisticHumanMesh(
     const forearm = new THREE.Mesh(g.forearm, upperMat);
     forearm.castShadow = castShadow;
     elbow.add(forearm);
+
+    if (sideX < 0 && (shirtPattern === 'jacket' || shirtPattern === 'hawaiian')) {
+      const watch = new THREE.Mesh(g.wristWatch, metalMat);
+      watch.rotation.x = Math.PI / 2;
+      watch.position.set(0, -0.21, 0);
+      elbow.add(watch);
+    }
 
     const hand = new THREE.Mesh(g.hand, skinMat);
     hand.scale.set(0.68, 1.32, 0.94);

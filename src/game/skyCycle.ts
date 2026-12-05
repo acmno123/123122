@@ -258,12 +258,15 @@ const KEYS: KeyColors[] = KEYS_DEF.map(({ hour, p }) => ({
 }));
 
 const GREY = new THREE.Color(0x6b737c);
+const STORM_SKY = new THREE.Color(0x6e85a3);
+const STORM_FOG = new THREE.Color(0x7c90a8);
 const HAZE_FOG = new THREE.Color(0x9a9384);
 const HAZE_SKY = new THREE.Color(0xaba393);
 const WHITE = new THREE.Color(0xffffff);
 const DARK_WATER = new THREE.Color(0x0a1a24);
 const _daySunVec = new THREE.Vector3();
 const _moonSunVec = new THREE.Vector3(-80, 92, -48);
+const _atmoMixColor = new THREE.Color();
 
 export function createSkyFrame(): SkyFrame {
   return {
@@ -358,42 +361,60 @@ export function sampleSky(
   out.facadeEmissive = THREE.MathUtils.lerp(a.facade, b.facade, e);
 
   // ---- 動態天氣修正（晴朗 / 多雲時陰 / 雷陣雨 / 霧霾） ----
+  // 確保下雨與雷陣雨保持清晰能見度與路標對比，不再因霧霾疊加或過度壓暗而遮蔽視線
   const { cloud: c, rain: r, storm: s, haze: h } = w;
-  const desat = Math.min(0.76, 0.28 * c + 0.36 * r + 0.44 * s + 0.35 * h);
+  const rainFactor = Math.max(r, s);
+  const desat = Math.min(0.62, 0.24 * c + 0.26 * r + 0.30 * s + 0.32 * h);
+  const pureHaze = Math.max(0, h * (1 - 0.55 * rainFactor));
 
-  out.sunIntensity = Math.max(0.22, baseSun * (1 - 0.34 * c - 0.42 * r - 0.56 * s - 0.38 * h));
-  out.hemiIntensity = Math.max(0.25, baseHemi * (1 - 0.04 * c - 0.16 * r - 0.26 * s - 0.1 * h)) + flash * 1.15;
-  out.fogDensity = baseFog * (1 + 0.72 * c + 1.05 * r + 1.45 * s + 3.6 * h);
-  out.bloom = baseBloom * (1 - 0.45 * Math.max(r, s) - 0.2 * h);
+  out.sunIntensity = Math.max(0.42, baseSun * (1 - 0.22 * c - 0.20 * r - 0.24 * s - 0.28 * h));
+  out.hemiIntensity =
+    Math.max(
+      Math.min(baseHemi * 0.94, 0.62),
+      baseHemi * (1 - 0.02 * c + 0.14 * r + 0.08 * s - 0.06 * h)
+    ) +
+    flash * 0.95;
+  out.exposureScale = Math.min(1.24, out.exposureScale * (1 + 0.09 * r + 0.05 * s + 0.02 * c));
+  out.fogDensity = baseFog * (1 + 0.22 * c + 0.26 * r + 0.30 * s + 3.0 * pureHaze);
+  out.bloom = baseBloom * (1 - 0.28 * rainFactor - 0.16 * h);
   out.starIntensity = Math.max(0, baseStar * (1 - Math.min(1, 0.85 * c + r + s + 0.65 * h)));
+  if (rainFactor > 0.25) {
+    // 降雨期間自動啟用路燈與車燈照明，強化濕潤路面反光與辨識度
+    out.lampEmissive = Math.max(out.lampEmissive, Math.min(2.2, (rainFactor - 0.22) * 2.1));
+    out.signEmissive = Math.max(out.signEmissive, Math.min(1.0, 0.35 + rainFactor * 0.55));
+    out.facadeEmissive = Math.max(out.facadeEmissive, rainFactor * 0.36);
+  }
 
-  out.sunColor.lerp(GREY, desat * 0.55);
-  out.hemiSky.lerp(GREY, desat * 0.45);
-  out.fogColor.lerp(GREY, Math.min(0.8, desat * 0.9));
-  out.skyZenith.lerp(GREY, Math.min(0.75, desat * 0.85));
-  out.skyHorizon.lerp(GREY, Math.min(0.78, desat * 0.88));
-  out.skyGround.lerp(GREY, Math.min(0.65, desat * 0.7));
+  _atmoMixColor.copy(GREY).lerp(STORM_SKY, Math.min(1, rainFactor * 0.85));
+  out.sunColor.lerp(_atmoMixColor, desat * 0.42);
+  out.hemiSky.lerp(_atmoMixColor, desat * 0.36);
+  _atmoMixColor.copy(GREY).lerp(STORM_FOG, Math.min(1, rainFactor * 0.9));
+  out.fogColor.lerp(_atmoMixColor, Math.min(0.48, desat * 0.56));
+  out.skyZenith.lerp(_atmoMixColor, Math.min(0.68, desat * 0.78));
+  out.skyHorizon.lerp(_atmoMixColor, Math.min(0.62, desat * 0.72));
+  out.skyGround.lerp(GREY, Math.min(0.48, desat * 0.54));
   if (h > 0.01) {
-    out.fogColor.lerp(HAZE_FOG, Math.min(0.72, h * 0.72));
-    out.skyHorizon.lerp(HAZE_FOG, Math.min(0.62, h * 0.62));
-    out.skyZenith.lerp(HAZE_SKY, Math.min(0.5, h * 0.5));
-    out.hemiSky.lerp(HAZE_SKY, Math.min(0.5, h * 0.5));
-    out.sunColor.lerp(HAZE_SKY, Math.min(0.45, h * 0.45));
+    const hazeBlend = Math.min(0.72, h * (1 - 0.4 * rainFactor) * 0.72);
+    out.fogColor.lerp(HAZE_FOG, hazeBlend);
+    out.skyHorizon.lerp(HAZE_FOG, hazeBlend * 0.86);
+    out.skyZenith.lerp(HAZE_SKY, hazeBlend * 0.7);
+    out.hemiSky.lerp(HAZE_SKY, hazeBlend * 0.7);
+    out.sunColor.lerp(HAZE_SKY, hazeBlend * 0.62);
   }
   if (flash > 0) {
-    out.fogColor.lerp(WHITE, flash * 0.38);
-    out.skyZenith.lerp(WHITE, flash * 0.32);
-    out.skyHorizon.lerp(WHITE, flash * 0.42);
+    out.fogColor.lerp(WHITE, flash * 0.28);
+    out.skyZenith.lerp(WHITE, flash * 0.26);
+    out.skyHorizon.lerp(WHITE, flash * 0.32);
   }
 
   out.domeTint.setRGB(
-    1 - desat * 0.32 - h * 0.08,
-    1 - desat * 0.3 - h * 0.1,
-    1 - desat * 0.22 - h * 0.18
+    1 - desat * 0.2 - h * 0.06,
+    1 - desat * 0.18 - h * 0.08,
+    1 - desat * 0.12 - h * 0.14
   );
 
-  out.waterBase.lerp(DARK_WATER, Math.min(0.55, 0.34 * s + 0.14 * r + 0.1 * h));
-  out.waterSun.lerp(GREY, desat * 0.35);
+  out.waterBase.lerp(DARK_WATER, Math.min(0.42, 0.24 * s + 0.12 * r + 0.08 * h));
+  out.waterSun.lerp(GREY, desat * 0.28);
 }
 
 /** 遊戲小時 → 環境貼圖所用的三種預設（黎明與黃昏共用 sunset 貼圖）。 */
@@ -424,8 +445,8 @@ export const WEATHER_LABEL: Record<WeatherState, string> = {
 
 const WEATHER_TARGET: Record<WeatherState, WeatherLevels> = {
   clear: { cloud: 0, rain: 0, storm: 0, haze: 0, wetness: 0 },
-  overcast: { cloud: 0.85, rain: 0, storm: 0, haze: 0.15, wetness: 0.14 },
-  thunderstorm: { cloud: 1, rain: 1, storm: 1, haze: 0.18, wetness: 1 },
+  overcast: { cloud: 0.85, rain: 0, storm: 0, haze: 0.12, wetness: 0.14 },
+  thunderstorm: { cloud: 1, rain: 1, storm: 1, haze: 0.06, wetness: 1 },
   haze: { cloud: 0.35, rain: 0, storm: 0, haze: 1, wetness: 0.04 },
 };
 
@@ -619,6 +640,7 @@ export class RainSystem {
   readonly object: THREE.LineSegments;
   private readonly count: number;
   private readonly radius: number;
+  private readonly innerExclusion: number;
   private readonly height: number;
   private readonly rel: Float32Array; // 相對攝影機的 x,y,z
   private readonly speed: Float32Array;
@@ -626,19 +648,18 @@ export class RainSystem {
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.LineBasicMaterial;
 
-  constructor(count: number, radius = 26, height = 24) {
+  constructor(count: number, radius = 34, height = 24) {
     this.count = count;
     this.radius = radius;
+    this.innerExclusion = 4.4;
     this.height = height;
     this.rel = new Float32Array(count * 3);
     this.speed = new Float32Array(count);
     this.positions = new Float32Array(count * 6);
 
     for (let i = 0; i < count; i++) {
-      this.rel[i * 3] = randRange(-radius, radius);
-      this.rel[i * 3 + 1] = Math.random() * height;
-      this.rel[i * 3 + 2] = randRange(-radius, radius);
-      this.speed[i] = randRange(26, 38);
+      this.spawnOffset(i, Math.random() * height);
+      this.speed[i] = randRange(24, 34);
     }
 
     this.geometry = new THREE.BufferGeometry();
@@ -648,7 +669,7 @@ export class RainSystem {
     this.geometry.setDrawRange(0, 0);
 
     this.material = new THREE.LineBasicMaterial({
-      color: 0xdbeafe,
+      color: 0xe0f2fe,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -660,6 +681,15 @@ export class RainSystem {
     this.object.visible = false;
   }
 
+  private spawnOffset(index: number, yPos: number): void {
+    const j = index * 3;
+    const r = this.innerExclusion + Math.sqrt(Math.random()) * (this.radius - this.innerExclusion);
+    const theta = Math.random() * Math.PI * 2;
+    this.rel[j] = Math.cos(theta) * r;
+    this.rel[j + 1] = yPos;
+    this.rel[j + 2] = Math.sin(theta) * r;
+  }
+
   /** amount: 0–1；indoor 時傳 0 即可隱藏。 */
   update(dt: number, center: THREE.Vector3, amount: number, windX: number): void {
     if (amount < 0.02) {
@@ -667,28 +697,26 @@ export class RainSystem {
       return;
     }
     this.object.visible = true;
-    this.material.opacity = 0.32 + 0.45 * amount;
+    // 柔和半透明雨絲，避免過度遮擋前方道路與車輛視野
+    this.material.opacity = 0.14 + 0.24 * amount;
 
-    const active = Math.min(this.count, Math.floor(this.count * amount));
+    const active = Math.min(this.count, Math.floor(this.count * Math.min(0.76, amount * 0.76)));
     this.geometry.setDrawRange(0, active * 2);
 
-    const streak = 1.3 + 0.9 * amount;
+    const streak = 0.95 + 0.65 * amount;
     const cx = center.x;
     const cy = center.y;
     const cz = center.z;
     const rel = this.rel;
     const pos = this.positions;
     const speed = this.speed;
-    const R = this.radius;
     const H = this.height;
 
     for (let i = 0; i < active; i++) {
       const j = i * 3;
       rel[j + 1] -= speed[i] * dt;
       if (rel[j + 1] < -2) {
-        rel[j] = randRange(-R, R);
-        rel[j + 1] = H;
-        rel[j + 2] = randRange(-R, R);
+        this.spawnOffset(i, H);
       }
       const x = cx + rel[j];
       const y = cy + rel[j + 1];
@@ -697,7 +725,7 @@ export class RainSystem {
       pos[p] = x;
       pos[p + 1] = y;
       pos[p + 2] = z;
-      pos[p + 3] = x + windX * 0.04;
+      pos[p + 3] = x + windX * 0.035;
       pos[p + 4] = y - streak;
       pos[p + 5] = z;
     }

@@ -15,7 +15,7 @@ export interface UpdateLogTechnicalSection {
   points: string[];
 }
 
-export const LATEST_UPDATE_LOG_VERSION = 'v6.1';
+export const LATEST_UPDATE_LOG_VERSION = 'v6.2';
 export const UPDATE_LOG_SEEN_STORAGE_KEY = 'budai_coast_update_log_seen_version';
 
 export interface UpdateLogMetric {
@@ -25,55 +25,55 @@ export interface UpdateLogMetric {
 }
 
 export const UPDATE_LOG_METRICS: UpdateLogMetric[] = [
-  { label: '版本偵測／更新面板', value: 'Auto v6.1 · 可永久隱藏', accent: 'text-amber-300' },
-  { label: '反饋轉向輔助系統', value: 'Counter-Steer 動態補償', accent: 'text-sky-300' },
-  { label: '真實角度質量車損', value: 'OBB 法線＋動量分區', accent: 'text-emerald-300' },
-  { label: '點火聲浪／電腦優化', value: '多段啟動＋空間雜湊', accent: 'text-violet-300' },
+  { label: '雨天／夜間能見度', value: '嵐霧透視 · 雨線鏡頭淨空', accent: 'text-sky-300' },
+  { label: '濕滑打滑與甩尾推進', value: 'LSD 縱向咬地 · 順暢甩尾', accent: 'text-amber-300' },
+  { label: '反饋轉向狀態條＆HUD', value: '底部補角條 · 40px 戰術 UI', accent: 'text-emerald-300' },
+  { label: '道路積水 PBR 與角色', value: '濕滑倒影 · 髮領立體細節', accent: 'text-violet-300' },
 ];
 
 export const LATEST_UPDATE_LOG_HIGHLIGHTS: UpdateLogTechnicalSection[] = [
   {
     id: 'physics',
-    badge: 'COUNTER-STEER · IMPACT ANGLE & MASS',
-    title: '反饋轉向輔助（Counter-Steer）與真實撞擊損壞判定',
+    badge: 'LSD POWERSLIDE · COUNTER-STEER ASSIST',
+    title: '濕滑打滑甩尾推進力（LSD）與反饋轉向輔助升級',
     accentClass: 'text-amber-400',
     points: [
-      '反饋轉向輔助系統（evaluateCounterSteerAssist）：當輪胎側滑角與失控趨勢上升時，自動計算穩定補償轉向角、橫擺角速度阻尼與車尾回正力矩，大幅提升高速救車容錯率並兼顧手煞車自主甩尾樂趣。',
-      '真實角度與質量撞擊判定（computeRealisticCrashDamage）：以碰撞法線餘弦（impactNormalCos）、相對閉合速度與雙方車重比（機車 145kg vs 房車 1380kg vs 貨卡 2380kg）計算實際動能傳遞，10° 輕微擦牆不再承受正面撞牆的致命重損。',
-      '分區機械與人員後果：依撞擊部位（front / side / rear）觸發前車頭熄火與碎窗、側撞 G 力致傷、以及 100 km/h 放油門自然滑降與 1:1 人車房比例。',
+      '側滑與縱向推進解耦（evaluateDriftAndDriveDynamics）：打滑與甩尾時不再雙重懲罰加速力道，雨天濕滑柏油與沙地仍保留 ≥85% 前進咬地力，踩油門甩尾時自動觸發 LSD 限滑差速推進加成（最高 1.24×），不再因打滑而卡頓熄速。',
+      '可控制甩尾與手煞留速：轉向搭配油門／手煞會順暢展開車尾甩尾偏角（最高 ±0.78 rad），放寬轉向中的手煞車減速阻尼讓過彎接續更俐落。',
+      '反饋轉向輔助系統（evaluateCounterSteerAssist）：自動計算補償反打角、方向盤視覺反饋與車尾回正力矩，讓高速救車與連續甩尾兼具真實手感與高容錯。',
     ],
   },
   {
     id: 'cockpit',
-    badge: 'MULTI-STAGE IGNITION · GLTF HERO GT',
-    title: '寫實引擎點火聲學程序與 GLTF 旗艦超跑',
+    badge: 'DRIVING ASSIST BAR · TACTICAL HUD OVERHAUL',
+    title: '底部反饋轉向狀態條 · 桌機／手機戰術級 HUD 全面升級',
     accentClass: 'text-sky-400',
     points: [
-      '寫實電門啟動與點火聲浪（playEngineStartup）：完整重現汽油幫浦預壓蜂鳴、啟動馬達齒輪高頻嚙合、不對稱氣缸壓縮拖轉脈衝、多缸點火爆發低頻胸腔震動＋Bendix 單向離合器退齒聲，以及快怠速降回暖機怠速的氣流收斂。',
-      '點燃後持續引擎脈衝（updateContinuous）：強化點火後氣缸點火順序低頻脈動、進氣濾網嘶響、多採樣轉速變調與斷油振盪，並即時混合 ashpalt / gravel / sand 路面滾動音效。',
-      '主角開局 GLTF 座駕：「Obsidian GT 碳纖特仕版 (V8)」搭載動態轉向前輪、第一人稱雙指針儀表與方向盤反打回饋。',
+      '螢幕底部中央「反饋轉向狀態條（DrivingAssistBar）」：當 Counter-Steer 系統自動介入調整車輛姿態時，即時以淡藍色發光雙向刻度條顯示左／右反打補償幅度與目前甩尾角度。',
+      '桌機與手機 UI 人因重塑：精簡頂部遙測面板、統一 40px 觸控目標（h-10）、將桌機快捷選單重構為雙欄戰術格點（Quick Grid），並於小地圖雷達下方加入實時 HP / AP 護甲數值條。',
+      '車載雙指針儀表（VehicleDashboardGauge）對比度與滑動打滑條優化，零遮蔽視線且完全移除重度模糊開銷以保持 60FPS。',
     ],
   },
   {
     id: 'traffic',
-    badge: 'SPATIAL HASH · SSAO DYNAMIC CULL · 60FPS',
-    title: '電腦端 3D 效能深度優化與空間雜湊加速',
+    badge: 'STORM VISIBILITY · AUTO HEADLIGHTS · CLEAR LANE VIEW',
+    title: '全天候暴雨能見度重校與夜間／雨天自動啟閉車燈',
     accentClass: 'text-emerald-400',
     points: [
-      'O(1) 空間雜湊防撞判定（knockTargetGrid）：將路燈、電線桿與街邊物件改為 64m 網格空間雜湊查詢，取代全圖線性掃描，玩家與 96 輛 NPC 車流每幀碰撞偵測時間大幅縮減。',
-      '桌面端渲染與遠距剔除：Adaptive SSAO 取樣縮減至 12 核並在高速行駛（> 72 km/h）動態旁路以穩住高幀率；遠景（> 110m）AI 車流採雙幀交錯前瞻、> 240m 收集物／漁船螺旋槳自動跳過旋轉更新。',
-      '鄉村宅邸靜態合批與矩陣凍結：嘉義三合院與街屋建築盒子全面納入 staticBoxEntries 批次實例化並凍結靜態物件 matrixAutoUpdate，消除無效 CPU 矩陣重算。',
+      '暴雨與陣雨大氣透視修復（sampleSky）：下修雷陣雨大氣霧濃倍數（從 4.87× 降至 ~1.9×）、提高天空環境散射補光與日照下限，並改用清透的青灰雨霧色階，徹底解決下雨一片漆黑看不見路的困擾。',
+      '鏡頭前雨絲淨空（RainSystem）＋全螢幕雨幕遮罩減壓：為攝影機前方建立 4.4m 半徑雨絲淨空區並減輕畫面兩側暗角與水滴透明度，保有暴雨氛圍同時讓路面標線、行人與號誌清晰辨識。',
+      '雨天自動點亮路燈、招牌與遠光頭燈：降雨強度大於 22% 即自動開啟車頭遠光光束與路燈照明，日夜雨天街景層次分明。',
     ],
   },
   {
     id: 'graphics',
-    badge: 'AUTO UPDATE PANEL · SPRING PARALLAX HUD',
-    title: '版本變更自動偵測更新面板 · 「不再顯示」與動態 HUD',
+    badge: 'WET PUDDLE PBR SHADER · CHARACTER HAIR & COLLARS',
+    title: '道路濕滑積水著色器 · 角色髮型與衣領立體細節升級',
     accentClass: 'text-violet-400',
     points: [
-      '自動版本異動偵測（detectUpdateLogVersionChange / generateAutoUpdateLogPanel）：當 LATEST_UPDATE_LOG_VERSION 與玩家已確認版本不同時，於遊戲就緒後自動生成本次「最近修改項目」摘要並彈出更新面板。',
-      '雙軌關閉設計：提供「暫時關閉」（僅關閉本次視窗）與獨立「不再顯示」選項（寫入當前版本識別碼，直到下次版本號變更前不再自動打擾）。',
-      '彈簧物理與視差介面：DesktopHud、MobileHud、1:1 全域戰術地圖與變速模式切換均具備彈簧物理阻尼、視差滑入與三語系即時切換。',
+      '柏油路面濕滑積水著色器與高精度貼圖：依降雨積水程度呈現水面微紋波與動態環境反射，煞車胎痕與陽光倒影隨天氣即時響應。',
+      '角色模型細緻化：為主副角與 NPC 行人補齊後腦勺與頸背立體髮層、分層衣領／袖口／褲管剪裁與五官輪廓比例。',
+      '版本自動偵測更新日誌（Auto Update Log）：版本升級至 v6.2 後自動彙整最近修改項目並彈出提示，支援「暫時關閉」與永久「不再顯示」。',
     ],
   },
 ];
@@ -207,6 +207,18 @@ export function generateAutoUpdateLogPanel(
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v6.2 雨天能見度與甩尾推進革命 · 反饋轉向狀態條 · 戰術級 HUD 重構 · 道路積水與角色細節',
+    date: '2026-12-04',
+    category: 'engine',
+    items: [
+      '雨天與暴雨能見度大幅修復：重調雷陣雨大氣霧濃倍率與環境補光、RainSystem 加入攝影機前方 4.4m 鏡頭淨空區，減輕畫面雨幕與打滑暗角，並於雨天自動點亮車頭遠光燈與街道照明，下雨時道路與號誌依然清晰可見。',
+      '打滑與甩尾前衝牽引力升級（evaluateDriftAndDriveDynamics）：解耦側滑與前進驅動力，避免低速打滑時減速過重停滯；濕滑柏油與沙地打滑會順暢展開可控甩尾姿態，踩油門甩尾觸發 LSD 推進加成並放寬轉向中的手煞車留速。',
+      '螢幕底部中央「駕駛輔助狀態條（DrivingAssistBar）」：當反饋轉向（Counter-Steer）介入修車尾時，以淡藍色發光雙向進度條即時顯示補償方向、幅度與目前甩尾角度。',
+      '桌機與手機遊戲 UI 全面進化：重構左上角色遙測卡與右上 40px 觸控按鈕列、收斂快捷功能為雙欄戰術格點選單、統一懸賞與現金條，並於雷達小地圖下方直接顯示 HP／AP 數值與護甲條。',
+      '道路材質與人物外觀精修：強化路面濕滑積水反光著色器與質感紋理，補全角色頭顱髮層、衣領與衣褲立體層次。',
+    ],
+  },
   {
     version: 'v6.1 版本自動偵測日誌 · 反饋轉向輔助 · 真實撞擊車損 · 寫實點火引擎聲與電腦加速',
     date: '2026-12-04',

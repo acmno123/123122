@@ -483,7 +483,7 @@ const zhTW = {
   // Update Log & Changelog
   'updateLog.seen': '已設為不再顯示',
   'updateLog.new': '偵測到版本更新',
-  'updateLog.title': 'v6.1 更新公告 · 反饋轉向輔助、真實撞擊車損、寫實點火引擎聲與電腦效能優化',
+  'updateLog.title': 'v6.2 更新公告 · 雨天高清能見度、甩尾推進物理、反饋轉向狀態條與戰術 HUD 重構',
   'updateLog.tabHighlights': '核心突破',
   'updateLog.tabHistory': '版本演進歷史',
   'updateLog.close': '暫時關閉',
@@ -512,6 +512,13 @@ const zhTW = {
   'aaa.glbHint': '自動正規化尺度、貼齊地面並套用 IBL 環境反射與陰影',
   'aaa.noCustomModels': '尚未匯入外部模型；支援離線 Meshopt 與標準 glTF 動畫播放',
   'aaa.animBtn': '動作',
+
+  // Driving Assist Status Bar
+  'assist.title': '駕駛輔助 · 反饋轉向 (Counter-Steer)',
+  'assist.titleCompact': '反饋轉向輔助',
+  'assist.active': '姿態補償中',
+  'assist.standby': '待命監控',
+  'assist.slipAngle': '側滑角',
 } as const;
 
 export type TranslationKey = keyof typeof zhTW;
@@ -975,7 +982,7 @@ const en: Record<TranslationKey, string> = {
 
   'updateLog.seen': 'Hidden for This Version',
   'updateLog.new': 'New Version Detected',
-  'updateLog.title': 'v6.1 Update · Counter-Steer Assist, Realistic Crash Damage, Ignition Audio & Desktop Opt',
+  'updateLog.title': 'v6.2 Update · Clear Rain Visibility, LSD Drift Drive, Counter-Steer HUD Bar & Tactical UI',
   'updateLog.tabHighlights': 'Highlights',
   'updateLog.tabHistory': 'Release History',
   'updateLog.close': 'Close for Now',
@@ -1003,6 +1010,12 @@ const en: Record<TranslationKey, string> = {
   'aaa.glbHint': 'Auto-normalizes scale, grounds mesh & applies IBL lighting',
   'aaa.noCustomModels': 'No imported models yet; supports Meshopt & glTF animations',
   'aaa.animBtn': 'Anim',
+
+  'assist.title': 'DRIVING ASSIST · COUNTER-STEER',
+  'assist.titleCompact': 'COUNTER-STEER',
+  'assist.active': 'COMPENSATING',
+  'assist.standby': 'STANDBY',
+  'assist.slipAngle': 'SLIP',
 };
 
 const ja: Record<TranslationKey, string> = {
@@ -1464,7 +1477,7 @@ const ja: Record<TranslationKey, string> = {
 
   'updateLog.seen': '今後表示しない設定済',
   'updateLog.new': '新バージョン検出',
-  'updateLog.title': 'v6.1 更新 · カウンターステア支援・リアル衝突ダメージ・実車点火音＆PC最適化',
+  'updateLog.title': 'v6.2 更新 · 雨天視界改善・ドリフト推進物理・カウンターステア表示バー＆HUD全面刷新',
   'updateLog.tabHighlights': '注目機能',
   'updateLog.tabHistory': '更新履歴',
   'updateLog.close': '一時的に閉じる',
@@ -1492,6 +1505,12 @@ const ja: Record<TranslationKey, string> = {
   'aaa.glbHint': 'スケール正規化・接地・IBL環境光を自動適用',
   'aaa.noCustomModels': '外部モデル未読込。Meshopt・glTF アニメ対応',
   'aaa.animBtn': '動作',
+
+  'assist.title': '運転支援 · カウンターステア',
+  'assist.titleCompact': 'カウンター補正',
+  'assist.active': '姿勢制御中',
+  'assist.standby': '待機監視',
+  'assist.slipAngle': 'スリップ角',
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {

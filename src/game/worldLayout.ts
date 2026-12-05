@@ -434,14 +434,20 @@ export const TRAFFIC_SIGNAL_GREEN_SEC = 20;
 export const TRAFFIC_SIGNAL_YELLOW_SEC = 4;
 export const TRAFFIC_SIGNAL_ARROW_SEC = 5;
 export const TRAFFIC_SIGNAL_RED_SEC = 24;
-export const TRAFFIC_SIGNAL_4LIGHT_GREEN_SEC = 20;
-export const TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC = 3;
-export const TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC = 5;
+export const TRAFFIC_SIGNAL_4LIGHT_GREEN_SEC = 30;
+export const TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC = 5;
+export const TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC = 6;
 export const TRAFFIC_SIGNAL_4LIGHT_RED_SEC = 20;
 export const TRAFFIC_SIGNAL_CYCLE_SEC =
+  TRAFFIC_SIGNAL_4LIGHT_GREEN_SEC +
+  TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC +
+  TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC +
+  TRAFFIC_SIGNAL_4LIGHT_RED_SEC; // 61s cycle for 4-light signals
+
+export const STANDARD_TRAFFIC_SIGNAL_CYCLE_SEC =
   TRAFFIC_SIGNAL_GREEN_SEC +
   TRAFFIC_SIGNAL_YELLOW_SEC +
-  TRAFFIC_SIGNAL_RED_SEC; // 48s cycle for both 3-light (20G+4Y+24R) and 4-light (20G+3Y+5LA+20R)
+  TRAFFIC_SIGNAL_RED_SEC; // 48s cycle for standard 3-light signals
 
 export type SignalPhaseKind =
   | 'green'
@@ -551,10 +557,10 @@ export function evaluateTrafficSignal(
         countdownSec: null,
         tileIdx: 0,
         allowStraight: true,
-        allowLeftTurn: true,
+        allowLeftTurn: false,
       };
     }
-    const yellowEnd = TRAFFIC_SIGNAL_4LIGHT_GREEN_SEC + TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC; // 23
+    const yellowEnd = TRAFFIC_SIGNAL_4LIGHT_GREEN_SEC + TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC; // 35
     if (phaseSec < yellowEnd) {
       return {
         phaseKind: 'yellow',
@@ -569,8 +575,8 @@ export function evaluateTrafficSignal(
         allowLeftTurn: false,
       };
     }
-    const arrowEnd = yellowEnd + TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC; // 28
-    const redRemaining = Math.max(1, Math.min(28, Math.ceil(TRAFFIC_SIGNAL_CYCLE_SEC - phaseSec)));
+    const arrowEnd = yellowEnd + TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC; // 41
+    const redRemaining = Math.max(1, Math.min(25, Math.ceil(TRAFFIC_SIGNAL_CYCLE_SEC - phaseSec)));
     if (phaseSec < arrowEnd) {
       return {
         phaseKind: 'red_arrow',
@@ -606,10 +612,10 @@ export function evaluateTrafficSignal(
     const crossGreenStart =
       TRAFFIC_SIGNAL_4LIGHT_GREEN_SEC +
       TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC +
-      TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC; // 28
-    const crossYellowStart = TRAFFIC_SIGNAL_CYCLE_SEC - TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC; // 45
+      TRAFFIC_SIGNAL_4LIGHT_ARROW_SEC; // 41
+    const crossYellowStart = TRAFFIC_SIGNAL_CYCLE_SEC - TRAFFIC_SIGNAL_4LIGHT_YELLOW_SEC; // 56
     if (phaseSec < crossGreenStart) {
-      const redRemaining = Math.max(1, Math.min(28, Math.ceil(crossGreenStart - phaseSec)));
+      const redRemaining = Math.max(1, Math.min(25, Math.ceil(crossGreenStart - phaseSec)));
       return {
         phaseKind: 'red',
         phaseSec,
@@ -653,8 +659,8 @@ export function evaluateTrafficSignal(
 
   const axisOffset = axis === 'ew' ? 24 : 0;
   const phaseSec =
-    (((timeSec + interOffset + axisOffset) % TRAFFIC_SIGNAL_CYCLE_SEC) + TRAFFIC_SIGNAL_CYCLE_SEC) %
-    TRAFFIC_SIGNAL_CYCLE_SEC;
+    (((timeSec + interOffset + axisOffset) % STANDARD_TRAFFIC_SIGNAL_CYCLE_SEC) + STANDARD_TRAFFIC_SIGNAL_CYCLE_SEC) %
+    STANDARD_TRAFFIC_SIGNAL_CYCLE_SEC;
 
   if (phaseSec < TRAFFIC_SIGNAL_GREEN_SEC) {
     return {
@@ -684,7 +690,7 @@ export function evaluateTrafficSignal(
       allowLeftTurn: false,
     };
   }
-  const redRemaining = Math.max(1, Math.min(24, Math.ceil(TRAFFIC_SIGNAL_CYCLE_SEC - phaseSec)));
+  const redRemaining = Math.max(1, Math.min(24, Math.ceil(STANDARD_TRAFFIC_SIGNAL_CYCLE_SEC - phaseSec)));
   return {
     phaseKind: 'red',
     phaseSec,
@@ -1440,7 +1446,7 @@ export function isWaterPure(x: number, z: number): boolean {
   if (x >= -940 && x <= -140 && z >= -340 && z <= -80) return false;
 
   // Chiayi County highways & major town plazas stay dry (including Puzi River bridges)
-  if ((x > 4300 || z < -4380) && isOnChiayiCountyRoad(x, z)) return false;
+  if (isOnChiayiCountyRoad(x, z)) return false;
   for (const lm of CHIAYI_COUNTY_LANDMARKS) {
     if (Math.hypot(x - lm.x, z - lm.z) <= 260) return false;
   }
@@ -1674,9 +1680,12 @@ export function classifyDrivingSurface(x: number, z: number, y = 0): DrivingSurf
   if (x >= -130 && x <= 40 && z >= -18 && z <= 48) return 'asphalt';
 
   // Chiayi County highways & major town plazas
-  if ((x > 4300 || z < -4380) && isOnChiayiCountyRoad(x, z)) return 'asphalt';
+  if (isOnChiayiCountyRoad(x, z)) return 'asphalt';
   for (const lm of CHIAYI_COUNTY_LANDMARKS) {
     if (Math.hypot(x - lm.x, z - lm.z) <= 85) return 'asphalt';
+  }
+  for (const fs of CHIAYI_FUEL_STATIONS) {
+    if (Math.hypot(x - fs.x, z - fs.z) <= fs.radius + 8) return 'asphalt';
   }
 
   // Coastal sand beaches, High-Heel seaside park, salt pans & Haomeiliao wetlands stay sandy
@@ -2628,22 +2637,38 @@ export interface ChiayiCountyLandmarkDef extends LandmarkDef {
 
 export const CHIAYI_COUNTY_LANDMARKS: ChiayiCountyLandmarkDef[] = [
   { id: 'dongshi_wharf', township: '東石鄉', name: '東石漁人碼頭・彩霞海堤', subtitle: 'Dongshi Fisherman Wharf', x: -2090, z: -8310, color: '#0ea5e9', elevationM: 0, kind: 'harbor' },
+  { id: 'dongshi_aogu_wetland', township: '東石鄉', name: '鰲鼓濕地森林園區・東石水鳥觀景哨', subtitle: 'Aogu Wetland Bird Watching Shelter', x: -1850, z: -14200, color: '#06b6d4', elevationM: 0, kind: 'nature' },
   { id: 'puzi_temple', township: '朴子市', name: '朴子配天宮・海通路商圈', subtitle: 'Puzi Peitian Mazu Temple', x: 9245, z: -9695, color: '#f97316', elevationM: 0, kind: 'temple' },
   { id: 'yizhu_town', township: '義竹鄉', name: '義竹翁岳生故居・玉米田大道', subtitle: 'Yizhu Countryside Hub', x: 8835, z: 4590, color: '#84cc16', elevationM: 0, kind: 'civic' },
   { id: 'lucao_town', township: '鹿草鄉', name: '鹿草圓山宮・農田縱橫區', subtitle: 'Lucao Yuanshan Temple', x: 15170, z: -3940, color: '#22c55e', elevationM: 0, kind: 'temple' },
+  { id: 'liujiao_suantou_sugar', township: '六腳鄉', name: '六腳蒜頭糖廠・五分車蔗埕文化園區', subtitle: 'Suantou Sugar Factory Railway', x: 12400, z: -12800, color: '#f59e0b', elevationM: 0, kind: 'station' },
+  { id: 'taibao_stadium', township: '太保市', name: '嘉義縣立田徑場・長庚醫療園區', subtitle: 'Chiayi Stadium & Chang Gung Hub', x: 13850, z: -9620, color: '#22d3ee', elevationM: 0, kind: 'civic' },
   { id: 'npm_southern', township: '太保市', name: '國立故宮博物院南部院區', subtitle: 'Southern Branch of NPM', x: 14660, z: -9025, color: '#eab308', elevationM: 0, kind: 'museum' },
   { id: 'taibao_civic', township: '太保市', name: '嘉義縣政府・太保太子大道特區', subtitle: 'Chiayi County Hall & Taibao', x: 15540, z: -9620, color: '#38bdf8', elevationM: 0, kind: 'civic' },
   { id: 'thsr_chiayi', township: '太保市', name: '高鐵嘉義站・太保特區', subtitle: 'THSR Chiayi Station', x: 17010, z: -9080, color: '#f59e0b', elevationM: 0, kind: 'station' },
   { id: 'xingang_temple', township: '新港鄉', name: '新港奉天宮・板頭交趾陶村', subtitle: 'Xingang Fengtian Temple', x: 19560, z: -19770, color: '#ef4444', elevationM: 0, kind: 'temple' },
+  { id: 'xikou_old_street', township: '溪口鄉', name: '溪口老街・傳統童玩竹編文化館', subtitle: 'Xikou Old Street & Bamboo Folk Craft', x: 24800, z: -24500, color: '#10b981', elevationM: 12, kind: 'civic' },
+  { id: 'shuishang_airport', township: '水上鄉', name: '水上嘉義航空站・南靖糖廠', subtitle: 'Chiayi Airport & Sugar Park', x: 24950, z: -7050, color: '#38bdf8', elevationM: 8, kind: 'station' },
   { id: 'shuishang_tropic', township: '水上鄉', name: '水上北回歸線太陽館', subtitle: 'Tropic of Cancer Solar Park', x: 26410, z: -5600, color: '#fb923c', elevationM: 6, kind: 'museum' },
-  { id: 'chiayi_fountain', township: '嘉義市', name: '嘉義中央噴水圓環・文化路夜市', subtitle: 'Chiayi Central Fountain', x: 29980, z: -11360, color: '#38bdf8', elevationM: 18, kind: 'civic' },
+  { id: 'minxiong_ghost_house', township: '民雄鄉', name: '民雄鬼屋・劉家古厝・鵝肉大道', subtitle: 'Minxiong Historic Manor & Goose Meat Hub', x: 27900, z: -19800, color: '#a855f7', elevationM: 18, kind: 'civic' },
   { id: 'minxiong_ccu', township: '民雄鄉', name: '民雄中正大學・旺萊山鳳梨園', subtitle: 'Minxiong & CCU Campus', x: 30200, z: -19660, color: '#a3e635', elevationM: 18, kind: 'civic' },
   { id: 'dalin_sugar', township: '大林鎮', name: '大林糖廠・米蘭小鎮驛站', subtitle: 'Dalin Sugar Mill & Town', x: 30290, z: -24760, color: '#facc15', elevationM: 18, kind: 'civic' },
+  { id: 'chiayi_fountain', township: '嘉義市', name: '嘉義中央噴水圓環・KANO文化路夜市', subtitle: 'Chiayi Central Fountain & Night Market', x: 29980, z: -11360, color: '#38bdf8', elevationM: 18, kind: 'civic' },
+  { id: 'chiayi_hinoki_village', township: '嘉義市', name: '檜意森活村・阿里山林鐵車庫園區', subtitle: 'Hinoki Village & Forest Railway Garage', x: 31200, z: -11800, color: '#eab308', elevationM: 18, kind: 'museum' },
+  { id: 'chiayi_sun_tower', township: '嘉義市', name: '嘉義公園・射日塔・KANO棒球場', subtitle: 'Chiayi Sun-Shooting Tower & Park', x: 31800, z: -11200, color: '#f97316', elevationM: 28, kind: 'museum' },
+  { id: 'chiayi_lantan_moon', township: '嘉義市', name: '蘭潭水庫・月影潭心湖景園區', subtitle: 'Lantan Reservoir & Moon Pavilion', x: 32600, z: -10200, color: '#2dd4bf', elevationM: 42, kind: 'reservoir' },
+  { id: 'zhongpu_grain_park', township: '中埔鄉', name: '中埔穀倉農創園區・客家綠色隧道', subtitle: 'Zhongpu Granary & Green Tunnel', x: 36800, z: -7600, color: '#84cc16', elevationM: 52, kind: 'civic' },
   { id: 'zhuqi_park', township: '竹崎鄉', name: '竹崎親水公園・天空走廊', subtitle: 'Zhuqi Waterfront & Skywalk', x: 40295, z: -16120, color: '#14b8a6', elevationM: 112, kind: 'nature' },
-  { id: 'chukou_gateway', township: '番路鄉', name: '觸口牛埔仔草原・阿里山山門', subtitle: 'Chukou Alishan Foothills', x: 44995, z: -7260, color: '#10b981', elevationM: 175, kind: 'nature' },
+  { id: 'fanlu_ziyun_temple', township: '番路鄉', name: '番路半天岩紫雲寺・古剎聖地', subtitle: 'Fanlu Ziyun Mazu Temple', x: 41800, z: -9800, color: '#ef4444', elevationM: 120, kind: 'temple' },
+  { id: 'meishan_park_plum', township: '梅山鄉', name: '梅山公園・老街梅花步道', subtitle: 'Meishan Plum Garden & Old Street', x: 43200, z: -23400, color: '#ec4899', elevationM: 145, kind: 'nature' },
   { id: 'meishan_ladder', township: '梅山鄉', name: '梅山太平雲梯・三十六彎山道', subtitle: 'Meishan Taiping Suspension Bridge', x: 45300, z: -20110, color: '#38bdf8', elevationM: 225, kind: 'alpine' },
-  { id: 'dapu_reservoir', township: '大埔鄉', name: '大埔曾文水庫・湖濱觀景壩', subtitle: 'Zengwen Reservoir Overlook', x: 44890, z: 8795, color: '#06b6d4', elevationM: 175, kind: 'reservoir' },
-  { id: 'alishan_park', township: '阿里山鄉', name: '阿里山國家森林遊樂區・神木站', subtitle: 'Alishan Forest & Sacred Trees', x: 66040, z: -14735, color: '#34d399', elevationM: 2170, kind: 'alpine' },
+  { id: 'chukou_gateway', township: '番路鄉', name: '觸口牛埔仔草原・阿里山山門', subtitle: 'Chukou Alishan Foothills', x: 44995, z: -7260, color: '#10b981', elevationM: 175, kind: 'nature' },
+  { id: 'fanlu_eternity_bridge', township: '番路鄉', name: '觸口天長地久雙吊橋・龍隱寺', subtitle: 'Eternity Twin Suspension Bridges', x: 45450, z: -7650, color: '#f43f5e', elevationM: 182, kind: 'temple' },
+  { id: 'dapu_lover_park', township: '大埔鄉', name: '大埔情人公園・曾文水庫老鷹吊橋', subtitle: 'Dapu Lover Park & Eagle Canyon', x: 43200, z: 10400, color: '#14b8a6', elevationM: 165, kind: 'nature' },
+  { id: 'dapu_reservoir', township: '大埔鄉', name: '大埔曾文水庫・湖濱觀景大壩', subtitle: 'Zengwen Reservoir & Spillway Dam', x: 44890, z: 8795, color: '#06b6d4', elevationM: 175, kind: 'reservoir' },
+  { id: 'zhuqi_fenqihu', township: '竹崎鄉', name: '奮起湖老街・鐵路便當森林驛站', subtitle: 'Fenqihu Railway & Old Street Hub', x: 55400, z: -12200, color: '#f97316', elevationM: 780, kind: 'station' },
+  { id: 'alishan_park', township: '阿里山鄉', name: '阿里山國家森林遊樂區・神木群站', subtitle: 'Alishan Forest & Sacred Trees', x: 66040, z: -14735, color: '#34d399', elevationM: 2170, kind: 'alpine' },
+  { id: 'alishan_sunrise', township: '阿里山鄉', name: '阿里山祝山觀日樓・櫻花林驛站', subtitle: 'Alishan Zhushan Sunrise Deck', x: 66850, z: -14950, color: '#fb7185', elevationM: 2210, kind: 'alpine' },
 ];
 
 export interface ChiayiCountyRoadDef {
@@ -2701,15 +2726,16 @@ export const CHIAYI_COUNTY_ROADS: ChiayiCountyRoadDef[] = [
   },
   {
     id: 'county_tai82',
-    name: '台82線東西向快速道路（東石—朴子—太保—水上走廊）',
+    name: '台82線東西向快速道路（東石—朴子—太保—水上—中埔走廊）',
     routeCode: '台82線',
     width: 22,
     points: [
-      [-1800, -7600],
+      [-1860, -7600],
       [9245, -7600],
       [17010, -7600],
       [26410, -6500],
-      [33800, -6500],
+      [33400, -6500],
+      [36800, -7600],
     ],
   },
   {
@@ -2984,6 +3010,419 @@ export const CHIAYI_COUNTY_ROADS: ChiayiCountyRoadDef[] = [
       [19780, -19420],
     ],
   },
+  // Expanded 1:1 County Inter-Town Corridors & Town Grids
+  {
+    id: 'county_166_cross',
+    name: '縣道166線（東石—六腳蒜頭糖廠—新港—民雄—竹崎親水公園—梅山太平）',
+    routeCode: '縣166',
+    width: 16,
+    points: [
+      [-2090, -8310],
+      [5200, -11200],
+      [12400, -12800],
+      [19560, -19770],
+      [27900, -19800],
+      [30200, -19660],
+      [40295, -16120],
+      [45300, -20110],
+    ],
+  },
+  {
+    id: 'county_145b_xikou',
+    name: '縣道145乙線（新港奉天宮—溪口老街—大林糖廠）',
+    routeCode: '縣145乙',
+    width: 15,
+    points: [
+      [19560, -19770],
+      [24800, -24500],
+      [30290, -24760],
+    ],
+  },
+  {
+    id: 'county_139_zhongpu',
+    name: '市嘉南139線（水上太陽館—中埔穀倉綠色隧道—番路紫雲寺—觸口）',
+    routeCode: '市嘉南139',
+    width: 16,
+    points: [
+      [26410, -5600],
+      [31500, -6800],
+      [36800, -7600],
+      [41800, -9800],
+      [44995, -7260],
+    ],
+  },
+  {
+    id: 'county_169_fenqihu',
+    name: '縣道169線阿里山登山線（觸口山門—石棹—奮起湖老街—阿里山）',
+    routeCode: '縣169',
+    width: 15,
+    points: [
+      [44995, -7260],
+      [49800, -9600],
+      [55400, -12200],
+      [61500, -13800],
+      [66040, -14735],
+    ],
+  },
+  {
+    id: 'county_tai61_dongshi',
+    name: '台61線西濱快速公路北延段（布袋過溝—東石交流道—鰲鼓濕地）',
+    routeCode: '台61北延',
+    width: 20,
+    points: [
+      [1608, -4020],
+      [500, -6200],
+      [-550, -8310],
+      [-1850, -14200],
+    ],
+  },
+  {
+    id: 'town_liujiao_suantou_main',
+    name: '六腳鄉蒜頭糖廠蔗埕大道',
+    routeCode: '六腳蒜頭街',
+    width: 15,
+    points: [
+      [12000, -12800],
+      [12800, -12800],
+    ],
+  },
+  {
+    id: 'town_xikou_main',
+    name: '溪口鄉中正老街・童玩街廓',
+    routeCode: '溪口老街',
+    width: 14,
+    points: [
+      [24400, -24500],
+      [25200, -24500],
+    ],
+  },
+  {
+    id: 'town_minxiong_goose',
+    name: '民雄鄉和平路・鵝肉美食一條街',
+    routeCode: '民雄鵝肉街',
+    width: 15,
+    points: [
+      [27500, -19800],
+      [28300, -19800],
+    ],
+  },
+  {
+    id: 'town_dalin_station',
+    name: '大林鎮中正路・糖廠老街廓',
+    routeCode: '大林中正路',
+    width: 15,
+    points: [
+      [29900, -24760],
+      [30700, -24760],
+    ],
+  },
+  {
+    id: 'town_zhongpu_green',
+    name: '中埔鄉頂六綠色隧道景觀道',
+    routeCode: '中埔綠隧',
+    width: 15,
+    points: [
+      [36400, -7600],
+      [37200, -7600],
+    ],
+  },
+  {
+    id: 'town_zhuqi_skywalk',
+    name: '竹崎鄉親水步道・天空走廊聯外道',
+    routeCode: '竹崎親水道',
+    width: 14,
+    points: [
+      [39900, -16120],
+      [40700, -16120],
+    ],
+  },
+  {
+    id: 'town_fenqihu_railway',
+    name: '奮起湖老老街杉林景觀道',
+    routeCode: '奮起湖老街',
+    width: 14,
+    points: [
+      [55000, -12200],
+      [55800, -12200],
+    ],
+  },
+  {
+    id: 'town_dapu_lakefront',
+    name: '大埔鄉湖濱老鷹觀景道',
+    routeCode: '大埔湖濱道',
+    width: 15,
+    points: [
+      [44400, 8795],
+      [45200, 8795],
+    ],
+  },
+  {
+    id: 'town_puzi_ramp_tie',
+    name: '朴子北側交流道與台19線聯絡道',
+    routeCode: '朴子北聯絡道',
+    width: 15,
+    points: [
+      [9214, -8620],
+      [9490, -8620],
+    ],
+  },
+  {
+    id: 'town_dalin_ramp_link',
+    name: '國道1號大林交流道—溪口聯絡道',
+    routeCode: '大林聯絡道',
+    width: 16,
+    points: [
+      [24100, -24760],
+      [24800, -24500],
+    ],
+  },
+  {
+    id: 'town_nat1_north_tie',
+    name: '國道1號嘉義北端—大林台1線銜接道',
+    routeCode: '國1北延接道',
+    width: 18,
+    points: [
+      [22600, -27350],
+      [30290, -26400],
+    ],
+  },
+  {
+    id: 'town_nat1_south_tie',
+    name: '國道1號嘉義南端—水上台1線銜接道',
+    routeCode: '國1南延接道',
+    width: 18,
+    points: [
+      [22600, 4750],
+      [25200, 1800],
+    ],
+  },
+  {
+    id: 'town_beimen_hwy61_tie',
+    name: '井仔腳鹽田—台61線北門南端接駁道',
+    routeCode: '北門鹽田東線',
+    width: 14,
+    points: [
+      [1056, 13040],
+      [1608, 13040],
+      [1608, 13340],
+    ],
+  },
+  // Full 18-Township + Chiayi City Urban & Mountain Grids
+  {
+    id: 'town_chiayi_zhongshan',
+    name: '嘉義市中山路・噴水圓環・公園射日塔軸線',
+    routeCode: '嘉義中山路',
+    width: 20,
+    points: [
+      [29550, -11360],
+      [31800, -11200],
+      [32600, -10200],
+    ],
+  },
+  {
+    id: 'town_chiayi_wenhua',
+    name: '嘉義市文化路夜市・檜意森活村大道',
+    routeCode: '文化路夜市',
+    width: 16,
+    points: [
+      [29980, -11920],
+      [29980, -10750],
+    ],
+  },
+  {
+    id: 'town_chiayi_lin_sen',
+    name: '嘉義市林森東路・阿里山車庫園區線',
+    routeCode: '嘉義林森路',
+    width: 17,
+    points: [
+      [29980, -11800],
+      [31850, -11800],
+    ],
+  },
+  {
+    id: 'town_chiayi_minzu',
+    name: '嘉義市民族路・蘭潭環潭入口道',
+    routeCode: '嘉義民族路',
+    width: 16,
+    points: [
+      [29580, -10850],
+      [31650, -10850],
+    ],
+  },
+  {
+    id: 'town_shuishang_main',
+    name: '水上鄉中興路・台1線北回商圈',
+    routeCode: '水上中興路',
+    width: 17,
+    points: [
+      [26020, -5600],
+      [26820, -5600],
+    ],
+  },
+  {
+    id: 'town_shuishang_airport',
+    name: '水上鄉嘉義航空站・榮典路航站大道',
+    routeCode: '嘉義機場道',
+    width: 18,
+    points: [
+      [24650, -7050],
+      [25650, -7050],
+      [26410, -5600],
+    ],
+  },
+  {
+    id: 'town_minxiong_ccu',
+    name: '民雄鄉中正大學神農路・大士爺商圈',
+    routeCode: '民雄神農路',
+    width: 17,
+    points: [
+      [29750, -19660],
+      [30700, -19660],
+    ],
+  },
+  {
+    id: 'town_minxiong_station',
+    name: '民雄鄉文化路・建國路車站街廓',
+    routeCode: '民雄建國路',
+    width: 16,
+    points: [
+      [27900, -20250],
+      [27900, -19350],
+    ],
+  },
+  {
+    id: 'town_dalin_tzuchi',
+    name: '大林鎮民生路・大林慈濟慢城大道',
+    routeCode: '大林慢城道',
+    width: 16,
+    points: [
+      [30290, -25200],
+      [30290, -24300],
+    ],
+  },
+  {
+    id: 'town_yizhu_main',
+    name: '義竹鄉中正路・翁岳生故居商業街',
+    routeCode: '義竹中正街',
+    width: 16,
+    points: [
+      [8420, 4590],
+      [9250, 4590],
+    ],
+  },
+  {
+    id: 'town_yizhu_cross',
+    name: '義竹鄉仁里綠能南北街',
+    routeCode: '義竹仁里街',
+    width: 15,
+    points: [
+      [8835, 4180],
+      [8835, 5020],
+    ],
+  },
+  {
+    id: 'town_lucao_main',
+    name: '鹿草鄉圓山路・圓山宮農會老街',
+    routeCode: '鹿草圓山街',
+    width: 16,
+    points: [
+      [14750, -3940],
+      [15580, -3940],
+    ],
+  },
+  {
+    id: 'town_lucao_cross',
+    name: '鹿草鄉鹿西農牧南北大道',
+    routeCode: '鹿草農牧道',
+    width: 15,
+    points: [
+      [15170, -4360],
+      [15170, -3520],
+    ],
+  },
+  {
+    id: 'town_liujiao_cross',
+    name: '六腳鄉蒜頭五分車南北大道',
+    routeCode: '六腳五分車道',
+    width: 15,
+    points: [
+      [12400, -13220],
+      [12400, -12380],
+    ],
+  },
+  {
+    id: 'town_xikou_cross',
+    name: '溪口鄉中正東路南北向老街',
+    routeCode: '溪口中正街',
+    width: 14,
+    points: [
+      [24800, -24920],
+      [24800, -24080],
+    ],
+  },
+  {
+    id: 'town_zhuqi_cross',
+    name: '竹崎鄉中華路・竹崎車站街廓',
+    routeCode: '竹崎中華路',
+    width: 15,
+    points: [
+      [40295, -16540],
+      [40295, -15700],
+    ],
+  },
+  {
+    id: 'town_meishan_main',
+    name: '梅山鄉中山路・梅花公園街區',
+    routeCode: '梅山中山路',
+    width: 15,
+    points: [
+      [42800, -23400],
+      [43620, -23400],
+      [45300, -20110],
+    ],
+  },
+  {
+    id: 'town_meishan_taiping',
+    name: '梅山鄉太平雲梯老街・茶園山道',
+    routeCode: '梅山太平街',
+    width: 14,
+    points: [
+      [44900, -20110],
+      [45720, -20110],
+    ],
+  },
+  {
+    id: 'town_fanlu_chukou',
+    name: '番路鄉觸口天長地久雙橋商店街',
+    routeCode: '觸口天長街',
+    width: 15,
+    points: [
+      [44995, -7260],
+      [45450, -7650],
+      [45820, -7650],
+    ],
+  },
+  {
+    id: 'town_fanlu_ziyun',
+    name: '番路鄉半天岩紫雲寺老街',
+    routeCode: '番路半天岩',
+    width: 14,
+    points: [
+      [41400, -9800],
+      [42200, -9800],
+    ],
+  },
+  {
+    id: 'town_alishan_station',
+    name: '阿里山鄉祝山觀日樓・沼平櫻花林線',
+    routeCode: '阿里山祝山線',
+    width: 14,
+    points: [
+      [65680, -14735],
+      [66040, -14735],
+      [66850, -14950],
+    ],
+  },
 ];
 
 function distPointToSegmentXZ(
@@ -3076,22 +3515,34 @@ export function getChiayiTerrainHeight(x: number, z: number): number {
 
 export const CHIAYI_COUNTY_GRASSLANDS: GrasslandDef[] = [
   { id: 'chiayi_grass_dongshi', name: '東石海風牧草園', cx: -1150, cz: -7900, w: 620, d: 460 },
+  { id: 'chiayi_grass_aogu', name: '東石鰲鼓濕地紅樹林綠原', cx: -1200, cz: -13800, w: 740, d: 560 },
   { id: 'chiayi_grass_puzi', name: '朴子溪南大草原', cx: 6400, cz: -8400, w: 740, d: 520 },
+  { id: 'chiayi_grass_liujiao', name: '六腳蔗埕綠意草坡', cx: 11800, cz: -14500, w: 720, d: 520 },
   { id: 'chiayi_grass_taibao', name: '太保高鐵東側綠地', cx: 18900, cz: -10200, w: 720, d: 540 },
   { id: 'chiayi_grass_lucao', name: '鹿草開闊農牧草原', cx: 13800, cz: -2800, w: 760, d: 560 },
   { id: 'chiayi_grass_yizhu', name: '義竹南野綠草原', cx: 10200, cz: 3900, w: 700, d: 520 },
   { id: 'chiayi_grass_xingang', name: '新港田園草坡', cx: 18400, cz: -18200, w: 680, d: 480 },
+  { id: 'chiayi_grass_xikou', name: '溪口竹林鄉野草原', cx: 23500, cz: -23400, w: 720, d: 520 },
   { id: 'chiayi_grass_minxiong', name: '民雄鳳梨山丘草地', cx: 31800, cz: -17800, w: 720, d: 520 },
+  { id: 'chiayi_grass_dalin', name: '大林慢城草原綠地', cx: 29400, cz: -23400, w: 740, d: 520 },
+  { id: 'chiayi_grass_shuishang', name: '水上北回歸線綠草坪', cx: 25600, cz: -4300, w: 720, d: 500 },
+  { id: 'chiayi_grass_chiayi', name: '嘉義都會公園大草坪', cx: 28800, cz: -12800, w: 740, d: 540 },
   { id: 'chiayi_grass_chukou', name: '觸口牛埔仔大草原', cx: 44100, cz: -7950, w: 780, d: 560 },
+  { id: 'chiayi_grass_meishan', name: '梅山高山茶園草坡', cx: 44400, cz: -21600, w: 760, d: 540 },
+  { id: 'chiayi_grass_dapu', name: '大埔曾文湖畔大草原', cx: 43800, cz: 7600, w: 740, d: 520 },
 ];
 
 // [cx, cz, w, d, hasSolar]
 export const CHIAYI_COUNTY_FISHPONDS: Array<[number, number, number, number, boolean]> = [
   [-1310, -8040, 220, 210, true],   // inside chiayi_grass_dongshi
   [-980, -7760, 200, 190, false],
+  [-1100, -11200, 380, 360, true],  // Dongshi / Aogu coastal fishponds
+  [-1350, -15800, 420, 420, true],
   [520, -6400, 420, 460, true],
   [2100, -7200, 440, 480, true],
+  [5200, -5200, 420, 420, true],    // Dongshi-Puzi-Budai inland fishponds
   [6220, -8560, 240, 220, true],    // inside chiayi_grass_puzi
+  [6800, 6200, 380, 360, true],     // Yizhu southern aquaculture zone
   [10020, 3760, 220, 210, false],   // inside chiayi_grass_yizhu
 ];
 
@@ -3099,16 +3550,22 @@ export const CHIAYI_COUNTY_FISHPONDS: Array<[number, number, number, number, boo
 export const CHIAYI_COUNTY_PADDY_FIELDS: Array<[number, number, number, number]> = [
   [-990, -8050, 220, 200],          // on dongshi meadow edge
   [6590, -8240, 280, 240],          // inside puzi grassland
+  [11800, -14500, 340, 280],        // inside liujiao grassland
   [18720, -10060, 320, 260],        // inside taibao grassland
   [19100, -10360, 280, 220],
   [13620, -2640, 320, 260],         // inside lucao grassland
   [14010, -2960, 290, 240],
   [10390, 4040, 280, 230],          // inside yizhu grassland
   [18400, -18200, 340, 260],        // inside xingang grassland
+  [23500, -23400, 340, 260],        // inside xikou grassland
   [31800, -17800, 340, 260],        // inside minxiong grassland
+  [29400, -23400, 340, 280],        // inside dalin grassland
+  [25600, -4300, 320, 240],         // inside shuishang grassland
   [13400, -11800, 460, 420],
   [21400, -14200, 480, 440],
   [26200, -21400, 480, 440],
+  [17200, -15200, 440, 400],
+  [21200, -2200, 440, 400],
 ];
 
 export const CHIAYI_RURAL_HOMESTEADS: SparseRuralHomesteadSpec[] = (() => {
@@ -3199,6 +3656,203 @@ export const CHIAYI_RURAL_HOMESTEADS: SparseRuralHomesteadSpec[] = (() => {
   });
 })();
 
+export interface RoadTunnelSpec {
+  id: string;
+  name: string;
+  routeCode: string;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  dirX: number;
+  dirZ: number;
+  yaw: number;
+  length: number;
+  width: number;
+  height: number;
+  yA: number;
+  yB: number;
+}
+
+export interface TunnelZone {
+  id: string;
+  name: string;
+  ax: number;
+  az: number;
+  dirX: number;
+  dirZ: number;
+  length: number;
+  halfWidth: number;
+  height: number;
+  yA: number;
+  yB: number;
+}
+
+function buildTunnelSpecFromRoad(
+  id: string,
+  name: string,
+  routeCode: string,
+  pts: Array<[number, number]>,
+  segIdx: number,
+  tCenter: number,
+  length: number,
+  width: number,
+  height: number
+): RoadTunnelSpec {
+  const [p0x, p0z] = pts[segIdx];
+  const [p1x, p1z] = pts[segIdx + 1];
+  const segLen = Math.max(1, Math.hypot(p1x - p0x, p1z - p0z));
+  const dirX = (p1x - p0x) / segLen;
+  const dirZ = (p1z - p0z) / segLen;
+  const cx = p0x + (p1x - p0x) * tCenter;
+  const cz = p0z + (p1z - p0z) * tCenter;
+  const ax = cx - dirX * (length * 0.5);
+  const az = cz - dirZ * (length * 0.5);
+  const bx = cx + dirX * (length * 0.5);
+  const bz = cz + dirZ * (length * 0.5);
+  return {
+    id,
+    name,
+    routeCode,
+    ax,
+    az,
+    bx,
+    bz,
+    dirX,
+    dirZ,
+    yaw: Math.atan2(dirX, dirZ),
+    length,
+    width,
+    height,
+    yA: getChiayiTerrainHeight(ax, az),
+    yB: getChiayiTerrainHeight(bx, bz),
+  };
+}
+
+export const CHIAYI_ROAD_TUNNELS: RoadTunnelSpec[] = [
+  buildTunnelSpecFromRoad(
+    'tunnel_chukou_longmei',
+    '台18線觸口龍美山嶺隧道',
+    '台18線',
+    CHIAYI_COUNTY_ROADS[9].points,
+    2,
+    0.26,
+    136,
+    19.4,
+    7.8
+  ),
+  buildTunnelSpecFromRoad(
+    'tunnel_xiding_clouds',
+    '台18線隙頂雲海長隧道',
+    '台18線',
+    CHIAYI_COUNTY_ROADS[9].points,
+    3,
+    0.24,
+    128,
+    19.4,
+    7.8
+  ),
+  buildTunnelSpecFromRoad(
+    'tunnel_zengwen_ridge',
+    '台3線曾文水庫護山隧道',
+    '台3線',
+    CHIAYI_COUNTY_ROADS[8].points,
+    5,
+    0.30,
+    120,
+    18.6,
+    7.8
+  ),
+];
+
+export function computeTunnelContaining(
+  x: number,
+  y: number,
+  z: number,
+  tunnels: readonly TunnelZone[] = CHIAYI_ROAD_TUNNELS.map((t) => ({
+    id: t.id,
+    name: t.name,
+    ax: t.ax,
+    az: t.az,
+    dirX: t.dirX,
+    dirZ: t.dirZ,
+    length: t.length,
+    halfWidth: t.width * 0.5,
+    height: t.height,
+    yA: t.yA,
+    yB: t.yB,
+  }))
+): { tunnel: TunnelZone; floorY: number; ceilingY: number } | null {
+  for (let i = 0; i < tunnels.length; i++) {
+    const t = tunnels[i];
+    const dx = x - t.ax;
+    const dz = z - t.az;
+    const along = dx * t.dirX + dz * t.dirZ;
+    if (along < 0 || along > t.length) continue;
+    const perp = dx * -t.dirZ + dz * t.dirX;
+    if (Math.abs(perp) > t.halfWidth) continue;
+    const frac = along / Math.max(1, t.length);
+    const floorY = t.yA + (t.yB - t.yA) * frac;
+    const ceilingY = floorY + t.height;
+    if (y >= floorY - 2.2 && y <= ceilingY + 0.2) {
+      return { tunnel: t, floorY, ceilingY };
+    }
+  }
+  return null;
+}
+
+export function computeTunnelProximity(
+  x: number,
+  z: number,
+  tunnels: readonly TunnelZone[] = CHIAYI_ROAD_TUNNELS.map((t) => ({
+    id: t.id,
+    name: t.name,
+    ax: t.ax,
+    az: t.az,
+    dirX: t.dirX,
+    dirZ: t.dirZ,
+    length: t.length,
+    halfWidth: t.width * 0.5,
+    height: t.height,
+    yA: t.yA,
+    yB: t.yB,
+  })),
+  approachMarginM = 65
+): number {
+  let maxProx = 0;
+  for (let i = 0; i < tunnels.length; i++) {
+    const t = tunnels[i];
+    const dx = x - t.ax;
+    const dz = z - t.az;
+    const along = dx * t.dirX + dz * t.dirZ;
+    const perp = Math.abs(dx * -t.dirZ + dz * t.dirX);
+    if (perp > t.halfWidth + 24) continue;
+    const alongDist = along < 0 ? -along : along > t.length ? along - t.length : 0;
+    if (alongDist === 0 && perp <= t.halfWidth + 4) {
+      return 1;
+    }
+    const radial = Math.hypot(alongDist, Math.max(0, perp - t.halfWidth));
+    if (radial < approachMarginM) {
+      const p = 1 - radial / approachMarginM;
+      if (p > maxProx) maxProx = p;
+    }
+  }
+  return maxProx;
+}
+
+function isInsideTunnelEnvelopeXZ(x: number, z: number, pad = 22): boolean {
+  for (let i = 0; i < CHIAYI_ROAD_TUNNELS.length; i++) {
+    const t = CHIAYI_ROAD_TUNNELS[i];
+    const dx = x - t.ax;
+    const dz = z - t.az;
+    const along = dx * t.dirX + dz * t.dirZ;
+    if (along < -pad || along > t.length + pad) continue;
+    const perp = Math.abs(dx * -t.dirZ + dz * t.dirX);
+    if (perp <= t.width * 0.5 + pad) return true;
+  }
+  return false;
+}
+
 export interface UtilityPoleStreetlightSpec {
   x: number;
   z: number;
@@ -3207,28 +3861,35 @@ export interface UtilityPoleStreetlightSpec {
   poleHeight: number;
   armLength: number;
   roadName: string;
+  isLed?: boolean;
 }
 
 /**
- * 在嘉義縣跨鄉鎮空曠鄉間公路兩側電線桿附掛路燈（高度約五台轎車 = 7.50m，燈臂長度約一台機車 = 1.85m）
+ * 在嘉義縣跨鄉鎮公路與 18 鄉鎮市城鎮街道兩側附掛路燈（高度 7.50m、燈臂 1.85m），
+ * 同時區分高壓鈉燈暖黃光（省縣道）與 LED 柔白光（市區與主要幹道），確保夜間與雨天真實點亮路面。
  */
-export function getChiayiUtilityPoleStreetlights(spacingM = 280): UtilityPoleStreetlightSpec[] {
+export function getChiayiUtilityPoleStreetlights(spacingM = 200): UtilityPoleStreetlightSpec[] {
   const out: UtilityPoleStreetlightSpec[] = [];
   for (const road of CHIAYI_COUNTY_ROADS) {
+    const isTownStreet = road.id.startsWith('town_') || road.id === 'county_tai1' || road.id === 'county_168';
+    const step = road.id.startsWith('town_') ? Math.min(72, spacingM) : spacingM;
     let sideToggle = 1;
     for (let i = 0; i < road.points.length - 1; i++) {
       const [ax, az] = road.points[i];
       const [bx, bz] = road.points[i + 1];
       const dist = Math.hypot(bx - ax, bz - az);
-      if (dist < 80) continue;
+      if (dist < 60) continue;
       const tx = (bx - ax) / dist;
       const tz = (bz - az) / dist;
-      for (let d = 90; d <= dist - 90; d += spacingM) {
+      const margin = road.id.startsWith('town_') ? 42 : 80;
+      for (let d = margin; d <= dist - margin; d += step) {
         const px = ax + tx * d;
         const pz = az + tz * d;
         if (isWaterPure(px, pz)) continue;
         // Skip downtown Budai dense grid where city streetlamps handle lighting
         if (px >= -950 && px <= 1700 && pz >= -750 && pz <= 600) continue;
+        // Skip utility poles inside mountain tunnel envelopes
+        if (isInsideTunnelEnvelopeXZ(px, pz, 20)) continue;
         sideToggle = -sideToggle;
         const nx = -tz * sideToggle;
         const nz = tx * sideToggle;
@@ -3246,6 +3907,7 @@ export function getChiayiUtilityPoleStreetlights(spacingM = 280): UtilityPoleStr
           poleHeight: COUNTY_STREETLAMP_HEIGHT_M,
           armLength: COUNTY_POLE_LAMP_ARM_M,
           roadName: road.name,
+          isLed: isTownStreet,
         });
       }
     }
@@ -3265,6 +3927,8 @@ export interface ChiayiExpresswayDef {
   width: number;
   heightAboveTerrain: number;
   points: Array<[number, number]>;
+  /** Optional per-vertex heights above terrain to blend smoothly across interchanges */
+  pointHeights?: number[];
 }
 
 export interface ChiayiExpresswayRampDef {
@@ -3278,6 +3942,19 @@ export interface ChiayiExpresswayRampDef {
   bx: number;
   bz: number;
   mergeHeightAboveTerrain: number;
+}
+
+export function getChiayiExpresswayPointHeight(
+  exp: ChiayiExpresswayDef,
+  segIdx: number,
+  t: number
+): number {
+  if (!exp.pointHeights || exp.pointHeights.length !== exp.points.length) {
+    return exp.heightAboveTerrain;
+  }
+  const h0 = exp.pointHeights[segIdx] ?? exp.heightAboveTerrain;
+  const h1 = exp.pointHeights[segIdx + 1] ?? h0;
+  return h0 + (h1 - h0) * t;
 }
 
 export const CHIAYI_EXPRESSWAYS: ChiayiExpresswayDef[] = [
@@ -3297,30 +3974,32 @@ export const CHIAYI_EXPRESSWAYS: ChiayiExpresswayDef[] = [
   },
   {
     id: 'exp_tai82_viaduct',
-    name: '台82線東西向快速公路高架（東石—朴子—太保高鐵—嘉義系統—水上）',
+    name: '台82線東西向快速公路高架（朴子—太保高鐵—嘉義系統—水上）',
     routeCode: '台82線高架',
     width: 22,
     heightAboveTerrain: 9.4,
     points: [
-      [-1200, -7600],
       [9245, -7600],
       [17010, -7600],
       [22600, -7600],
       [26410, -6500],
       [32200, -6500],
     ],
+    pointHeights: [9.4, 9.4, 10.2, 9.4, 9.4],
   },
   {
     id: 'exp_tai61_dongshi',
     name: '台61線西濱快速公路北延東石聯絡高架段',
     routeCode: '台61北延',
-    width: 20,
-    heightAboveTerrain: 8.8,
+    width: 24,
+    heightAboveTerrain: 9.2,
     points: [
-      [1056, -4420],
+      [1608, -4420],
+      [1056, -4720],
       [-200, -6200],
       [-1200, -7600],
     ],
+    pointHeights: [HWY61_DECK_Y, 9.0, 9.2, 9.4],
   },
 ];
 
@@ -3329,21 +4008,21 @@ export const CHIAYI_EXPRESSWAY_RAMPS: ChiayiExpresswayRampDef[] = [
     id: 'ramp_dongshi_tai82',
     name: '東石漁人碼頭・台82 / 台61 雙向交流道匝道',
     width: 12,
-    ax: -1750,
-    az: -8100,
+    ax: -1860,
+    az: -8020,
     bx: -1200,
     bz: -7600,
-    mergeHeightAboveTerrain: 9.1,
+    mergeHeightAboveTerrain: 9.4,
   },
   {
     id: 'ramp_tai61_guogou',
     name: '過溝台17線・台61北延東石高架入口匝道',
     width: 12,
     ax: 1056,
-    az: -4040,
+    az: -4020,
     bx: 1056,
-    bz: -4420,
-    mergeHeightAboveTerrain: 8.8,
+    bz: -4720,
+    mergeHeightAboveTerrain: 9.0,
   },
   {
     id: 'ramp_puzi_north',
@@ -3359,7 +4038,7 @@ export const CHIAYI_EXPRESSWAY_RAMPS: ChiayiExpresswayRampDef[] = [
     id: 'ramp_puzi_south',
     name: '朴子義竹台19線・台82線南側交流道匝道',
     width: 12,
-    ax: 9080,
+    ax: 9156,
     az: -6580,
     bx: 9245,
     bz: -7600,
@@ -3383,14 +4062,14 @@ export const CHIAYI_EXPRESSWAY_RAMPS: ChiayiExpresswayRampDef[] = [
     az: -7600,
     bx: 22600,
     bz: -7600,
-    mergeHeightAboveTerrain: 9.8,
+    mergeHeightAboveTerrain: 10.2,
   },
   {
     id: 'ramp_nat1_beigang',
     name: '國道1號嘉義交流道（縣159甲北港路百貨商圈匝道）',
     width: 12,
-    ax: 23780,
-    az: -16250,
+    ax: 23745,
+    az: -16275,
     bx: 22600,
     bz: -16800,
     mergeHeightAboveTerrain: 10.2,
@@ -3400,7 +4079,7 @@ export const CHIAYI_EXPRESSWAY_RAMPS: ChiayiExpresswayRampDef[] = [
     name: '國道1號民雄／新港交流道匝道',
     width: 12,
     ax: 23950,
-    az: -19700,
+    az: -19715,
     bx: 22600,
     bz: -19700,
     mergeHeightAboveTerrain: 10.2,
@@ -3420,15 +4099,55 @@ export const CHIAYI_EXPRESSWAY_RAMPS: ChiayiExpresswayRampDef[] = [
     name: '台82線水上交流道（台1線／太陽館聯絡匝道）',
     width: 12,
     ax: 26410,
-    az: -5660,
+    az: -5600,
     bx: 26410,
     bz: -6500,
     mergeHeightAboveTerrain: 9.4,
   },
+  {
+    id: 'ramp_tai82_zhongpu_end',
+    name: '台82線東端中埔下地銜接匝道',
+    width: 18,
+    ax: 33400,
+    az: -6500,
+    bx: 32200,
+    bz: -6500,
+    mergeHeightAboveTerrain: 9.4,
+  },
+  {
+    id: 'ramp_nat1_north_grade',
+    name: '國道1號大林北端下地聯絡匝道',
+    width: 20,
+    ax: 22600,
+    az: -27350,
+    bx: 22600,
+    bz: -26400,
+    mergeHeightAboveTerrain: 10.2,
+  },
+  {
+    id: 'ramp_nat1_south_grade',
+    name: '國道1號水上南端下地聯絡匝道',
+    width: 20,
+    ax: 22600,
+    az: 4750,
+    bx: 22600,
+    bz: 3800,
+    mergeHeightAboveTerrain: 10.2,
+  },
+  {
+    id: 'ramp_hwy61_beimen_end',
+    name: '台61線北門南端井仔腳鹽田下地匝道',
+    width: 18,
+    ax: 1608,
+    az: 13340,
+    bx: 1608,
+    bz: 13200,
+    mergeHeightAboveTerrain: HWY61_DECK_Y,
+  },
 ];
 
 export function computeChiayiExpresswayHeight(x: number, z: number, currentY = 0): number | null {
-  if (x < -2100 || x > 33500 || z < -27000 || z > 4400) return null;
+  if (x < -2150 || x > 34000 || z < -27800 || z > 13600) return null;
 
   for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
     const half = r.width * 0.5 + 1.2;
@@ -3447,7 +4166,10 @@ export function computeChiayiExpresswayHeight(x: number, z: number, currentY = 0
     if (Math.hypot(x - cx, z - cz) <= half) {
       const terrainH = getChiayiTerrainHeight(x, z);
       const rampY = terrainH + t * r.mergeHeightAboveTerrain;
-      if (currentY >= terrainH - 1.2 && currentY <= rampY + 3.4) {
+      if (
+        (t <= 0.28 && currentY >= terrainH - 1.2 && currentY <= terrainH + 3.4) ||
+        (currentY >= terrainH - 1.2 && Math.abs(currentY - rampY) <= 4.0)
+      ) {
         return Number(rampY.toFixed(3));
       }
     }
@@ -3464,9 +4186,17 @@ export function computeChiayiExpresswayHeight(x: number, z: number, currentY = 0
       const minZ = Math.min(az, bz) - half;
       const maxZ = Math.max(az, bz) + half;
       if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
-      if (distPointToSegmentXZ(x, z, ax, az, bx, bz) <= half) {
-        const deckY = getChiayiTerrainHeight(x, z) + exp.heightAboveTerrain;
-        if (currentY >= deckY - 3.6) {
+      const vx = bx - ax;
+      const vz = bz - az;
+      const lenSq = vx * vx + vz * vz;
+      if (lenSq < 1e-4) continue;
+      const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / lenSq));
+      const cx = ax + t * vx;
+      const cz = az + t * vz;
+      if (Math.hypot(x - cx, z - cz) <= half) {
+        const hAbove = getChiayiExpresswayPointHeight(exp, i, t);
+        const deckY = getChiayiTerrainHeight(x, z) + hAbove;
+        if (currentY >= deckY - 3.8) {
           return Number(deckY.toFixed(3));
         }
       }
@@ -3476,7 +4206,7 @@ export function computeChiayiExpresswayHeight(x: number, z: number, currentY = 0
 }
 
 export function isOnChiayiExpresswayDeckOrRamp(x: number, z: number): boolean {
-  if (x < -2100 || x > 33500 || z < -27000 || z > 4400) return false;
+  if (x < -2150 || x > 34000 || z < -27800 || z > 13600) return false;
   for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
     const half = r.width * 0.5 + 1.2;
     if (distPointToSegmentXZ(x, z, r.ax, r.az, r.bx, r.bz) <= half) return true;
@@ -3878,7 +4608,356 @@ export const CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES: ChiayiEnterableStructureSpec[]
     ]
   );
 
-  // 5. 跨鄉鎮幹道沿線聚落／超商／百貨（縣168、縣157/159、縣159甲、縣163、台17、台19、台1）
+  // 5. 其餘 14 鄉鎮市 1:1 城鎮街道建築群（嘉義市、水上、民雄、大林、義竹、鹿草、六腳、溪口、中埔、竹崎、梅山、番路、大埔、阿里山）
+  const extraTownBlocks: Array<{
+    prefix: string;
+    township: string;
+    pts: Array<[number, number]>;
+    roadWidth: number;
+    steps: number[];
+    categories: ChiayiStructureCategory[];
+    names: string[];
+    sideStart?: 1 | -1;
+  }> = [
+    {
+      prefix: 'chiayi_zs',
+      township: '嘉義市',
+      pts: [[29550, -11360], [31800, -11200]],
+      roadWidth: 20,
+      steps: [0.06, 0.13, 0.27, 0.34, 0.42, 0.5, 0.58, 0.66, 0.8, 0.88, 0.94],
+      categories: ['mall', 'store', 'restaurant', 'shophouse', 'apartment', 'mall', 'civic', 'shophouse', 'restaurant', 'store', 'apartment'],
+      names: [
+        '嘉義中央遠東生活百貨廣場',
+        '7-ELEVEN 嘉義中山噴水門市',
+        '嘉義噴水老牌火雞肉飯總店',
+        '嘉義中山路商辦精品騎樓',
+        '嘉義站前地標都會景觀大廈',
+        '秀泰風格嘉義影城購物商場',
+        '嘉義市政文化中心展演廳',
+        '嘉義老字號方塊酥伴手禮旗艦店',
+        '林聰明風味沙鍋魚頭老店',
+        '全家嘉義圓環文化旗艦店',
+        '嘉義東區棒球場景觀御苑',
+      ],
+    },
+    {
+      prefix: 'chiayi_wh',
+      township: '嘉義市',
+      pts: [[29980, -11920], [29980, -10750]],
+      roadWidth: 16,
+      steps: [0.08, 0.17, 0.27, 0.37, 0.63, 0.73, 0.83, 0.92],
+      categories: ['restaurant', 'shophouse', 'store', 'mall', 'restaurant', 'shophouse', 'apartment', 'store'],
+      names: [
+        '文化路夜市炭烤脆皮雞排攤',
+        '文化路御香屋手搖飲料名店',
+        '7-ELEVEN 嘉義文化夜市門市',
+        '文化路蘭井生活百貨城',
+        '文化路豆花阿娥老字號甜品館',
+        '文化路潮牌服飾透天騎樓',
+        '嘉義西區文化商圈電梯華廈',
+        '全家嘉義延平文化店',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'chiayi_ls',
+      township: '嘉義市',
+      pts: [[29980, -11800], [31850, -11800]],
+      roadWidth: 17,
+      steps: [0.12, 0.24, 0.38, 0.52, 0.78, 0.92],
+      categories: ['mall', 'civic', 'townhouse', 'restaurant', 'store', 'apartment'],
+      names: [
+        '嘉義耐斯松屋百貨購物中心',
+        '阿里山林鐵北門木造驛站館',
+        '林森東路文創檜木透天住宅',
+        '北門車站老屋咖啡烘焙館',
+        '7-ELEVEN 嘉義北門林森店',
+        '嘉義林森東路文教雙拼華廈',
+      ],
+    },
+    {
+      prefix: 'shuishang_st',
+      township: '水上鄉',
+      pts: [[26020, -5600], [26820, -5600]],
+      roadWidth: 17,
+      steps: [0.1, 0.2, 0.32, 0.68, 0.8, 0.92],
+      categories: ['store', 'restaurant', 'shophouse', 'mall', 'townhouse', 'store'],
+      names: [
+        '7-ELEVEN 水上太陽館門市',
+        '水上鴨肉羹牛肉湯熱食館',
+        '水上中興路農會超商老街',
+        '水上北回購物生活百貨廣場',
+        '水上中正重劃區三層透天宅',
+        '全家水上中興路旗艦店',
+      ],
+    },
+    {
+      prefix: 'shuishang_ap',
+      township: '水上鄉',
+      pts: [[24650, -7050], [25650, -7050]],
+      roadWidth: 18,
+      steps: [0.12, 0.45, 0.72, 0.88],
+      categories: ['civic', 'store', 'restaurant', 'townhouse'],
+      names: [
+        '嘉義航空站航廈旅客服務中心',
+        '7-ELEVEN 水上航空站門市',
+        '水上機場前牛肉麵旅人食堂',
+        '水上台1線南靖糖廠宿舍透天',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'minxiong_ccu_st',
+      township: '民雄鄉',
+      pts: [[29750, -19660], [30700, -19660]],
+      roadWidth: 17,
+      steps: [0.08, 0.18, 0.3, 0.68, 0.8, 0.92],
+      categories: ['store', 'restaurant', 'mall', 'shophouse', 'apartment', 'store'],
+      names: [
+        '7-ELEVEN 民雄神農中正門市',
+        '中正大學鳳梨旺萊山咖啡館',
+        '民雄大學城生活百貨商場',
+        '神農路書香影印複合店鋪',
+        '民雄大學城學生景觀寓所',
+        '全家民雄中正大學旗艦店',
+      ],
+    },
+    {
+      prefix: 'minxiong_gs_st',
+      township: '民雄鄉',
+      pts: [[27500, -19800], [28300, -19800]],
+      roadWidth: 15,
+      steps: [0.1, 0.24, 0.68, 0.82, 0.94],
+      categories: ['restaurant', 'store', 'restaurant', 'shophouse', 'townhouse'],
+      names: [
+        '民雄正宗火車站前鵝肉亭總店',
+        '7-ELEVEN 民雄和平路門市',
+        '民雄大士爺廟口古早冰品麵館',
+        '民雄和平路文青伴手禮店面',
+        '民雄車站東街經典三層透天',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'dalin_st',
+      township: '大林鎮',
+      pts: [[29900, -24760], [30700, -24760]],
+      roadWidth: 15,
+      steps: [0.1, 0.24, 0.36, 0.68, 0.82, 0.92],
+      categories: ['store', 'shophouse', 'restaurant', 'mall', 'townhouse', 'civic'],
+      names: [
+        '7-ELEVEN 大林米蘭車站門市',
+        '大林糖廠冰品販賣老街店鋪',
+        '大林臭豆腐肉圓老字號餐館',
+        '大林慢城生活百貨購物中心',
+        '大林中正路木造風透天民宅',
+        '大林慈濟慢城健康文化館',
+      ],
+    },
+    {
+      prefix: 'yizhu_st',
+      township: '義竹鄉',
+      pts: [[8420, 4590], [9250, 4590]],
+      roadWidth: 16,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'townhouse', 'restaurant', 'shophouse', 'gable', 'store'],
+      names: [
+        '7-ELEVEN 義竹中正門市',
+        '義竹翁宅旁三層連棟透天',
+        '義竹玉米黃金雞在地風味餐館',
+        '義竹農會超市雜貨騎樓店面',
+        '義竹南野紅磚古早三合院民宅',
+        '全家義竹仁里綠能超商',
+      ],
+    },
+    {
+      prefix: 'lucao_st',
+      township: '鹿草鄉',
+      pts: [[14750, -3940], [15580, -3940]],
+      roadWidth: 16,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'shophouse', 'restaurant', 'townhouse', 'gable', 'store'],
+      names: [
+        '7-ELEVEN 鹿草圓山門市',
+        '鹿草火燒莊農特產店鋪透天',
+        '鹿草和樂食堂鴨肉羹料理館',
+        '鹿草鄉治中心三層精裝透天',
+        '鹿草西瓜田中紅瓦平房老宅',
+        '全家鹿草西井便利商店',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'liujiao_st',
+      township: '六腳鄉',
+      pts: [[12000, -12800], [12800, -12800]],
+      roadWidth: 15,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'shophouse', 'restaurant', 'townhouse', 'gable', 'civic'],
+      names: [
+        '7-ELEVEN 六腳蒜頭糖廠店',
+        '六腳五分車蔗埕文創商品店',
+        '六腳蒜香黑白切在地美食館',
+        '六腳老街兩層樓街屋透天',
+        '六腳朴子溪北岸傳統磚砌老宅',
+        '六腳鄉農業民俗資料陳列館',
+      ],
+    },
+    {
+      prefix: 'xikou_st',
+      township: '溪口鄉',
+      pts: [[24400, -24500], [25200, -24500]],
+      roadWidth: 14,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'restaurant', 'shophouse', 'townhouse', 'gable', 'store'],
+      names: [
+        '7-ELEVEN 溪口老街門市',
+        '溪口鳥仔餅竹編工藝茶屋',
+        '溪口中正街傳統米糕店鋪',
+        '溪口北極殿旁精裝透天住宅',
+        '溪口客家古早紅磚坡頂民宅',
+        '全家溪口鄉公所便利商店',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'zhongpu_st',
+      township: '中埔鄉',
+      pts: [[36400, -7600], [37200, -7600]],
+      roadWidth: 15,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'restaurant', 'shophouse', 'mall', 'townhouse', 'store'],
+      names: [
+        '7-ELEVEN 中埔頂六門市',
+        '中埔甕窯雞阿里山山門料理館',
+        '中埔穀倉絲瓜絡伴手禮鋪',
+        '中埔台18山門生活百貨賣場',
+        '中埔綠隧旁樟樹庭園透天宅',
+        '全家中埔和睦旗艦超商',
+      ],
+    },
+    {
+      prefix: 'zhuqi_st',
+      township: '竹崎鄉',
+      pts: [[39900, -16120], [40700, -16120]],
+      roadWidth: 14,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'restaurant', 'shophouse', 'townhouse', 'gable', 'civic'],
+      names: [
+        '7-ELEVEN 竹崎親水門市',
+        '竹崎老街外省麵麻竹筍餐廳',
+        '竹崎中山路林鐵木屋商行',
+        '竹崎親水公園對面景觀透天',
+        '竹崎山麓木造雙坡茶行老宅',
+        '竹崎森林鐵路車站旅客館',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'meishan_st',
+      township: '梅山鄉',
+      pts: [[42800, -23400], [43620, -23400]],
+      roadWidth: 15,
+      steps: [0.1, 0.24, 0.36, 0.66, 0.8, 0.92],
+      categories: ['store', 'shophouse', 'restaurant', 'townhouse', 'gable', 'store'],
+      names: [
+        '7-ELEVEN 梅山梅花門市',
+        '梅山老街蜜餞梅子伴手禮店',
+        '梅山山產苦茶油雞風味餐廳',
+        '梅山中山路三層山景透天宅',
+        '梅山茶農紅磚斜頂山居房舍',
+        '全家梅山太平山門便利店',
+      ],
+    },
+    {
+      prefix: 'meishan_tp_st',
+      township: '梅山鄉',
+      pts: [[44900, -20110], [45720, -20110]],
+      roadWidth: 14,
+      steps: [0.12, 0.3, 0.72, 0.9],
+      categories: ['restaurant', 'shophouse', 'store', 'townhouse'],
+      names: [
+        '太平雲梯冬瓜茶高山愛玉屋',
+        '太平老街高山烏龍茶莊店鋪',
+        '全家太平雲梯高山門市',
+        '梅山太平雲霧山莊民宿透天',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'fanlu_st',
+      township: '番路鄉',
+      pts: [[41400, -9800], [42200, -9800]],
+      roadWidth: 14,
+      steps: [0.1, 0.26, 0.72, 0.88],
+      categories: ['store', 'restaurant', 'shophouse', 'townhouse'],
+      names: [
+        '7-ELEVEN 番路半天岩門市',
+        '番路柿餅竹筍山產食堂',
+        '半天岩高山苦茶油商行店鋪',
+        '番路隙頂茶園山坡透天宅',
+      ],
+    },
+    {
+      prefix: 'dapu_st',
+      township: '大埔鄉',
+      pts: [[44400, 8795], [45200, 8795]],
+      roadWidth: 15,
+      steps: [0.1, 0.26, 0.72, 0.88],
+      categories: ['store', 'restaurant', 'shophouse', 'townhouse'],
+      names: [
+        '7-ELEVEN 大埔曾文水庫門市',
+        '大埔佳香砂鍋魚頭水庫鮮魚館',
+        '大埔曾文湖畔小提琴工藝鋪',
+        '大埔湖景山莊聯棟透天民宿',
+      ],
+      sideStart: -1,
+    },
+    {
+      prefix: 'fenqihu_st',
+      township: '竹崎鄉',
+      pts: [[55000, -12200], [55800, -12200]],
+      roadWidth: 14,
+      steps: [0.1, 0.26, 0.72, 0.88],
+      categories: ['restaurant', 'shophouse', 'store', 'gable'],
+      names: [
+        '奮起湖阿良木盒鐵路便當老店',
+        '奮起湖百年甜甜圈愛玉老街鋪',
+        '7-ELEVEN 奮起湖高山門市',
+        '奮起湖杉林檜木山居老街房',
+      ],
+    },
+    {
+      prefix: 'alishan_st',
+      township: '阿里山鄉',
+      pts: [[65680, -14735], [66400, -14735]],
+      roadWidth: 14,
+      steps: [0.1, 0.28, 0.72, 0.9],
+      categories: ['store', 'restaurant', 'shophouse', 'gable'],
+      names: [
+        '7-ELEVEN 阿里山森林遊樂區店',
+        '阿里山山葵石鍋高山風味館',
+        '阿里山櫻花林茶屋紀念品店',
+        '阿里山檜木林鐵車站山屋',
+      ],
+      sideStart: -1,
+    },
+  ];
+
+  for (const tb of extraTownBlocks) {
+    addRoadsideRow(
+      tb.prefix,
+      tb.township,
+      tb.pts,
+      tb.roadWidth,
+      tb.steps,
+      tb.categories,
+      tb.names,
+      tb.sideStart ?? 1
+    );
+  }
+
+  // 6. 跨鄉鎮幹道沿線聚落／超商／百貨（縣168、縣157/159、縣159甲、縣163、台17、台19、台1、台3、台18）
   interface CorridorStop {
     id: string;
     township: string;
@@ -3925,15 +5004,25 @@ export const CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES: ChiayiEnterableStructureSpec[]
     { id: 'c159a_2', township: '嘉義市', name: '北港路嘉樂福百貨廣場', category: 'mall', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 0, t: 0.72, roadWidth: 16, side: -1 },
     { id: 'c159a_3', township: '嘉義市', name: '7-ELEVEN 嘉義北港路旗艦店', category: 'store', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 1, t: 0.42, roadWidth: 16, side: 1 },
     { id: 'c159a_4', township: '嘉義市', name: '嘉義世賢北港路透天商辦', category: 'shophouse', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 1, t: 0.68, roadWidth: 16, side: -1 },
-    // 台17線（布袋過溝—東石）
+    // 台17線（布袋過溝—東石—鰲鼓）
     { id: 'ct17_1', township: '東石鄉', name: '布袋過溝建德宮旁超商', category: 'store', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 1, t: 0.38, roadWidth: 18, side: 1 },
     { id: 'ct17_2', township: '東石鄉', name: '台17線掌潭海產熱炒館', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 2, t: 0.42, roadWidth: 18, side: -1 },
     { id: 'ct17_3', township: '東石鄉', name: '東石網寮漁村透天宅', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 3, t: 0.35, roadWidth: 18, side: 1 },
+    { id: 'ct17_4', township: '東石鄉', name: '鰲鼓濕地四股社區超商驛站', category: 'store', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 3, t: 0.72, roadWidth: 18, side: -1 },
     // 台1線（大林—民雄—嘉義市—水上）
     { id: 'ct1_1', township: '民雄鄉', name: '民雄台1線鵝肉街餐廳', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 2, t: 0.36, roadWidth: 20, side: 1 },
     { id: 'ct1_2', township: '嘉義市', name: '嘉義市耐斯松屋風格百貨', category: 'mall', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 2, t: 0.68, roadWidth: 20, side: -1 },
     { id: 'ct1_3', township: '水上鄉', name: '7-ELEVEN 水上台1線大門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 3, t: 0.44, roadWidth: 20, side: 1 },
     { id: 'ct1_4', township: '水上鄉', name: '水上北回歸線生活購物中心', category: 'mall', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 3, t: 0.72, roadWidth: 20, side: -1 },
+    // 台18線阿里山公路（嘉義—中埔—觸口—石棹—阿里山）
+    { id: 'ct18_1', township: '中埔鄉', name: '台18線中埔頂六超商驛站', category: 'store', pts: CHIAYI_COUNTY_ROADS[9].points, seg: 0, t: 0.45, roadWidth: 17, side: 1 },
+    { id: 'ct18_2', township: '番路鄉', name: '觸口山門高山茶飲伴手禮店', category: 'shophouse', pts: CHIAYI_COUNTY_ROADS[9].points, seg: 1, t: 0.55, roadWidth: 17, side: -1 },
+    { id: 'ct18_3', township: '阿里山鄉', name: '7-ELEVEN 石棹阿里山雲海門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[9].points, seg: 3, t: 0.5, roadWidth: 17, side: 1 },
+    { id: 'ct18_4', township: '阿里山鄉', name: '隙頂雲海二延平茶屋餐館', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[9].points, seg: 2, t: 0.52, roadWidth: 17, side: -1 },
+    // 台3線內山公路（梅山—竹崎—番路—大埔）
+    { id: 'ct3_1', township: '竹崎鄉', name: '7-ELEVEN 竹崎鹿滿門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[8].points, seg: 2, t: 0.48, roadWidth: 16, side: 1 },
+    { id: 'ct3_2', township: '番路鄉', name: '台3線番路山居三層透天宅', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[8].points, seg: 4, t: 0.55, roadWidth: 16, side: -1 },
+    { id: 'ct3_3', township: '大埔鄉', name: '大埔西興曾文湖畔景觀商店', category: 'store', pts: CHIAYI_COUNTY_ROADS[8].points, seg: 5, t: 0.55, roadWidth: 16, side: 1 },
   ];
 
   corridorStops.forEach((cs, idx) => {
@@ -3996,3 +5085,153 @@ export const CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES: ChiayiEnterableStructureSpec[]
   return placed;
 })();
 
+export interface FuelStationSpec {
+  id: string;
+  name: string;
+  township: string;
+  brand: 'cpc' | 'formosa';
+  x: number;
+  z: number;
+  rotY: number;
+  radius: number;
+}
+
+export const CHIAYI_FUEL_STATIONS: FuelStationSpec[] = [
+  { id: 'fuel_budai', name: '台灣中油 布袋加油站', township: '布袋鎮', brand: 'cpc', x: 1018, z: 58.5, rotY: 0, radius: 7.5 },
+  { id: 'fuel_puzi', name: '台灣中油 朴子海通路站', township: '朴子市', brand: 'cpc', x: 9490, z: -9040, rotY: Math.PI / 2, radius: 9.5 },
+  { id: 'fuel_taibao', name: '台亞石油 高鐵太保特區站', township: '太保市', brand: 'formosa', x: 16240, z: -9160, rotY: 0, radius: 9.5 },
+  { id: 'fuel_shuishang', name: '台灣中油 水上北回旗艦站', township: '水上鄉', brand: 'cpc', x: 26120, z: -5720, rotY: 0, radius: 9.5 },
+  { id: 'fuel_chiayi_city', name: '台灣中油 嘉義市文化中山站', township: '嘉義市', brand: 'cpc', x: 29720, z: -11480, rotY: 0, radius: 9.5 },
+  { id: 'fuel_minxiong', name: '台亞石油 民雄大學省道站', township: '民雄鄉', brand: 'formosa', x: 30050, z: -19780, rotY: Math.PI / 2, radius: 9.5 },
+  { id: 'fuel_chukou', name: '台灣中油 番路觸口阿里山站', township: '番路鄉', brand: 'cpc', x: 44760, z: -7380, rotY: 0, radius: 9.5 },
+];
+
+export interface CountyWindmillSpec {
+  id: string;
+  x: number;
+  z: number;
+  height: number;
+  bladeLen: number;
+}
+
+export const CHIAYI_COUNTY_WINDMILLS: CountyWindmillSpec[] = [
+  { id: 'wind_dongshi_1', x: -2320, z: -6900, height: 48, bladeLen: 18 },
+  { id: 'wind_dongshi_2', x: -2360, z: -9750, height: 50, bladeLen: 18.5 },
+  { id: 'wind_aogu_1', x: -2180, z: -12800, height: 52, bladeLen: 19 },
+  { id: 'wind_aogu_2', x: -2240, z: -15600, height: 50, bladeLen: 18.5 },
+  { id: 'wind_budai_north', x: 960, z: -5120, height: 46, bladeLen: 17.5 },
+  { id: 'wind_haomei_south', x: -1020, z: 4920, height: 48, bladeLen: 18 },
+  { id: 'wind_beimen_lagoon', x: -1760, z: 10950, height: 46, bladeLen: 17.5 },
+];
+
+export interface CountySolarFarmSpec {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+}
+
+export const CHIAYI_COUNTY_SOLAR_FARMS: CountySolarFarmSpec[] = [
+  { id: 'solar_budai_salt', x: 1840, z: -2600, w: 260, d: 180 },
+  { id: 'solar_yizhu_park', x: 6450, z: 4800, w: 320, d: 220 },
+  { id: 'solar_dongshi_coastal', x: -1020, z: -9850, w: 280, d: 190 },
+  { id: 'solar_beimen_marsh', x: 1220, z: 11200, w: 260, d: 190 },
+];
+
+export type CountyTreeKind = 'banyan' | 'cedar' | 'sakura' | 'camphor' | 'palm';
+
+export interface CountyTreeSpec {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  kind: CountyTreeKind;
+}
+
+/**
+ * 依據海拔、道路林蔭大道與 18 鄉鎮／阿里山林相產生全嘉義縣約 1,400+ 棵樹木規格（確保閃避水體與路面）。
+ */
+export function getChiayiCountyTreeSpecs(): CountyTreeSpec[] {
+  const specs: CountyTreeSpec[] = [];
+  const tryPush = (x: number, z: number, scale: number, kind: CountyTreeKind) => {
+    if (isWaterPure(x, z) || isOnChiayiCountyRoad(x, z)) return;
+    if (isOnChiayiExpresswayDeckOrRamp(x, z)) return;
+    if (isInsideTunnelEnvelopeXZ(x, z, 28)) return;
+    if (x >= -950 && x <= 1750 && z >= -750 && z <= 620) return;
+    for (const lm of CHIAYI_COUNTY_LANDMARKS) {
+      if (Math.hypot(x - lm.x, z - lm.z) < 58) return;
+    }
+    const y = getChiayiTerrainHeight(x, z);
+    specs.push({ x, y, z, scale, kind });
+  };
+
+  // 1. Roadside Boulevard & Green-Tunnel Trees across Chiayi County roads
+  CHIAYI_COUNTY_ROADS.forEach((road, rIdx) => {
+    const isAlishan = road.id === 'county_tai18_alishan' || road.id === 'county_169_fenqihu' || road.id === 'town_alishan_station';
+    const isCamphor = road.id === 'county_139_zhongpu' || road.id === 'town_zhongpu_green' || road.id === 'county_tai3';
+    const spacing = road.id.startsWith('town_') ? 68 : isAlishan || isCamphor ? 140 : 210;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [ax, az] = road.points[i];
+      const [bx, bz] = road.points[i + 1];
+      const dist = Math.hypot(bx - ax, bz - az);
+      if (dist < 60) continue;
+      const tx = (bx - ax) / dist;
+      const tz = (bz - az) / dist;
+      for (let d = 55; d <= dist - 55; d += spacing) {
+        const px = ax + tx * d;
+        const pz = az + tz * d;
+        const nx = -tz;
+        const nz = tx;
+        for (const side of [-1, 1] as const) {
+          const offset = road.width * 0.5 + 4.4 + ((rIdx + Math.floor(d)) % 3) * 0.6;
+          const x = px + nx * side * offset;
+          const z = pz + nz * side * offset;
+          const y = getChiayiTerrainHeight(x, z);
+          const kind: CountyTreeKind =
+            y >= 620
+              ? Math.floor(d + side) % 5 === 0
+                ? 'sakura'
+                : 'cedar'
+              : isCamphor || y >= 48
+                ? 'camphor'
+                : road.id === 'county_tai17_north'
+                  ? 'palm'
+                  : 'banyan';
+          const scale = kind === 'cedar' ? 1.45 + ((Math.floor(d) % 4) * 0.18) : 0.92 + ((Math.floor(d) % 5) * 0.11);
+          tryPush(x, z, scale, kind);
+        }
+      }
+    }
+  });
+
+  // 2. Dense Forest Groves around Mountain Ranges (Zhuqi / Meishan / Fanlu / Dapu / Fenqihu / Alishan) & Coastal Parks
+  const forestCenters: Array<{ cx: number; cz: number; radius: number; count: number; kind: CountyTreeKind; scaleBase: number }> = [
+    { cx: -1650, cz: -13800, radius: 420, count: 44, kind: 'palm', scaleBase: 1.0 },
+    { cx: 14660, cz: -8700, radius: 340, count: 36, kind: 'banyan', scaleBase: 1.1 },
+    { cx: 31800, cz: -10850, radius: 360, count: 48, kind: 'camphor', scaleBase: 1.15 },
+    { cx: 32900, cz: -10100, radius: 460, count: 48, kind: 'camphor', scaleBase: 1.15 },
+    { cx: 36800, cz: -7250, radius: 420, count: 52, kind: 'camphor', scaleBase: 1.25 },
+    { cx: 40300, cz: -15800, radius: 520, count: 60, kind: 'camphor', scaleBase: 1.28 },
+    { cx: 43200, cz: -23100, radius: 480, count: 56, kind: 'sakura', scaleBase: 1.05 },
+    { cx: 45300, cz: -19650, radius: 560, count: 64, kind: 'cedar', scaleBase: 1.45 },
+    { cx: 44995, cz: -6900, radius: 540, count: 58, kind: 'camphor', scaleBase: 1.3 },
+    { cx: 44200, cz: 8200, radius: 620, count: 62, kind: 'camphor', scaleBase: 1.3 },
+    { cx: 55400, cz: -12100, radius: 680, count: 78, kind: 'cedar', scaleBase: 1.65 },
+    { cx: 66040, cz: -14735, radius: 780, count: 120, kind: 'cedar', scaleBase: 1.9 },
+    { cx: 66700, cz: -14950, radius: 520, count: 68, kind: 'sakura', scaleBase: 1.18 },
+  ];
+
+  forestCenters.forEach((fc, fIdx) => {
+    for (let k = 0; k < fc.count; k++) {
+      const goldenAng = k * 2.39996323 + fIdx * 0.7;
+      const dist = 66 + Math.sqrt((k + 0.5) / fc.count) * fc.radius;
+      const x = fc.cx + Math.cos(goldenAng) * dist;
+      const z = fc.cz + Math.sin(goldenAng) * dist;
+      const scale = fc.scaleBase * (0.82 + ((k * 17) % 10) * 0.045);
+      tryPush(x, z, scale, fc.kind);
+    }
+  });
+
+  return specs;
+}

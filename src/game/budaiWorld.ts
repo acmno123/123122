@@ -85,6 +85,7 @@ import {
   createPedestrianSignalTexture,
   createTreeBarkTexture,
   createUtilityPoleBaseReflectorTexture,
+  createVolumetricLightConeTexture,
   createWaterNormalTexture,
   createWoodNormalTexture,
   upgradeWorldMaterialsWithPolyHaven,
@@ -103,18 +104,25 @@ import {
   CHIAYI_COUNTY_LANDMARKS,
   CHIAYI_COUNTY_PADDY_FIELDS,
   CHIAYI_COUNTY_ROADS,
+  CHIAYI_COUNTY_SOLAR_FARMS,
+  CHIAYI_COUNTY_WINDMILLS,
   CHIAYI_EXPRESSWAYS,
   CHIAYI_EXPRESSWAY_RAMPS,
+  CHIAYI_FUEL_STATIONS,
+  CHIAYI_ROAD_TUNNELS,
   CHIAYI_RURAL_HOMESTEADS,
   CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES,
   computeChiayiExpresswayHeight,
   computeHwy61DeckOrRampHeight,
+  computeTunnelContaining,
   COUNTY_POLE_LAMP_ARM_M,
   COUNTY_STREETLAMP_HEIGHT_M,
   CrosswalkPedestrianPlacement,
   evaluatePedestrianSignal,
   evaluateTrafficSignal,
   getAllSignalIntersections,
+  getChiayiCountyTreeSpecs,
+  getChiayiExpresswayPointHeight,
   getChiayiTerrainHeight,
   getChiayiUtilityPoleStreetlights,
   getFourLaneMedianSegments,
@@ -145,6 +153,7 @@ import {
   ROAD_WIDTH_2LANE,
   ROAD_WIDTH_4LANE,
   SignalTimingMode,
+  TunnelZone,
   UTILITY_POLE_LAMP_ARM_LENGTH_M,
   WORLD_BOUNDS,
 } from './worldLayout';
@@ -250,9 +259,23 @@ export interface WorldRefs {
   schoolCampuses: SchoolCampusDef[];
   studentSpawnSpecs: CampusStudentSpawn[];
   streetLampGlowMats: THREE.MeshStandardMaterial[];
-  lampHeadPositions: Array<{ x: number; y: number; z: number; off?: boolean }>;
+  lampHeadPositions: Array<{
+    x: number;
+    y: number;
+    z: number;
+    off?: boolean;
+    isLed?: boolean;
+    kind?: 'street' | 'bridge' | 'tunnel';
+  }>;
   lampGroundGlowMat: THREE.MeshBasicMaterial;
+  lampConeMat: THREE.MeshBasicMaterial;
   lampConesInst: THREE.InstancedMesh;
+  bridgeStripMat: THREE.MeshStandardMaterial;
+  bridgeBeaconMat: THREE.MeshStandardMaterial;
+  tunnelEntranceMat: THREE.MeshStandardMaterial;
+  tunnelInteriorMat: THREE.MeshStandardMaterial;
+  tunnelZones: TunnelZone[];
+  tunnelLuminairePositions: Array<{ x: number; y: number; z: number; isEntrance: boolean }>;
   signEmissiveMats: THREE.MeshStandardMaterial[];
   facadeMaterials: THREE.MeshStandardMaterial[];
   roadMaterials: THREE.MeshPhysicalMaterial[];
@@ -285,6 +308,7 @@ export interface WorldRefs {
   dispose: () => void;
   sprayZone: { x: number; z: number; radius: number };
   fuelZone: { x: number; z: number; radius: number };
+  fuelZones: Array<{ id: string; name: string; x: number; z: number; y: number; radius: number }>;
   gunShopZone: { x: number; z: number; radius: number };
   missionTriggers: Array<{
     id:
@@ -428,7 +452,28 @@ export function buildBudaiWorld(
   const _kdFinalMat = new THREE.Matrix4();
   const _kdZeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   const _kdDirtyInsts = new Set<THREE.InstancedMesh>();
-  const lampHeadPositions: Array<{ x: number; y: number; z: number; off?: boolean }> = [];
+  const lampHeadPositions: Array<{
+    x: number;
+    y: number;
+    z: number;
+    off?: boolean;
+    isLed?: boolean;
+    kind?: 'street' | 'bridge' | 'tunnel';
+  }> = [];
+  const tunnelZones: TunnelZone[] = CHIAYI_ROAD_TUNNELS.map((t) => ({
+    id: t.id,
+    name: t.name,
+    ax: t.ax,
+    az: t.az,
+    dirX: t.dirX,
+    dirZ: t.dirZ,
+    length: t.length,
+    halfWidth: t.width * 0.5,
+    height: t.height,
+    yA: t.yA,
+    yB: t.yB,
+  }));
+  const tunnelLuminairePositions: Array<{ x: number; y: number; z: number; isEntrance: boolean }> = [];
   const knockActions: {
     extinguishSigMast: (mastIdx: number) => void;
     restoreSigMast: (mastIdx: number) => void;
@@ -575,6 +620,10 @@ export function buildBudaiWorld(
   };
 
   const getDistrictAt = (x: number, z: number, currentY = 0): string => {
+    const tHit = computeTunnelContaining(x, currentY, z, tunnelZones);
+    if (tHit) {
+      return `${tHit.tunnel.name}（隧道內）`;
+    }
     for (const iz of interiorZones) {
       if (
         x >= iz.minX &&
@@ -719,9 +768,9 @@ export function buildBudaiWorld(
   addLandPlate(-1180, 2450, 4640, 5360, plainMat);
   // South Budai Corridor down to Bazhang Estuary (x: -140..2450, z: 5360..7400)
   addLandPlate(-140, 2450, 5360, 7400, plainMat);
-  // Tainan Beimen Coastal Plates (z: 8300..13350)
+  // Tainan Beimen Coastal Plates (z: 8300..13350) + SE Plain Bridge to Chiayi South Block (z: 13350..14500)
   addLandPlate(-1840, 2450, 8300, 13350, urbanMat);
-  addLandPlate(2450, 8500, 8300, 13350, plainMat);
+  addLandPlate(2450, 8500, 8300, 14500, plainMat);
 
   // High-Heel Ocean View Park Peninsula (x: -940..-140, z: -340..-80)
   const parkGrassMat = track(
@@ -1050,14 +1099,14 @@ export function buildBudaiWorld(
 
   // Near-Coast Sea, Far Deep Strait, Longgong Creek, Haomeiliao Lagoon, North Sea, Bazhang Estuary, South Beimen Sea
   makeOceanPatch(2600, 19000, isMobileProfile ? 28 : 56, isMobileProfile ? 80 : 140, -1440, 4500, true);
-  makeOceanPatch(7500, 22000, 8, 12, -6490, 4500, false);
+  makeOceanPatch(18000, 32000, 12, 18, -11800, 3000, false);
   makeOceanPatch(2590, 60, 48, 8, 1155, -50, false); // Longgong Creek
   makeOceanPatch(580, 720, 18, 22, -1470, 5000, false); // Haomeiliao Lagoon
   makeOceanPatch(8600, 2600, 20, 10, 4160, -5680, false); // North Sea
   makeOceanPatch(8600, 900, 28, 12, 4160, 7850, false); // Bazhang/Jishui Estuary
-  makeOceanPatch(8600, 2500, 18, 10, 4160, 14600, false); // South Beimen Sea
-  // Chiayi County North Coast Sea (Dongshi West Strait) & Puzi River Channel & Zengwen Reservoir
-  makeOceanPatch(4200, 24000, 10, 16, -4520, -16200, false);
+  makeOceanPatch(12000, 14000, 16, 12, 500, 20350, false); // South Beimen Sea & Tainan Coastal Horizon
+  // Chiayi County North Coast Sea (Dongshi West Strait) & Far NW Horizon + Puzi River Channel & Zengwen Reservoir
+  makeOceanPatch(18000, 34000, 12, 18, -11420, -21000, false);
   makeOceanPatch(28420, 160, 48, 4, 11790, -6440, false, -0.58);
   makeOceanPatch(3700, 3800, 24, 24, 45400, 11500, false, 150.6);
 
@@ -2969,8 +3018,25 @@ if (budaiPuddleMask > 0.01) {
       envMapIntensity: 0.6,
     })
   );
+  const bridgeStripMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 0,
+      roughness: 0.25,
+      metalness: 0.15,
+    })
+  );
+  const bridgeBeaconMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfecdd3,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.2,
+      roughness: 0.22,
+    })
+  );
 
-  // Buxin Bridge at x = -210, z: -82..-18 + Causeway z: -18..226 (with continuous concrete barriers 水泥柵欄)
+  // Buxin Bridge at x = -210, z: -82..-18 + Causeway z: -18..226 (with continuous concrete barriers 水泥柵欄 + 光雕燈條)
   for (let i = 0; i < 20; i++) {
     const t0 = i / 20;
     const t1 = (i + 1) / 20;
@@ -2986,11 +3052,13 @@ if (budaiPuddleMask > 0.01) {
     pushStaticBox(bridgeDeckMat, 14.0, 0.55, segLen + 0.16, -210, midY - 0.27, midZ, -angle, 0, 0, true, false);
     [-6.78, 6.78].forEach((bx) => {
       pushStaticBox(quayMat, 0.44, 1.05, segLen + 0.18, -210 + bx, midY + 0.52, midZ, -angle);
+      pushStaticBox(bridgeStripMat, 0.16, 0.14, segLen + 0.1, -210 + bx, midY + 1.08, midZ, -angle);
     });
   }
   [-6.88, 6.88].forEach((bx) => {
     colliders.push({ minX: -210 + bx - 0.25, maxX: -210 + bx + 0.25, minZ: -82, maxZ: 226, minY: 0, maxY: 7.2 });
     pushStaticBox(quayMat, 0.44, 0.96, 244, -210 + bx, 0.92, 104);
+    pushStaticBox(bridgeStripMat, 0.16, 0.12, 244, -210 + bx, 1.44, 104);
   });
   pushStaticBox(bridgeDeckMat, 14.2, 2.2, 244, -210, -0.65, 104, 0, 0, 0, true, false);
 
@@ -3009,7 +3077,21 @@ if (budaiPuddleMask > 0.01) {
   archR.position.x = -203.0;
   scene.add(archL, archR);
 
-  // Canal bridges across Longgong Creek (with continuous concrete barriers 水泥柵欄)
+  // Buxin steel arch perimeter LED light-strips + apex navigation beacons
+  for (let ai = 0; ai < 18; ai++) {
+    const p0 = archCurve.getPoint(ai / 18);
+    const p1 = archCurve.getPoint((ai + 1) / 18);
+    const sLen = p0.distanceTo(p1);
+    const ang = Math.atan2(p1.y - p0.y, p1.z - p0.z);
+    const my = (p0.y + p1.y) * 0.5;
+    const mz = -50 + (p0.z + p1.z) * 0.5;
+    pushStaticBox(bridgeStripMat, 0.22, 0.22, sLen + 0.08, -217.0, my + 0.62, mz, -ang);
+    pushStaticBox(bridgeStripMat, 0.22, 0.22, sLen + 0.08, -203.0, my + 0.62, mz, -ang);
+  }
+  pushStaticBox(bridgeBeaconMat, 0.45, 0.45, 0.45, -217.0, 18.25, -50);
+  pushStaticBox(bridgeBeaconMat, 0.45, 0.45, 0.45, -203.0, 18.25, -50);
+
+  // Canal bridges across Longgong Creek (with continuous concrete barriers 水泥柵欄 + 橋欄光帶)
   [-68, 160, 340, 560, 820, 1056, 2180, 3780].forEach((bx) => {
     const bw = bx === 1056 ? 23.0 : 12.8;
     for (let i = 0; i < 14; i++) {
@@ -3027,6 +3109,7 @@ if (budaiPuddleMask > 0.01) {
       pushStaticBox(bridgeDeckMat, bw, 0.45, segLen + 0.16, bx, midY - 0.22, midZ, -angle, 0, 0, true, false);
       [-(bw / 2 - 0.22), bw / 2 - 0.22].forEach((edgeX) => {
         pushStaticBox(quayMat, 0.42, 0.96, segLen + 0.18, bx + edgeX, midY + 0.48, midZ, -angle);
+        pushStaticBox(bridgeStripMat, 0.14, 0.12, segLen + 0.1, bx + edgeX, midY + 0.98, midZ, -angle);
       });
     }
     [-(bw / 2 - 0.22), bw / 2 - 0.22].forEach((edgeX) => {
@@ -3034,7 +3117,7 @@ if (budaiPuddleMask > 0.01) {
     });
   });
 
-  // 台17線五王跨海大橋 (Budai -> Tainan Beimen, x = 1056, z: 7390..8310) with concrete barriers 水泥柵欄
+  // 台17線五王跨海大橋 (Budai -> Tainan Beimen, x = 1056, z: 7390..8310) with concrete barriers & synchronized light-strips
   for (let i = 0; i < 28; i++) {
     const t0 = i / 28;
     const t1 = (i + 1) / 28;
@@ -3050,6 +3133,7 @@ if (budaiPuddleMask > 0.01) {
     pushStaticBox(bridgeDeckMat, 23.0, 0.78, segLen + 0.3, 1056, midY - 0.34, midZ, -angle, 0, 0, true, false);
     [-11.25, 11.25].forEach((edgeX) => {
       pushStaticBox(quayMat, 0.5, 1.1, segLen + 0.32, 1056 + edgeX, midY + 0.55, midZ, -angle);
+      pushStaticBox(bridgeStripMat, 0.18, 0.14, segLen + 0.2, 1056 + edgeX, midY + 1.14, midZ, -angle);
     });
   }
   [-11.25, 11.25].forEach((edgeX) => {
@@ -3057,6 +3141,9 @@ if (budaiPuddleMask > 0.01) {
   });
   for (let pz = 7460; pz <= 8240; pz += 78) {
     pushStaticBox(quayMat, 8.5, 7.6, 2.6, 1056, 1.8, pz);
+    const deckPy = groundHeightAt(1056, pz);
+    pushStaticBox(bridgeBeaconMat, 0.36, 0.36, 0.36, 1056 - 11.25, deckPy + 1.4, pz);
+    pushStaticBox(bridgeBeaconMat, 0.36, 0.36, 0.36, 1056 + 11.25, deckPy + 1.4, pz);
   }
 
   // --- 5. REAL-SCALE 17.6KM 台61線西濱快速公路 + SINGLE-LANE BOTH-SIDE N/S RAMPS ---
@@ -3206,7 +3293,7 @@ if (budaiPuddleMask > 0.01) {
   const hwyBulbGeo = track(new THREE.BoxGeometry(1.15, 0.18, 0.38));
   hwyBulbGeo.translate(0, STREETLAMP_HEIGHT_M - 0.13, 0);
   const hwyLampGlow = track(
-    new THREE.MeshStandardMaterial({ color: 0xfffbeb, emissive: 0xfde68a, emissiveIntensity: 0.48 })
+    new THREE.MeshStandardMaterial({ color: 0xeef6ff, emissive: 0xdbeafe, emissiveIntensity: 0.48 })
   );
   streetLampGlowMats.push(hwyLampGlow);
   const hwyPoleInst = new THREE.InstancedMesh(hwyPoleGeo, signalPoleMat, hwyLampZ.length);
@@ -5887,19 +5974,23 @@ if (budaiPuddleMask > 0.01) {
   }
 
   // Roadside & Bridge Streetlights along all 2-lane & 4-lane roads + bridges + Hwy61 ramps
-  interface LampSpec {
+  interface UrbanLampSpec {
     x: number;
     y: number;
     z: number;
     rotY: number;
+    isLed: boolean;
   }
-  const lampSpecs: LampSpec[] = [];
+  const lampSpecs: UrbanLampSpec[] = [];
   for (const span of ROAD_SPANS) {
-    const step = span.lanes === 4 ? 72 : 84;
-    const edgeOff = span.width / 2 + 1.2;
-    let i = 0;
-    for (let pos = span.min + 22; pos <= span.max - 22; pos += step) {
-      i++;
+    const isRuralSpan = span.max - span.min > 1800;
+    const step = span.lanes === 4 ? 52 : isRuralSpan ? 160 : 62;
+    const edgeOff = span.width / 2 + 1.05;
+    const isUrbanLedSpan =
+      span.lanes === 4 ||
+      (span.axis === 'ns' && span.coord >= -260 && span.coord <= 1100 && span.min <= 520) ||
+      (span.axis === 'ew' && span.coord >= -300 && span.coord <= 500 && span.min <= 1100);
+    for (let pos = span.min + 18, i = 0; pos <= span.max - 18; pos += step, i++) {
       const cx = span.axis === 'ns' ? span.coord : pos;
       const cz = span.axis === 'ns' ? pos : span.coord;
       if (Math.abs(cx - HWY61_X) < 26) continue;
@@ -5908,20 +5999,21 @@ if (budaiPuddleMask > 0.01) {
       // 房子很少的空曠鄉村路段改將路燈支撐於電線桿上，不再另外立獨立路燈桿
       if (!onBridgeDeck && isSparseRuralStreetZone(cx, cz)) continue;
       const by = onBridgeDeck ? groundHeightAt(cx, cz) : 0;
+      const isLed = onBridgeDeck || isUrbanLedSpan;
       if (span.axis === 'ns') {
-        if (span.lanes === 4 || i % 2 === 0) lampSpecs.push({ x: cx + edgeOff, y: by, z: cz, rotY: 0 });
-        if (span.lanes === 4 || i % 2 === 1) lampSpecs.push({ x: cx - edgeOff, y: by, z: cz, rotY: Math.PI });
+        if (span.lanes === 4 || i % 2 === 0) lampSpecs.push({ x: cx + edgeOff, y: by, z: cz, rotY: 0, isLed });
+        if (span.lanes === 4 || i % 2 === 1) lampSpecs.push({ x: cx - edgeOff, y: by, z: cz, rotY: Math.PI, isLed });
       } else {
-        if (span.lanes === 4 || i % 2 === 0) lampSpecs.push({ x: cx, y: by, z: cz + edgeOff, rotY: -Math.PI / 2 });
-        if (span.lanes === 4 || i % 2 === 1) lampSpecs.push({ x: cx, y: by, z: cz - edgeOff, rotY: Math.PI / 2 });
+        if (span.lanes === 4 || i % 2 === 0) lampSpecs.push({ x: cx, y: by, z: cz + edgeOff, rotY: -Math.PI / 2, isLed });
+        if (span.lanes === 4 || i % 2 === 1) lampSpecs.push({ x: cx, y: by, z: cz - edgeOff, rotY: Math.PI / 2, isLed });
       }
     }
   }
   // Extra bridge streetlamps on 布新跨港大橋 (x = -210)
   for (let bz = -72; bz <= 198; bz += 34) {
     const by = groundHeightAt(-210, bz);
-    lampSpecs.push({ x: -210 + 7.1, y: by, z: bz, rotY: 0 });
-    lampSpecs.push({ x: -210 - 7.1, y: by, z: bz, rotY: Math.PI });
+    lampSpecs.push({ x: -210 + 7.1, y: by, z: bz, rotY: 0, isLed: true });
+    lampSpecs.push({ x: -210 - 7.1, y: by, z: bz, rotY: Math.PI, isLed: true });
   }
   // Extra ramp streetlamps on Hwy 61 ramps & interchange junction corners (5x car height = 7.50m)
   for (const r of HWY61_RAMPS) {
@@ -5933,6 +6025,7 @@ if (budaiPuddleMask > 0.01) {
       y: by,
       z: midZ,
       rotY: outerSign > 0 ? 0 : Math.PI,
+      isLed: true,
     });
   }
   for (const ic of HWY61_INTERCHANGES) {
@@ -5950,7 +6043,7 @@ if (budaiPuddleMask > 0.01) {
       { x: HWY61_X + 42, z: ic.zCross - crossHalf - 1.4, rotY: Math.PI / 2 },
     ].forEach((pt) => {
       if (!isWaterPure(pt.x, pt.z)) {
-        lampSpecs.push({ x: pt.x, y: 0, z: pt.z, rotY: pt.rotY });
+        lampSpecs.push({ x: pt.x, y: 0, z: pt.z, rotY: pt.rotY, isLed: true });
       }
     });
   }
@@ -5971,38 +6064,51 @@ if (budaiPuddleMask > 0.01) {
   const bulbMat = track(
     new THREE.MeshStandardMaterial({ color: 0xfffbeb, emissive: 0xf59e0b, emissiveIntensity: 0 })
   );
-  streetLampGlowMats.push(bulbMat);
+  const bulbLedMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xdbeafe, emissiveIntensity: 0 })
+  );
+  streetLampGlowMats.push(bulbMat, bulbLedMat);
+
+  const ledLampSpecsCount = Math.max(1, lampSpecs.filter((l) => l.isLed).length);
+  const sodiumLampSpecsCount = Math.max(1, lampSpecs.filter((l) => !l.isLed).length);
 
   const poleInst = new THREE.InstancedMesh(poleGeo, signalPoleMat, lampSpecs.length);
   const lampCollarInst = new THREE.InstancedMesh(lampCollarGeo, lampBaseReflectMat, lampSpecs.length);
   const armInst = new THREE.InstancedMesh(poleArmGeo, signalPoleMat, lampSpecs.length);
   const headInst = new THREE.InstancedMesh(headGeo, signalPoleMat, lampSpecs.length);
-  const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, lampSpecs.length);
+  const bulbSodiumInst = new THREE.InstancedMesh(bulbGeo, bulbMat, sodiumLampSpecsCount);
+  const bulbLedInst = new THREE.InstancedMesh(bulbGeo, bulbLedMat, ledLampSpecsCount);
 
   const poleMountedLamps = uPoleList.filter((up) => up.inSparseZone);
-  const totalGroundLampLights = Math.max(1, lampSpecs.length + poleMountedLamps.length);
+  const countyPoleLamps = getChiayiUtilityPoleStreetlights(200);
+  const totalGroundLampLights = Math.max(
+    1,
+    lampSpecs.length + poleMountedLamps.length + countyPoleLamps.length + hwyLampZ.length * 2
+  );
 
   const lampGlowPoolTex = track(createStreetLampGlowTexture());
+  const lampVolConeTex = track(createVolumetricLightConeTexture());
   const lampGroundGlowMat = track(
     new THREE.MeshBasicMaterial({
       map: lampGlowPoolTex,
-      color: 0xffe49c,
+      color: 0xffffff,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
-  const lampPoolGeo = track(new THREE.PlaneGeometry(19.5, 19.5));
+  const lampPoolGeo = track(new THREE.PlaneGeometry(21.5, 21.5));
   lampPoolGeo.rotateX(-Math.PI / 2);
   const lampPoolInst = new THREE.InstancedMesh(lampPoolGeo, lampGroundGlowMat, totalGroundLampLights);
 
-  const lampConeGeo = track(new THREE.ConeGeometry(5.4, STREETLAMP_HEIGHT_M, 12, 1, true));
+  const lampConeGeo = track(new THREE.ConeGeometry(5.8, STREETLAMP_HEIGHT_M, 16, 1, true));
   const lampConeMat = track(
     new THREE.MeshBasicMaterial({
-      color: 0xffe396,
+      map: lampVolConeTex,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.15,
+      opacity: 0.2,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -6011,6 +6117,11 @@ if (budaiPuddleMask > 0.01) {
   const lampConesInst = new THREE.InstancedMesh(lampConeGeo, lampConeMat, totalGroundLampLights);
   lampConesInst.visible = false;
 
+  const lampColorWarmSodium = new THREE.Color(0xffcd78);
+  const lampColorLedWhite = new THREE.Color(0xeef6ff);
+
+  let sodiumBulbIdx = 0;
+  let ledBulbIdx = 0;
   lampSpecs.forEach((ls, idx) => {
     dummy.position.set(ls.x, ls.y, ls.z);
     dummy.rotation.set(0, ls.rotY, 0);
@@ -6021,14 +6132,24 @@ if (budaiPuddleMask > 0.01) {
     lampCollarInst.setMatrixAt(idx, poleUp);
     armInst.setMatrixAt(idx, poleUp);
     headInst.setMatrixAt(idx, poleUp);
-    bulbInst.setMatrixAt(idx, poleUp);
+
+    const activeBulbInst = ls.isLed ? bulbLedInst : bulbSodiumInst;
+    const activeBulbSlot = ls.isLed ? ledBulbIdx++ : sodiumBulbIdx++;
+    activeBulbInst.setMatrixAt(activeBulbSlot, poleUp);
 
     const cosR = Math.cos(ls.rotY);
     const sinR = Math.sin(ls.rotY);
     const lx = ls.x - cosR * 2.02;
     const lz = ls.z + sinR * 2.02;
     const headIdx = lampHeadPositions.length;
-    lampHeadPositions.push({ x: lx, y: ls.y + STREETLAMP_HEIGHT_M, z: lz, off: false });
+    lampHeadPositions.push({
+      x: lx,
+      y: ls.y + STREETLAMP_HEIGHT_M,
+      z: lz,
+      off: false,
+      isLed: ls.isLed,
+      kind: 'street',
+    });
 
     dummy.position.set(lx, ls.y + 0.095, lz);
     dummy.rotation.set(0, 0, 0);
@@ -6036,6 +6157,8 @@ if (budaiPuddleMask > 0.01) {
     dummy.updateMatrix();
     const poolUp = dummy.matrix.clone();
     lampPoolInst.setMatrixAt(idx, poolUp);
+    const tone = ls.isLed ? lampColorLedWhite : lampColorWarmSodium;
+    lampPoolInst.setColorAt(idx, tone);
 
     dummy.position.set(lx, ls.y + STREETLAMP_HEIGHT_M * 0.5, lz);
     dummy.rotation.set(0, 0, 0);
@@ -6043,6 +6166,7 @@ if (budaiPuddleMask > 0.01) {
     dummy.updateMatrix();
     const coneUp = dummy.matrix.clone();
     lampConesInst.setMatrixAt(idx, coneUp);
+    lampConesInst.setColorAt(idx, tone);
 
     knockTargets.push({
       x: ls.x,
@@ -6061,19 +6185,69 @@ if (budaiPuddleMask > 0.01) {
         { inst: headInst, idx, upright: poleUp },
       ],
       lightOffParts: [
-        { inst: bulbInst, idx, upright: poleUp },
+        { inst: activeBulbInst, idx: activeBulbSlot, upright: poleUp },
         { inst: lampPoolInst, idx, upright: poolUp },
         { inst: lampConesInst, idx, upright: coneUp },
       ],
       lampHeadIdx: headIdx,
-      dirtyInsts: [poleInst, lampCollarInst, armInst, headInst, bulbInst, lampPoolInst, lampConesInst],
+      dirtyInsts: [poleInst, lampCollarInst, armInst, headInst, activeBulbInst, lampPoolInst, lampConesInst],
     });
   });
+  bulbSodiumInst.count = sodiumBulbIdx;
+  bulbLedInst.count = ledBulbIdx;
+
+  // Hwy 61 Express Viaduct dual-arm LED pools & cones
+  const hwyLightBaseSlot = lampSpecs.length + poleMountedLamps.length + countyPoleLamps.length;
   hwyLampZ.forEach((lz, i) => {
     const headIdx = lampHeadPositions.length;
-    lampHeadPositions.push({ x: HWY61_X, y: HWY61_DECK_Y + STREETLAMP_HEIGHT_M - 0.15, z: lz, off: false });
-    if (knockTargets[hwyBaseIdx + i]) {
-      knockTargets[hwyBaseIdx + i].lampHeadIdx = headIdx;
+    lampHeadPositions.push({
+      x: HWY61_X,
+      y: HWY61_DECK_Y + STREETLAMP_HEIGHT_M - 0.15,
+      z: lz,
+      off: false,
+      isLed: true,
+      kind: 'street',
+    });
+    const slotL = hwyLightBaseSlot + i * 2;
+    const slotR = hwyLightBaseSlot + i * 2 + 1;
+
+    dummy.position.set(HWY61_X - 3.0, HWY61_DECK_Y + 0.095, lz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const poolLUp = dummy.matrix.clone();
+    lampPoolInst.setMatrixAt(slotL, poolLUp);
+    lampPoolInst.setColorAt(slotL, lampColorLedWhite);
+
+    dummy.position.set(HWY61_X + 3.0, HWY61_DECK_Y + 0.095, lz);
+    dummy.updateMatrix();
+    const poolRUp = dummy.matrix.clone();
+    lampPoolInst.setMatrixAt(slotR, poolRUp);
+    lampPoolInst.setColorAt(slotR, lampColorLedWhite);
+
+    dummy.position.set(HWY61_X - 3.0, HWY61_DECK_Y + STREETLAMP_HEIGHT_M * 0.5, lz);
+    dummy.updateMatrix();
+    const coneLUp = dummy.matrix.clone();
+    lampConesInst.setMatrixAt(slotL, coneLUp);
+    lampConesInst.setColorAt(slotL, lampColorLedWhite);
+
+    dummy.position.set(HWY61_X + 3.0, HWY61_DECK_Y + STREETLAMP_HEIGHT_M * 0.5, lz);
+    dummy.updateMatrix();
+    const coneRUp = dummy.matrix.clone();
+    lampConesInst.setMatrixAt(slotR, coneRUp);
+    lampConesInst.setColorAt(slotR, lampColorLedWhite);
+
+    const kt = knockTargets[hwyBaseIdx + i];
+    if (kt) {
+      kt.lampHeadIdx = headIdx;
+      kt.lightOffParts = kt.lightOffParts ?? [];
+      kt.lightOffParts.push(
+        { inst: lampPoolInst, idx: slotL, upright: poolLUp },
+        { inst: lampPoolInst, idx: slotR, upright: poolRUp },
+        { inst: lampConesInst, idx: slotL, upright: coneLUp },
+        { inst: lampConesInst, idx: slotR, upright: coneRUp }
+      );
+      kt.dirtyInsts.push(lampPoolInst, lampConesInst);
     }
   });
   // 稀疏路段電線桿附掛路燈（高度 = 5 台車高度 7.50m，燈臂長度 ≈ 1 台機車長 1.85m）
@@ -6112,7 +6286,7 @@ if (budaiPuddleMask > 0.01) {
       const sinR = Math.sin(up.lampRotY);
       const lx = up.x - cosR * UTILITY_POLE_LAMP_ARM_LENGTH_M;
       const lz = up.z + sinR * UTILITY_POLE_LAMP_ARM_LENGTH_M;
-      lampHeadPositions.push({ x: lx, y: STREETLAMP_HEIGHT_M, z: lz, off: false });
+      lampHeadPositions.push({ x: lx, y: STREETLAMP_HEIGHT_M, z: lz, off: false, isLed: false, kind: 'street' });
 
       const lightSlot = lampSpecs.length + pIdx;
       dummy.position.set(lx, 0.095, lz);
@@ -6120,12 +6294,14 @@ if (budaiPuddleMask > 0.01) {
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       lampPoolInst.setMatrixAt(lightSlot, dummy.matrix);
+      lampPoolInst.setColorAt(lightSlot, lampColorWarmSodium);
 
       dummy.position.set(lx, STREETLAMP_HEIGHT_M * 0.5, lz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       lampConesInst.setMatrixAt(lightSlot, dummy.matrix);
+      lampConesInst.setColorAt(lightSlot, lampColorWarmSodium);
     });
 
     [uBracketInst, uHeadInst, uBulbInst].forEach((inst) => {
@@ -6136,9 +6312,10 @@ if (budaiPuddleMask > 0.01) {
     });
   }
 
-  [poleInst, lampCollarInst, armInst, headInst, bulbInst, lampPoolInst, lampConesInst].forEach((inst) => {
+  [poleInst, lampCollarInst, armInst, headInst, bulbSodiumInst, bulbLedInst, lampPoolInst, lampConesInst].forEach((inst) => {
     inst.frustumCulled = false;
     inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
     scene.add(inst);
   });
@@ -7643,29 +7820,93 @@ if (budaiPuddleMask > 0.01) {
     ) => {
       const dist = Math.hypot(bx - ax, bz - az);
       if (dist < 1) return;
-      const steps = Math.max(1, Math.ceil(dist / 120));
+      const isMountainSeg = ax > 24000 || bx > 24000;
+      const stepLen = isMountainSeg ? 45 : 110;
+      const baseSteps = Math.max(1, Math.ceil(dist / stepLen));
       const tx = (bx - ax) / dist;
       const tz = (bz - az) / dist;
       const nx = -tz * (width * 0.5);
       const nz = tx * (width * 0.5);
+      const segYaw = Math.atan2(tx, tz);
+
+      // Collect normalized parameters along the segment, injecting tight samples across Puzi River bridge arches
+      const ts: number[] = [];
+      for (let i = 0; i <= baseSteps; i++) {
+        ts.push(i / baseSteps);
+      }
+
+      const dzTotal = bz - az;
+      const crossesPuzi =
+        Math.abs(dzTotal) > 1 &&
+        ((az <= -6355 && bz >= -6525) || (bz <= -6355 && az >= -6525));
+      if (crossesPuzi) {
+        const tZLo = (-6525 - az) / dzTotal;
+        const tZHi = (-6355 - az) / dzTotal;
+        const tMin = Math.max(0, Math.min(tZLo, tZHi));
+        const tMax = Math.min(1, Math.max(tZLo, tZHi));
+        const bridgeXMid = ax + (bx - ax) * ((tMin + tMax) * 0.5);
+        if (tMax > tMin + 0.0005 && bridgeXMid <= 26000) {
+          const bSteps = 10;
+          for (let bi = 0; bi <= bSteps; bi++) {
+            ts.push(tMin + ((tMax - tMin) * bi) / bSteps);
+          }
+
+          // Build structural 3D bridge deck underside, side parapets & piers across Puzi River
+          const yawSign = dzTotal >= 0 ? 1 : -1;
+          for (let bi = 0; bi < bSteps; bi++) {
+            const bt0 = bi / bSteps;
+            const bt1 = (bi + 1) / bSteps;
+            const zA = -6525 + bt0 * 170;
+            const zB = -6525 + bt1 * 170;
+            const xA = ax + (bx - ax) * ((zA - az) / dzTotal);
+            const xB = ax + (bx - ax) * ((zB - az) / dzTotal);
+            const hA = getChiayiTerrainHeight(xA, zA) + Math.sin(bt0 * Math.PI) * 2.8;
+            const hB = getChiayiTerrainHeight(xB, zB) + Math.sin(bt1 * Math.PI) * 2.8;
+            const spanXZ = Math.hypot(xB - xA, zB - zA);
+            const hyp = Math.hypot(spanXZ, hB - hA);
+            const pitch = -Math.atan2(hB - hA, Math.max(0.1, spanXZ)) * yawSign;
+            const mx = (xA + xB) * 0.5;
+            const mz = (zA + zB) * 0.5;
+            const my = (hA + hB) * 0.5;
+            pushStaticBox(bridgeDeckMat, width + 1.1, 0.58, hyp + 0.35, mx, my - 0.28, mz, pitch, segYaw, 0, true, false);
+            for (const side of [-1, 1] as const) {
+              const px = mx - tz * (side * (width * 0.5 + 0.24));
+              const pz = mz + tx * (side * (width * 0.5 + 0.24));
+              pushStaticBox(quayMat, 0.48, 1.02, hyp + 0.35, px, my + 0.48, pz, pitch, segYaw, 0);
+            }
+            if (bi === 2 || bi === 5 || bi === 8) {
+              const pierH = Math.max(2.4, my + 2.4);
+              pushStaticBox(quayMat, Math.max(3.6, width * 0.52), pierH, 2.4, mx, my - pierH * 0.5 - 0.4, mz, 0, segYaw, 0);
+            }
+          }
+        }
+      }
+
+      ts.sort((a, b) => a - b);
+      const uniqueTs: number[] = [];
+      for (const tv of ts) {
+        if (uniqueTs.length === 0 || tv - uniqueTs[uniqueTs.length - 1] > 1e-5) {
+          uniqueTs.push(tv);
+        }
+      }
 
       const verts: number[] = [];
       const uvs: number[] = [];
       const indices: number[] = [];
 
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
+      for (let i = 0; i < uniqueTs.length; i++) {
+        const t = uniqueTs[i];
         const px = ax + (bx - ax) * t;
         const pz = az + (bz - az) * t;
         let py = getChiayiTerrainHeight(px, pz) + 0.085;
-        if (pz >= -6525 && pz <= -6355) {
+        if (pz >= -6525 && pz <= -6355 && px <= 26000) {
           const bt = (pz - -6525) / 170;
           py += Math.sin(bt * Math.PI) * 2.8;
         }
         verts.push(px - nx, py, pz - nz, px + nx, py, pz + nz);
         const vCoord = (t * dist) / 18;
         uvs.push(0, vCoord, 1, vCoord);
-        if (i < steps) {
+        if (i < uniqueTs.length - 1) {
           const row = i * 2;
           indices.push(row, row + 1, row + 2, row + 1, row + 3, row + 2);
         }
@@ -7787,15 +8028,20 @@ if (budaiPuddleMask > 0.01) {
           pushStaticBox(railMat, 0.68, 0.84, hyp + 0.2, mx, midDeckY + 0.42, mz, pitch, yaw, 0);
         }
 
-        // Guardrails along both sides (skip within 22m of any ramp merge endpoint so traffic merges cleanly)
+        // Guardrails along both sides (skip within 24m of any ramp merge endpoint so traffic merges cleanly)
         const nearMerge = CHIAYI_EXPRESSWAY_RAMPS.some(
           (rm) => Math.hypot(mx - rm.bx, mz - rm.bz) < Math.max(24, chunkLen * 0.48)
         );
+        const addExpresswayLightStrip =
+          withPiers && (Math.abs(mz - -7600) < 3400 || Math.abs(mx - 22600) < 1600);
         if (!nearMerge || !withPiers) {
           for (const side of [-1, 1] as const) {
             const gx = mx - tz * (side * (width * 0.5 + 0.16));
             const gz = mz + tx * (side * (width * 0.5 + 0.16));
             pushStaticBox(railMat, 0.42, 0.92, hyp + 0.2, gx, midDeckY + 0.46, gz, pitch, yaw, 0);
+            if (addExpresswayLightStrip) {
+              pushStaticBox(bridgeStripMat, 0.16, 0.12, hyp + 0.15, gx, midDeckY + 0.96, gz, pitch, yaw, 0);
+            }
           }
         }
       }
@@ -7818,7 +8064,9 @@ if (budaiPuddleMask > 0.01) {
       for (let i = 0; i < exp.points.length - 1; i++) {
         const [ax, az] = exp.points[i];
         const [bx, bz] = exp.points[i + 1];
-        buildElevatedQuadRibbon(ax, az, bx, bz, exp.width, exp.heightAboveTerrain, exp.heightAboveTerrain, true);
+        const hStart = getChiayiExpresswayPointHeight(exp, i, 0);
+        const hEnd = getChiayiExpresswayPointHeight(exp, i, 1);
+        buildElevatedQuadRibbon(ax, az, bx, bz, exp.width, hStart, hEnd, true);
       }
     }
     for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
@@ -7840,9 +8088,13 @@ if (budaiPuddleMask > 0.01) {
     // Green Expressway Overhead Gantry Signs
     const gantrySpecs = [
       { x: 22600, z: -16800, title: '國道 1 號 中山高', sub: '民雄 · 嘉義 · 水上交流道', rotY: 0, h: 10.2 },
+      { x: 24950, z: -22400, title: '國道 1 號 大林民雄', sub: '大林慈濟 · 民雄工業區', rotY: 0, h: 10.2 },
+      { x: 24400, z: -5100, title: '國道 1 號 水上交流道', sub: '水上機場 · 北回歸線', rotY: 0, h: 10.2 },
       { x: 17010, z: -7600, title: '台 82 線 快速公路', sub: '東石 · 朴子 · 高鐵太保站', rotY: Math.PI / 2, h: 9.4 },
-      { x: 1056, z: -6300, title: '台 61 線 北延東石', sub: '過溝 ↔ 東石漁人碼頭', rotY: 0, h: 8.8 },
+      { x: 1056, z: -4720, title: '台 61 線 北延東石', sub: '過溝 ↔ 東石漁人碼頭', rotY: -Math.PI / 4, h: 9.0 },
       { x: 22600, z: -7600, title: '嘉義系統交流道', sub: '國1 ⇄ 台82 雙向立體互通', rotY: Math.PI / 2, h: 10.2 },
+      { x: 44600, z: -7250, title: '台 18 線 阿里山公路', sub: '觸口天長地久 → 隙頂 → 阿里山', rotY: Math.PI / 2, h: 8.6 },
+      { x: 40300, z: -15800, title: '台 3 線 內山公路', sub: '梅山太平雲梯 ↔ 竹崎 ↔ 番路', rotY: 0, h: 8.4 },
     ];
     for (const gs of gantrySpecs) {
       const baseY = getChiayiTerrainHeight(gs.x, gs.z) + gs.h;
@@ -7879,7 +8131,11 @@ if (budaiPuddleMask > 0.01) {
     zMin: number,
     zMax: number,
     segX: number,
-    segZ: number
+    segZ: number,
+    heightClampMaxX?: number,
+    heightClampMinZ?: number,
+    heightClampMaxZ?: number,
+    extraMountainSurge = false
   ) => {
     const w = xMax - xMin;
     const d = zMax - zMin;
@@ -7893,13 +8149,32 @@ if (budaiPuddleMask > 0.01) {
     for (let i = 0; i < pos.count; i++) {
       const wx = cx + pos.getX(i);
       const wz = cz + pos.getZ(i);
-      let wy = getChiayiTerrainHeight(wx, wz) - 0.04;
+      const sampleX = heightClampMaxX !== undefined ? Math.min(heightClampMaxX, wx) : wx;
+      const sampleZ =
+        heightClampMinZ !== undefined && heightClampMaxZ !== undefined
+          ? Math.max(heightClampMinZ, Math.min(heightClampMaxZ, wz))
+          : wz;
+      let wy = getChiayiTerrainHeight(sampleX, sampleZ) - 0.04;
+      if (extraMountainSurge) {
+        const eastExcess = Math.max(0, wx - 72000);
+        const northExcess = Math.max(0, -28000 - wz);
+        const southExcess = Math.max(0, wz - 14500);
+        const outDist = Math.max(eastExcess, northExcess * 0.65, southExcess * 0.65);
+        const ridgeWeight = Math.min(1, outDist / 16000);
+        const inlandFactor = Math.max(0, Math.min(1, (wx - 28000) / 26000));
+        const multiPeak =
+          (0.65 +
+            0.35 * Math.sin(wx * 0.00028 + wz * 0.00019) +
+            0.22 * Math.cos(wz * 0.00034 - wx * 0.00014)) *
+          inlandFactor;
+        wy += ridgeWeight * (1150 * multiPeak + Math.max(0, eastExcess * 0.085));
+      }
       // Carve Puzi River channel depression
-      if (wz >= -6525 && wz <= -6355 && wx <= 26000) {
+      if (!extraMountainSurge && wz >= -6525 && wz <= -6355 && wx <= 26000) {
         wy = -1.6;
       }
       // Carve Zengwen Reservoir lake depression
-      if (wx >= 43400 && wx <= 47400 && wz >= 9500 && wz <= 13500) {
+      if (!extraMountainSurge && wx >= 43400 && wx <= 47400 && wz >= 9500 && wz <= 13500) {
         const dx = (wx - 45400) / 1850;
         const dz = (wz - 11500) / 1900;
         if (dx * dx + dz * dz <= 0.96) wy = 146.0;
@@ -7911,8 +8186,10 @@ if (budaiPuddleMask > 0.01) {
         col.setRGB(0.18, 0.34, 0.19); // 竹崎 / 觸口淺山丘陵
       } else if (wy < 450) {
         col.setRGB(0.14, 0.30, 0.17); // 中海拔森林坡面
-      } else {
+      } else if (wy < 1650) {
         col.setRGB(0.12, 0.25, 0.16); // 阿里山高山紅檜林相
+      } else {
+        col.setRGB(0.17, 0.24, 0.24); // 玉山中央山脈遠景藍黛峰稜
       }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
@@ -7931,7 +8208,7 @@ if (budaiPuddleMask > 0.01) {
     );
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(cx, 0, cz);
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = !extraMountainSurge;
     scene.add(mesh);
   };
   // North-West & North Plains (Dongshi / Puzi / Xingang / Taibao / Minxiong / Dalin, above Budai z=-4380)
@@ -7940,6 +8217,31 @@ if (budaiPuddleMask > 0.01) {
   buildChiayiTerrainBlock(8500, 36000, -4380, 14500, 72, 56);
   // Eastern Foothills & Alishan Mountain Range (Zhuqi / Chukou / Meishan / Dapu / 2170m Alishan)
   buildChiayiTerrainBlock(36000, 72000, -28000, 14500, 140, 140);
+
+  // Seamless Perimeter Horizon Skirts & Distant Central/Yushan Mountain Ranges (消除世界邊界空洞感)
+  // North Yunlin Horizon Plain & Northern Ridge Spur (seamless seam along z = -28000)
+  buildChiayiTerrainBlock(-2420, 72000, -44000, -28000, 48, 22, 72000, -28000, 14500, true);
+  // South Tainan Plain & Zengwen Ridge Spur (seamless seam along z = 14500)
+  buildChiayiTerrainBlock(2450, 72000, 14500, 29500, 48, 22, 72000, -28000, 14500, true);
+  // Far East Yushan & Central Mountain Range Horizon Wall (seamless seam along x = 72000)
+  buildChiayiTerrainBlock(72000, 96000, -44000, 29500, 24, 56, 72000, -28000, 14500, true);
+  // Far Western Penghu Offshore Sandbar Silhouettes & Northern Coastal Breakwater Apron
+  const farShoalMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x3b4956, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.1 })
+  );
+  const nwCoastApron = new THREE.Mesh(track(new THREE.BoxGeometry(24, 2.2, 23620)), quayMat);
+  nwCoastApron.position.set(-2425, -0.5, -16190);
+  scene.add(nwCoastApron);
+  for (const [sx, sz, sw, sh, sd] of [
+    [-14500, -4200, 1800, 42, 6200],
+    [-16200, 7800, 2100, 58, 7400],
+    [-13800, -18400, 1600, 36, 5400],
+  ] as const) {
+    const island = new THREE.Mesh(track(new THREE.ConeGeometry(sw, sh, 7)), farShoalMat);
+    island.scale.set(1, 1, sd / sw);
+    island.position.set(sx, sh * 0.28 - 4, sz);
+    scene.add(island);
+  }
 
   // County Grasslands, Fishponds & Paddy Fields (conforming to terrain elevation)
   if (CHIAYI_COUNTY_GRASSLANDS.length > 0) {
@@ -8236,8 +8538,7 @@ if (budaiPuddleMask > 0.01) {
     });
   }
 
-  // Sparse County Utility-Pole-Mounted Streetlights (11.5m concrete poles + 7.50m height / 1.85m arm streetlights)
-  const countyPoleLamps = getChiayiUtilityPoleStreetlights(320);
+  // Sparse & Township Utility-Pole-Mounted Streetlights (11.5m concrete poles + 7.50m height / 1.85m arm streetlights + real light pools & volumetric shafts)
   if (countyPoleLamps.length > 0) {
     const cPoleInst = new THREE.InstancedMesh(uPoleGeo, uPoleMat, countyPoleLamps.length);
     const cCollarInst = new THREE.InstancedMesh(uPoleCollarGeo, uPoleReflectMat, countyPoleLamps.length);
@@ -8250,25 +8551,535 @@ if (budaiPuddleMask > 0.01) {
     const cHeadInst = new THREE.InstancedMesh(cHeadGeo, signalPoleMat, countyPoleLamps.length);
     const cBulbGeo = track(new THREE.BoxGeometry(0.74, 0.09, 0.3));
     cBulbGeo.translate(-COUNTY_POLE_LAMP_ARM_M, COUNTY_STREETLAMP_HEIGHT_M + 0.14, 0);
-    const cBulbInst = new THREE.InstancedMesh(cBulbGeo, bulbMat, countyPoleLamps.length);
+    const cLedCount = Math.max(1, countyPoleLamps.filter((c) => c.isLed).length);
+    const cSodCount = Math.max(1, countyPoleLamps.filter((c) => !c.isLed).length);
+    const cBulbSodiumInst = new THREE.InstancedMesh(cBulbGeo, bulbMat, cSodCount);
+    const cBulbLedInst = new THREE.InstancedMesh(cBulbGeo, bulbLedMat, cLedCount);
 
+    let cSodIdx = 0;
+    let cLedIdx = 0;
+    const countyLightBaseSlot = lampSpecs.length + poleMountedLamps.length;
     countyPoleLamps.forEach((cl, idx) => {
+      const poleRotY = cl.rotY + Math.PI / 2;
       dummy.position.set(cl.x, cl.y, cl.z);
-      dummy.rotation.set(0, cl.rotY + Math.PI / 2, 0);
+      dummy.rotation.set(0, poleRotY, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       cPoleInst.setMatrixAt(idx, dummy.matrix);
       cCollarInst.setMatrixAt(idx, dummy.matrix);
       cArmInst.setMatrixAt(idx, dummy.matrix);
       cHeadInst.setMatrixAt(idx, dummy.matrix);
-      cBulbInst.setMatrixAt(idx, dummy.matrix);
+      if (cl.isLed) {
+        cBulbLedInst.setMatrixAt(cLedIdx++, dummy.matrix);
+      } else {
+        cBulbSodiumInst.setMatrixAt(cSodIdx++, dummy.matrix);
+      }
+
+      const lx = cl.x - Math.cos(poleRotY) * COUNTY_POLE_LAMP_ARM_M;
+      const lz = cl.z + Math.sin(poleRotY) * COUNTY_POLE_LAMP_ARM_M;
+      const headY = cl.y + COUNTY_STREETLAMP_HEIGHT_M;
+      const poolY = getChiayiTerrainHeight(lx, lz) + 0.14;
+      lampHeadPositions.push({ x: lx, y: headY, z: lz, off: false, isLed: Boolean(cl.isLed), kind: 'street' });
+
+      const slot = countyLightBaseSlot + idx;
+      const tone = cl.isLed ? lampColorLedWhite : lampColorWarmSodium;
+      dummy.position.set(lx, poolY, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1.06, 1, 1.06);
+      dummy.updateMatrix();
+      lampPoolInst.setMatrixAt(slot, dummy.matrix);
+      lampPoolInst.setColorAt(slot, tone);
+
+      dummy.position.set(lx, headY - STREETLAMP_HEIGHT_M * 0.5, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lampConesInst.setMatrixAt(slot, dummy.matrix);
+      lampConesInst.setColorAt(slot, tone);
     });
-    [cPoleInst, cCollarInst, cArmInst, cHeadInst, cBulbInst].forEach((inst) => {
+    cBulbSodiumInst.count = cSodIdx;
+    cBulbLedInst.count = cLedIdx;
+    [cPoleInst, cCollarInst, cArmInst, cHeadInst, cBulbSodiumInst, cBulbLedInst].forEach((inst) => {
       inst.frustumCulled = false;
       inst.instanceMatrix.needsUpdate = true;
       inst.computeBoundingSphere();
       scene.add(inst);
     });
+    lampPoolInst.instanceMatrix.needsUpdate = true;
+    if (lampPoolInst.instanceColor) lampPoolInst.instanceColor.needsUpdate = true;
+    lampConesInst.instanceMatrix.needsUpdate = true;
+    if (lampConesInst.instanceColor) lampConesInst.instanceColor.needsUpdate = true;
+  }
+
+  // --- 13B-2. PUZI RIVER BRIDGE LIGHT-STRIPS & CHIAYI MOUNTAIN ROAD TUNNELS ---
+  const tunnelEntranceMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfffbeb,
+      emissive: 0xffe4b8,
+      emissiveIntensity: 1.85,
+      roughness: 0.22,
+    })
+  );
+  const tunnelInteriorMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xffd28a,
+      emissiveIntensity: 1.6,
+      roughness: 0.25,
+    })
+  );
+  const tunnelConcreteMat = track(
+    new THREE.MeshStandardMaterial({
+      map: seawallTex,
+      color: 0x64748b,
+      roughness: 0.88,
+      metalness: 0.05,
+    })
+  );
+  const tunnelVaultMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.92,
+      metalness: 0.05,
+    })
+  );
+  const tunnelMountainMat = track(
+    new THREE.MeshStandardMaterial({
+      map: coastalGrassTex,
+      color: 0x264b2c,
+      roughness: 0.96,
+      metalness: 0.0,
+    })
+  );
+
+  // Puzi River Bridges architectural guardrails & synchronized light-strips
+  for (const bx of [1056, 9160, 14800, 18050, 22600, 24800]) {
+    const by = getChiayiTerrainHeight(bx, -6440) + 2.8;
+    for (const side of [-9.5, 9.5]) {
+      pushStaticBox(quayMat, 0.45, 1.05, 174, bx + side, by - 1.2, -6440);
+      pushStaticBox(bridgeStripMat, 0.18, 0.14, 174, bx + side, by - 0.62, -6440);
+    }
+    pushStaticBox(bridgeBeaconMat, 0.4, 0.4, 0.4, bx - 9.5, by + 0.1, -6440);
+    pushStaticBox(bridgeBeaconMat, 0.4, 0.4, 0.4, bx + 9.5, by + 0.1, -6440);
+  }
+
+  // Mountain highway tunnels along 台18線 & 台3線 with portal adaptation & interior vault strips
+  for (const tun of CHIAYI_ROAD_TUNNELS) {
+    const slices = Math.max(6, Math.ceil(tun.length / 16));
+    const halfW = tun.width * 0.5;
+    const normX = -tun.dirZ;
+    const normZ = tun.dirX;
+
+    for (let s = 0; s < slices; s++) {
+      const t0 = s / slices;
+      const t1 = (s + 1) / slices;
+      const tm = (t0 + t1) * 0.5;
+      const p0x = tun.ax + tun.dirX * (tun.length * t0);
+      const p0z = tun.az + tun.dirZ * (tun.length * t0);
+      const p1x = tun.ax + tun.dirX * (tun.length * t1);
+      const p1z = tun.az + tun.dirZ * (tun.length * t1);
+      const y0 = getChiayiTerrainHeight(p0x, p0z);
+      const y1 = getChiayiTerrainHeight(p1x, p1z);
+      const mx = (p0x + p1x) * 0.5;
+      const mz = (p0z + p1z) * 0.5;
+      const midY = (y0 + y1) * 0.5;
+      const sliceLen = tun.length / slices;
+      const pitch = -Math.atan2(y1 - y0, sliceLen);
+      const hyp = Math.hypot(sliceLen, y1 - y0);
+
+      // Left & Right structural tunnel walls + inner curb strips
+      for (const side of [-1, 1] as const) {
+        const wallOff = side * (halfW + 0.72);
+        pushStaticBox(
+          tunnelVaultMat,
+          1.4,
+          tun.height + 0.8,
+          hyp + 0.25,
+          mx + normX * wallOff,
+          midY + tun.height * 0.5,
+          mz + normZ * wallOff,
+          pitch,
+          tun.yaw,
+          0,
+          true,
+          false
+        );
+        const curbOff = side * (halfW - 0.12);
+        pushStaticBox(
+          tunnelConcreteMat,
+          0.45,
+          0.55,
+          hyp + 0.2,
+          mx + normX * curbOff,
+          midY + 0.28,
+          mz + normZ * curbOff,
+          pitch,
+          tun.yaw,
+          0
+        );
+      }
+
+      // Tunnel roof vault + forested mountain overburden cap
+      pushStaticBox(
+        tunnelVaultMat,
+        tun.width + 2.8,
+        1.1,
+        hyp + 0.3,
+        mx,
+        midY + tun.height + 0.55,
+        mz,
+        pitch,
+        tun.yaw,
+        0
+      );
+      pushStaticBox(
+        tunnelMountainMat,
+        tun.width + 18,
+        7.5,
+        hyp + 0.4,
+        mx,
+        midY + tun.height + 4.6,
+        mz,
+        pitch,
+        tun.yaw,
+        0
+      );
+
+      // Adaptive overhead LED luminaire bars (brighter portal zone vs steady interior zone)
+      const isEntrance = s === 0 || s === slices - 1;
+      const lampMat = isEntrance ? tunnelEntranceMat : tunnelInteriorMat;
+      for (const laneOff of [-halfW * 0.45, halfW * 0.45]) {
+        pushStaticBox(
+          lampMat,
+          0.95,
+          0.14,
+          Math.max(3.2, hyp * 0.72),
+          mx + normX * laneOff,
+          midY + tun.height - 0.08,
+          mz + normZ * laneOff,
+          pitch,
+          tun.yaw,
+          0
+        );
+      }
+      tunnelLuminairePositions.push({
+        x: mx,
+        y: midY + tun.height - 0.45,
+        z: mz,
+        isEntrance,
+      });
+    }
+
+    // Small segmented outer wall colliders (~2m blocks every 5m) so diagonal tunnels stay 100% drivable inside
+    const wallColliderSteps = Math.max(8, Math.floor(tun.length / 5));
+    for (let wi = 0; wi <= wallColliderSteps; wi++) {
+      const f = wi / wallColliderSteps;
+      const cx = tun.ax + tun.dirX * (tun.length * f);
+      const cz = tun.az + tun.dirZ * (tun.length * f);
+      const cy = getChiayiTerrainHeight(cx, cz);
+      for (const side of [-1, 1] as const) {
+        const wx = cx + normX * (side * (halfW + 0.85));
+        const wz = cz + normZ * (side * (halfW + 0.85));
+        colliders.push({
+          minX: wx - 0.85,
+          maxX: wx + 0.85,
+          minZ: wz - 0.85,
+          maxZ: wz + 0.85,
+          minY: cy - 1.5,
+          maxY: cy + tun.height + 2.5,
+        });
+      }
+    }
+
+    // Concrete Portal Arch Headers + Illuminated Tunnel Nameplates at Entry & Exit
+    const signTex = track(
+      createSignboardTexture(tun.name, `${tun.routeCode} · 隧道行車請開大燈 (${Math.round(tun.length)}m)`, '#064e3b', '#ffffff', '#fde047', maxAnisotropy)
+    );
+    const signMat = track(
+      new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: 0xffffff, emissiveIntensity: 0.65 })
+    );
+    signEmissiveMats.push(signMat);
+
+    for (const portalEnd of [
+      { px: tun.ax, pz: tun.az, y: tun.yA, signRotY: tun.yaw + Math.PI },
+      { px: tun.bx, pz: tun.bz, y: tun.yB, signRotY: tun.yaw },
+    ]) {
+      pushStaticBox(
+        tunnelConcreteMat,
+        tun.width + 6.0,
+        2.2,
+        2.4,
+        portalEnd.px,
+        portalEnd.y + tun.height + 1.1,
+        portalEnd.pz,
+        0,
+        tun.yaw,
+        0
+      );
+      for (const side of [-1, 1] as const) {
+        pushStaticBox(
+          tunnelConcreteMat,
+          2.2,
+          tun.height + 2.2,
+          2.4,
+          portalEnd.px + normX * (side * (halfW + 1.8)),
+          portalEnd.y + (tun.height + 2.2) * 0.5,
+          portalEnd.pz + normZ * (side * (halfW + 1.8)),
+          0,
+          tun.yaw,
+          0
+        );
+      }
+      const signBoard = new THREE.Mesh(track(new THREE.BoxGeometry(10.8, 1.8, 0.25)), signMat);
+      signBoard.position.set(
+        portalEnd.px + (portalEnd.px === tun.ax ? -tun.dirX : tun.dirX) * 1.35,
+        portalEnd.y + tun.height + 1.15,
+        portalEnd.pz + (portalEnd.pz === tun.az ? -tun.dirZ : tun.dirZ) * 1.35
+      );
+      signBoard.rotation.y = portalEnd.signRotY;
+      signBoard.updateMatrix();
+      signBoard.matrixAutoUpdate = false;
+      scene.add(signBoard);
+    }
+  }
+
+  // --- 13C. ALL-CHIAYI FUEL STATIONS, COASTAL WINDMILLS, SOLAR FARMS & COUNTYWIDE FORESTS ---
+  const fuelZones: Array<{ id: string; name: string; x: number; z: number; y: number; radius: number }> = [];
+  const formosaGreenMat = track(new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.48 }));
+  const formosaGoldMat = track(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 }));
+  const cpcBlueMat = track(new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.5 }));
+  const cpcRedMat = track(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 }));
+  const canopyWhiteMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 }));
+
+  CHIAYI_FUEL_STATIONS.forEach((fs) => {
+    const baseY = getChiayiTerrainHeight(fs.x, fs.z);
+    fuelZones.push({ id: fs.id, name: fs.name, x: fs.x, z: fs.z, y: baseY, radius: fs.radius });
+    if (fs.id === 'fuel_budai') return; // 布袋站已於上方精細建置
+
+    const gGrp = new THREE.Group();
+    gGrp.position.set(fs.x, baseY, fs.z);
+    gGrp.rotation.y = fs.rotY;
+
+    const pad = new THREE.Mesh(track(new THREE.BoxGeometry(24, 0.16, 18)), quayMat);
+    pad.position.set(0, 0.08, 0);
+    pad.receiveShadow = true;
+    const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(20, 1.15, 16)), canopyWhiteMat);
+    canopy.position.set(0, 5.4, 0);
+    const bandPrimary = new THREE.Mesh(
+      track(new THREE.BoxGeometry(20.25, 0.48, 16.25)),
+      fs.brand === 'cpc' ? cpcBlueMat : formosaGreenMat
+    );
+    bandPrimary.position.set(0, 5.18, 0);
+    const bandAccent = new THREE.Mesh(
+      track(new THREE.BoxGeometry(20.35, 0.34, 16.35)),
+      fs.brand === 'cpc' ? cpcRedMat : formosaGoldMat
+    );
+    bandAccent.position.set(0, 5.68, 0);
+    gGrp.add(pad, canopy, bandPrimary, bandAccent);
+
+    const cosF = Math.cos(fs.rotY);
+    const sinF = Math.sin(fs.rotY);
+    for (const px of [-4.6, 4.6]) {
+      const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.9, 5.2, 0.9)), quayMat);
+      pillar.position.set(px, 2.6, -4.4);
+      const pump = new THREE.Mesh(
+        track(new THREE.BoxGeometry(1.1, 1.9, 0.72)),
+        fs.brand === 'cpc' ? cpcRedMat : formosaGreenMat
+      );
+      pump.position.set(px, 0.95, 0);
+      gGrp.add(pillar, pump);
+      const wx = fs.x + px * cosF;
+      const wz = fs.z - px * sinF;
+      colliders.push({ minX: wx - 0.7, maxX: wx + 0.7, minZ: wz - 2.6, maxZ: wz + 2.6, minY: baseY, maxY: baseY + 5.6 });
+    }
+
+    const ring = new THREE.Mesh(
+      track(new THREE.RingGeometry(3.2, 4.1, 24)),
+      track(new THREE.MeshBasicMaterial({ color: fs.brand === 'cpc' ? 0xef4444 : 0x10b981, side: THREE.DoubleSide }))
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, 0.19, 4.2);
+    gGrp.add(ring);
+
+    const fTex = track(
+      createSignboardTexture(
+        fs.name,
+        `${fs.township} · REFILL & NITRO`,
+        fs.brand === 'cpc' ? '#1e3a8a' : '#064e3b',
+        '#ffffff',
+        fs.brand === 'cpc' ? '#ef4444' : '#facc15',
+        maxAnisotropy
+      )
+    );
+    const fMat = track(
+      new THREE.MeshStandardMaterial({ map: fTex, emissiveMap: fTex, emissive: 0xffffff, emissiveIntensity: 0.5 })
+    );
+    signEmissiveMats.push(fMat);
+    const fSign = new THREE.Mesh(track(new THREE.BoxGeometry(10.5, 2.1, 0.34)), fMat);
+    fSign.position.set(0, 6.8, 8.2);
+    gGrp.add(fSign);
+
+    gGrp.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
+    scene.add(gGrp);
+    buildingFootprints.push({ x: fs.x, z: fs.z, w: 20, d: 16, color: fs.brand === 'cpc' ? '#ef4444' : '#10b981' });
+  });
+
+  // Countywide Coastal Wind Turbines (Dongshi / Aogu / North Budai / Haomei / Beimen)
+  CHIAYI_COUNTY_WINDMILLS.forEach((wm) => {
+    const wy = getChiayiTerrainHeight(wm.x, wm.z);
+    const tGroup = new THREE.Group();
+    tGroup.position.set(wm.x, wy, wm.z);
+    const tower = new THREE.Mesh(track(new THREE.CylinderGeometry(0.95, 2.25, wm.height, 10)), turbinePoleMat);
+    tower.position.y = wm.height * 0.5;
+    const nacelle = new THREE.Mesh(track(new THREE.BoxGeometry(2.7, 2.7, 6.2)), turbinePoleMat);
+    nacelle.position.y = wm.height + 0.2;
+    const rotor = new THREE.Group();
+    rotor.position.set(0, wm.height + 0.2, 3.3);
+    for (let b = 0; b < 3; b++) {
+      const blade = new THREE.Mesh(track(new THREE.BoxGeometry(1.0, wm.bladeLen, 0.32)), turbinePoleMat);
+      blade.position.y = wm.bladeLen * 0.52;
+      const bladePivot = new THREE.Group();
+      bladePivot.rotation.z = (b * Math.PI * 2) / 3;
+      bladePivot.add(blade);
+      rotor.add(bladePivot);
+    }
+    tGroup.add(tower, nacelle, rotor);
+    scene.add(tGroup);
+    windTurbineRotors.push(rotor);
+    colliders.push({ minX: wm.x - 2.3, maxX: wm.x + 2.3, minZ: wm.z - 2.3, maxZ: wm.z + 2.3, minY: wy, maxY: wy + wm.height + 2 });
+  });
+
+  // Countywide Ground Solar Farms (漁電共生與太陽光電園區)
+  if (CHIAYI_COUNTY_SOLAR_FARMS.length > 0) {
+    const solarPanelGeo = track(new THREE.BoxGeometry(18, 0.18, 10));
+    const solarRackCoords: Array<{ x: number; y: number; z: number }> = [];
+    CHIAYI_COUNTY_SOLAR_FARMS.forEach((sf) => {
+      for (let ox = -sf.w * 0.42; ox <= sf.w * 0.42; ox += 26) {
+        for (let oz = -sf.d * 0.42; oz <= sf.d * 0.42; oz += 18) {
+          const sx = sf.x + ox;
+          const sz = sf.z + oz;
+          solarRackCoords.push({ x: sx, y: getChiayiTerrainHeight(sx, sz) + 1.85, z: sz });
+        }
+      }
+    });
+    if (solarRackCoords.length > 0) {
+      const solarFarmInst = new THREE.InstancedMesh(solarPanelGeo, solarMat, solarRackCoords.length);
+      solarRackCoords.forEach((sr, idx) => {
+        dummy.position.set(sr.x, sr.y, sr.z);
+        dummy.rotation.set(0.28, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        solarFarmInst.setMatrixAt(idx, dummy.matrix);
+      });
+      solarFarmInst.instanceMatrix.needsUpdate = true;
+      solarFarmInst.computeBoundingSphere();
+      scene.add(solarFarmInst);
+    }
+  }
+
+  // Countywide Elevated Forests & Township Boulevard Trees (1,400+ banyan/camphor/cedar/sakura/palm)
+  const countyTreeSpecs = getChiayiCountyTreeSpecs();
+  if (countyTreeSpecs.length > 0) {
+    const leafyCountyTrees = countyTreeSpecs.filter((t) => t.kind === 'banyan' || t.kind === 'camphor');
+    const palmCountyTrees = countyTreeSpecs.filter((t) => t.kind === 'palm');
+    const cedarCountyTrees = countyTreeSpecs.filter((t) => t.kind === 'cedar');
+    const sakuraCountyTrees = countyTreeSpecs.filter((t) => t.kind === 'sakura');
+
+    if (leafyCountyTrees.length > 0) {
+      const ctTrunkGeo = track(createFlaredTreeTrunkGeometry());
+      const ctCrownGeo = track(createRealisticBanyanCanopyGeometry());
+      const ctTrunkInst = new THREE.InstancedMesh(ctTrunkGeo, trunkMat, leafyCountyTrees.length);
+      const ctCrownInst = new THREE.InstancedMesh(ctCrownGeo, crownMat, leafyCountyTrees.length);
+      leafyCountyTrees.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, (idx * 1.17) % (Math.PI * 2), 0);
+        dummy.scale.set(t.scale, t.scale, t.scale);
+        dummy.updateMatrix();
+        ctTrunkInst.setMatrixAt(idx, dummy.matrix);
+        ctCrownInst.setMatrixAt(idx, dummy.matrix);
+        tintColor.setHSL(t.kind === 'camphor' ? 0.33 + (idx % 4) * 0.014 : 0.30 + (idx % 3) * 0.015, 0.5, 0.27 + (idx % 3) * 0.03);
+        ctCrownInst.setColorAt(idx, tintColor);
+      });
+      ctTrunkInst.instanceMatrix.needsUpdate = true;
+      ctCrownInst.instanceMatrix.needsUpdate = true;
+      if (ctCrownInst.instanceColor) ctCrownInst.instanceColor.needsUpdate = true;
+      ctTrunkInst.computeBoundingSphere();
+      ctCrownInst.computeBoundingSphere();
+      scene.add(ctTrunkInst, ctCrownInst);
+    }
+
+    if (palmCountyTrees.length > 0) {
+      const cpTrunkGeo = track(createPalmTrunkGeometry());
+      const cpCrownGeo = track(createPalmCrownGeometry());
+      const cpTrunkInst = new THREE.InstancedMesh(cpTrunkGeo, trunkMat, palmCountyTrees.length);
+      const cpCrownInst = new THREE.InstancedMesh(cpCrownGeo, crownMat, palmCountyTrees.length);
+      palmCountyTrees.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, (idx * 1.61) % (Math.PI * 2), 0);
+        dummy.scale.set(t.scale, t.scale, t.scale);
+        dummy.updateMatrix();
+        cpTrunkInst.setMatrixAt(idx, dummy.matrix);
+        cpCrownInst.setMatrixAt(idx, dummy.matrix);
+        tintColor.setHSL(0.28 + (idx % 3) * 0.012, 0.54, 0.33);
+        cpCrownInst.setColorAt(idx, tintColor);
+      });
+      cpTrunkInst.instanceMatrix.needsUpdate = true;
+      cpCrownInst.instanceMatrix.needsUpdate = true;
+      if (cpCrownInst.instanceColor) cpCrownInst.instanceColor.needsUpdate = true;
+      cpTrunkInst.computeBoundingSphere();
+      cpCrownInst.computeBoundingSphere();
+      scene.add(cpTrunkInst, cpCrownInst);
+    }
+
+    if (cedarCountyTrees.length > 0) {
+      const ccTrunkGeo = track(createFlaredTreeTrunkGeometry());
+      const ccCrownGeo = track(createCasuarinaCrownGeometry());
+      const ccTrunkInst = new THREE.InstancedMesh(ccTrunkGeo, trunkMat, cedarCountyTrees.length);
+      const ccCrownInst = new THREE.InstancedMesh(ccCrownGeo, crownMat, cedarCountyTrees.length);
+      cedarCountyTrees.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, (idx * 0.91) % (Math.PI * 2), 0);
+        dummy.scale.set(t.scale * 1.05, t.scale * 1.35, t.scale * 1.05);
+        dummy.updateMatrix();
+        ccTrunkInst.setMatrixAt(idx, dummy.matrix);
+        ccCrownInst.setMatrixAt(idx, dummy.matrix);
+        tintColor.setHSL(0.37 + (idx % 4) * 0.01, 0.44, 0.21 + (idx % 3) * 0.025);
+        ccCrownInst.setColorAt(idx, tintColor);
+      });
+      ccTrunkInst.instanceMatrix.needsUpdate = true;
+      ccCrownInst.instanceMatrix.needsUpdate = true;
+      if (ccCrownInst.instanceColor) ccCrownInst.instanceColor.needsUpdate = true;
+      ccTrunkInst.computeBoundingSphere();
+      ccCrownInst.computeBoundingSphere();
+      scene.add(ccTrunkInst, ccCrownInst);
+    }
+
+    if (sakuraCountyTrees.length > 0) {
+      const csTrunkGeo = track(createFlaredTreeTrunkGeometry());
+      const csCrownGeo = track(createRealisticBanyanCanopyGeometry());
+      const sakuraMat = track(new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.82 }));
+      const csTrunkInst = new THREE.InstancedMesh(csTrunkGeo, trunkMat, sakuraCountyTrees.length);
+      const csCrownInst = new THREE.InstancedMesh(csCrownGeo, sakuraMat, sakuraCountyTrees.length);
+      sakuraCountyTrees.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, (idx * 1.43) % (Math.PI * 2), 0);
+        dummy.scale.set(t.scale, t.scale, t.scale);
+        dummy.updateMatrix();
+        csTrunkInst.setMatrixAt(idx, dummy.matrix);
+        csCrownInst.setMatrixAt(idx, dummy.matrix);
+        tintColor.setHSL(0.93 + (idx % 3) * 0.012, 0.78, 0.78 + (idx % 3) * 0.04);
+        csCrownInst.setColorAt(idx, tintColor);
+      });
+      csTrunkInst.instanceMatrix.needsUpdate = true;
+      csCrownInst.instanceMatrix.needsUpdate = true;
+      if (csCrownInst.instanceColor) csCrownInst.instanceColor.needsUpdate = true;
+      csTrunkInst.computeBoundingSphere();
+      csCrownInst.computeBoundingSphere();
+      scene.add(csTrunkInst, csCrownInst);
+    }
   }
 
   // 16 Iconic Chiayi County Town Landmarks (Dongshi, Puzi, NPM Southern, THSR, Shuishang, Chiayi Fountain, Minxiong, Dalin, Zhuqi, Chukou, Meishan, Dapu, Alishan)
@@ -8442,6 +9253,343 @@ if (budaiPuddleMask > 0.01) {
         0x06b6d4,
         baseY
       );
+    } else if (lm.id === 'liujiao_suantou_sugar') {
+      // 1:1 六腳蒜頭糖廠：五分車黃色德馬牌柴油火車頭＋載蔗貨斗車廂＋木造月台
+      const platPad = new THREE.Mesh(track(new THREE.BoxGeometry(42, 0.6, 12)), plazaMat);
+      platPad.position.set(0, 0.3, -12);
+      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(38, 0.45, 10)), countyDarkSteelMat);
+      canopy.position.set(0, 5.2, -12);
+      for (const cx of [-16, 0, 16]) {
+        const pillar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.22, 0.26, 4.6, 8)), countyDarkSteelMat);
+        pillar.position.set(cx, 2.6, -12);
+        grp.add(pillar);
+      }
+      // 五分車德馬柴油機車頭
+      const loco = new THREE.Mesh(track(new THREE.BoxGeometry(8.2, 3.8, 3.6)), countyAccentMat);
+      loco.position.set(-6, 2.2, -4);
+      const cab = new THREE.Mesh(track(new THREE.BoxGeometry(3.6, 2.2, 3.4)), countyDarkSteelMat);
+      cab.position.set(-8, 4.6, -4);
+      const cart = new THREE.Mesh(track(new THREE.BoxGeometry(9.5, 2.4, 3.4)), countyRedRoofMat);
+      cart.position.set(6.5, 1.8, -4);
+      grp.add(platPad, canopy, loco, cab, cart);
+      colliders.push({ minX: lm.x - 22, maxX: lm.x + 22, minZ: lm.z - 19, maxZ: lm.z - 5, minY: baseY, maxY: baseY + 8 });
+      addInteriorAction(
+        bCtx,
+        'suantou_ice_action',
+        lm.x,
+        lm.z - 2,
+        '按 E 享用六腳蒜頭糖廠紅豆甘蔗冰棒 (回復滿血與滿氮氣)',
+        'store_heal',
+        0xf59e0b,
+        baseY
+      );
+    } else if (lm.id === 'zhuqi_fenqihu') {
+      // 1:1 奮起湖老街：高山百年檜木木構車站＋老街木棚便當驛站
+      const stnHall = new THREE.Mesh(track(new THREE.BoxGeometry(32, 6.8, 16)), countyCedarTrunkMat);
+      stnHall.position.set(0, 3.4, -16);
+      const stnRoof = new THREE.Mesh(track(new THREE.ConeGeometry(24, 3.8, 4)), countyDarkSteelMat);
+      stnRoof.rotation.y = Math.PI / 4;
+      stnRoof.position.set(0, 8.2, -16);
+      const shed = new THREE.Mesh(track(new THREE.BoxGeometry(26, 4.2, 9)), countyCedarLeafMat);
+      shed.position.set(0, 2.1, -1);
+      grp.add(stnHall, stnRoof, shed);
+      colliders.push({ minX: lm.x - 17, maxX: lm.x + 17, minZ: lm.z - 25, maxZ: lm.z - 7, minY: baseY, maxY: baseY + 11 });
+      addInteriorAction(
+        bCtx,
+        'fenqihu_bento_action',
+        lm.x,
+        lm.z - 2,
+        '按 E 購買奮起湖經典排骨鐵道便當 ($95 回復滿血與滿護甲)',
+        'store_heal',
+        0xf97316,
+        baseY
+      );
+    } else if (lm.id === 'minxiong_ghost_house') {
+      // 1:1 民雄鬼屋：劉家古厝三層紅磚巴洛克式洋樓殘壁＋爬藤老榕樹
+      const manor = new THREE.Mesh(track(new THREE.BoxGeometry(22, 10.5, 18)), countyRedRoofMat);
+      manor.position.set(0, 5.25, -16);
+      const ruinTower = new THREE.Mesh(track(new THREE.BoxGeometry(7.5, 13.5, 7.5)), countyDarkSteelMat);
+      ruinTower.position.set(-8.5, 6.75, -16);
+      const archGate = new THREE.Mesh(track(new THREE.BoxGeometry(10, 5.5, 1.2)), countyRedRoofMat);
+      archGate.position.set(0, 2.75, -4);
+      grp.add(manor, ruinTower, archGate);
+      colliders.push({ minX: lm.x - 13, maxX: lm.x + 13, minZ: lm.z - 26, maxZ: lm.z - 6, minY: baseY, maxY: baseY + 15 });
+      addInteriorAction(
+        bCtx,
+        'minxiong_ghost_explore',
+        lm.x,
+        lm.z - 2,
+        '按 E 探索民雄劉家古厝神秘老洋樓 (+$300 歷史探險獎勵)',
+        'salt_info',
+        0xa855f7,
+        baseY
+      );
+    } else if (lm.id === 'chiayi_hinoki_village') {
+      // 1:1 檜意森活村：日式黑瓦檜木宿舍連棟群＋庭園石板步道
+      for (const ox of [-14, 14]) {
+        const lodge = new THREE.Mesh(track(new THREE.BoxGeometry(18, 4.8, 14)), countyCedarTrunkMat);
+        lodge.position.set(ox, 2.4, -16);
+        const hipRoof = new THREE.Mesh(track(new THREE.ConeGeometry(14, 2.8, 4)), countyDarkSteelMat);
+        hipRoof.rotation.y = Math.PI / 4;
+        hipRoof.position.set(ox, 5.8, -16);
+        grp.add(lodge, hipRoof);
+        colliders.push({ minX: lm.x + ox - 9.5, maxX: lm.x + ox + 9.5, minZ: lm.z - 24, maxZ: lm.z - 8, minY: baseY, maxY: baseY + 7 });
+      }
+      addInteriorAction(
+        bCtx,
+        'hinoki_tea_action',
+        lm.x,
+        lm.z - 4,
+        '按 E 漫遊檜意森活村日式官舍群 (護甲 +50 · 檜木精油舒緩)',
+        'house_rest',
+        0xeab308,
+        baseY
+      );
+    } else if (lm.id === 'zhongpu_grain_park') {
+      // 1:1 中埔穀倉農創園區：巨大圓柱雙連穀倉＋紅磚文創展售館
+      const siloA = new THREE.Mesh(track(new THREE.CylinderGeometry(7.2, 7.5, 14.5, 16)), plazaMat);
+      siloA.position.set(-8.5, 7.25, -16);
+      const siloB = new THREE.Mesh(track(new THREE.CylinderGeometry(7.2, 7.5, 14.5, 16)), plazaMat);
+      siloB.position.set(8.5, 7.25, -16);
+      const domeA = new THREE.Mesh(track(new THREE.SphereGeometry(7.2, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)), countyDarkSteelMat);
+      domeA.position.set(-8.5, 14.5, -16);
+      const domeB = domeA.clone();
+      domeB.position.set(8.5, 14.5, -16);
+      const marketHall = new THREE.Mesh(track(new THREE.BoxGeometry(28, 5.5, 11)), countyRedRoofMat);
+      marketHall.position.set(0, 2.75, -2);
+      grp.add(siloA, siloB, domeA, domeB, marketHall);
+      colliders.push({ minX: lm.x - 17, maxX: lm.x + 17, minZ: lm.z - 24, maxZ: lm.z + 4, minY: baseY, maxY: baseY + 18 });
+      addInteriorAction(
+        bCtx,
+        'zhongpu_granary_action',
+        lm.x,
+        lm.z + 4,
+        '按 E 參觀中埔農創穀倉咖啡園區 (滿氮氣補給)',
+        'store_heal',
+        0x84cc16,
+        baseY
+      );
+    } else if (lm.id === 'dongshi_aogu_wetland') {
+      // 1:1 鰲鼓濕地：高架雙層水鳥木造觀景哨所＋濕地木棧台
+      const towerBase = new THREE.Mesh(track(new THREE.BoxGeometry(11, 7.5, 11)), countyCedarTrunkMat);
+      towerBase.position.set(0, 3.75, -16);
+      const deck = new THREE.Mesh(track(new THREE.BoxGeometry(15, 0.8, 15)), plazaMat);
+      deck.position.set(0, 7.8, -16);
+      const deckCover = new THREE.Mesh(track(new THREE.ConeGeometry(12, 3.4, 4)), countyDarkSteelMat);
+      deckCover.rotation.y = Math.PI / 4;
+      deckCover.position.set(0, 11.2, -16);
+      grp.add(towerBase, deck, deckCover);
+      colliders.push({ minX: lm.x - 8, maxX: lm.x + 8, minZ: lm.z - 24, maxZ: lm.z - 8, minY: baseY, maxY: baseY + 14 });
+      addInteriorAction(
+        bCtx,
+        'aogu_bird_action',
+        lm.x,
+        lm.z - 4,
+        '按 E 登上鰲鼓濕地高架觀鳥哨所使用高倍望遠鏡 (探勘全海線地圖)',
+        'salt_info',
+        0x06b6d4,
+        baseY
+      );
+    } else if (lm.id === 'xikou_old_street') {
+      // 1:1 溪口老街：傳統竹編與客家童玩文化館
+      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(26, 6.2, 15)), countyRedRoofMat);
+      hall.position.set(0, 3.1, -16);
+      const roof = new THREE.Mesh(track(new THREE.ConeGeometry(19, 3.2, 4)), countyAccentMat);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.set(0, 7.6, -16);
+      grp.add(hall, roof);
+      colliders.push({ minX: lm.x - 14, maxX: lm.x + 14, minZ: lm.z - 24, maxZ: lm.z - 8, minY: baseY, maxY: baseY + 10 });
+      addInteriorAction(
+        bCtx,
+        'xikou_bamboo_action',
+        lm.x,
+        lm.z - 2,
+        '按 E 參觀溪口客家童玩竹編工藝坊 (+$120 傳統工藝體驗金)',
+        'salt_info',
+        0x10b981,
+        baseY
+      );
+    } else if (lm.id === 'chiayi_fountain') {
+      // 1:1 嘉義中央噴水圓環 + 文化路夜市紅燈籠街景 + KANO 雕像水池
+      const poolRing = new THREE.Mesh(track(new THREE.CylinderGeometry(13.5, 14.5, 1.3, 28)), plazaMat);
+      poolRing.position.set(0, 0.65, -10);
+      const poolWater = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(12.2, 12.2, 0.9, 24)),
+        track(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.12, metalness: 0.35 }))
+      );
+      poolWater.position.set(0, 0.9, -10);
+      const plinth = new THREE.Mesh(track(new THREE.CylinderGeometry(2.2, 2.8, 5.5, 12)), countyAccentMat);
+      plinth.position.set(0, 3.6, -10);
+      const statue = new THREE.Mesh(track(new THREE.SphereGeometry(2.2, 14, 10)), countyAccentMat);
+      statue.position.set(0, 7.6, -10);
+      const nightGlowMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.72, roughness: 0.4 })
+      );
+      signEmissiveMats.push(nightGlowMat);
+      for (let li = -4; li <= 4; li++) {
+        const lantern = new THREE.Mesh(track(new THREE.SphereGeometry(0.65, 10, 8)), nightGlowMat);
+        lantern.position.set(li * 4.5, 5.8, 16);
+        grp.add(lantern);
+      }
+      grp.add(poolRing, poolWater, plinth, statue);
+      colliders.push({ minX: lm.x - 12, maxX: lm.x + 12, minZ: lm.z - 22, maxZ: lm.z + 2, minY: baseY, maxY: baseY + 10 });
+    } else if (lm.id === 'chiayi_sun_tower') {
+      // 1:1 嘉義公園射日塔 (62m 雙筒鋁合金剖開圓柱高塔 + 空中一線天連橋)
+      const silverMat = track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.68, roughness: 0.3 }));
+      const sunGlowMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.65, roughness: 0.3 })
+      );
+      signEmissiveMats.push(sunGlowMat);
+      const leftHalf = new THREE.Mesh(track(new THREE.CylinderGeometry(6.8, 7.2, 54, 14, 1, false, 0.25, Math.PI - 0.5)), silverMat);
+      leftHalf.position.set(-1.6, 27, -18);
+      const rightHalf = new THREE.Mesh(track(new THREE.CylinderGeometry(6.8, 7.2, 54, 14, 1, false, Math.PI + 0.25, Math.PI - 0.5)), silverMat);
+      rightHalf.position.set(1.6, 27, -18);
+      const topDeck = new THREE.Mesh(track(new THREE.CylinderGeometry(9.5, 8.2, 4.5, 18)), sunGlowMat);
+      topDeck.position.set(0, 56.2, -18);
+      grp.add(leftHalf, rightHalf, topDeck);
+      colliders.push({ minX: lm.x - 9, maxX: lm.x + 9, minZ: lm.z - 27, maxZ: lm.z - 9, minY: baseY, maxY: baseY + 58 });
+      addInteriorAction(
+        bCtx,
+        'chiayi_sun_tower_view',
+        lm.x,
+        lm.z - 2,
+        '按 E 登上射日塔 62 公尺景觀台眺望全嘉義市 (+$220 登高賞景獎勵)',
+        'salt_info',
+        0xfbbf24,
+        baseY
+      );
+    } else if (lm.id === 'chiayi_lantan_moon') {
+      // 1:1 蘭潭月影潭心銀絲鏤空地標 + 夜光藍調水岸
+      const lantanWater = new THREE.Mesh(
+        track(new THREE.BoxGeometry(72, 0.28, 42)),
+        track(new THREE.MeshStandardMaterial({ color: 0x0f3b52, roughness: 0.14, metalness: 0.45 }))
+      );
+      lantanWater.position.set(0, 0.14, -22);
+      const moonGlowMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x93c5fd, emissive: 0x3b82f6, emissiveIntensity: 0.7, roughness: 0.35 })
+      );
+      signEmissiveMats.push(moonGlowMat);
+      const cocoon = new THREE.Mesh(track(new THREE.TorusGeometry(9.5, 2.2, 10, 24, Math.PI)), moonGlowMat);
+      cocoon.position.set(0, 1.5, -14);
+      const nestSphere = new THREE.Mesh(track(new THREE.SphereGeometry(4.4, 14, 10)), moonGlowMat);
+      nestSphere.position.set(0, 4.4, -14);
+      grp.add(lantanWater, cocoon, nestSphere);
+      colliders.push({ minX: lm.x - 10, maxX: lm.x + 10, minZ: lm.z - 19, maxZ: lm.z - 9, minY: baseY, maxY: baseY + 12 });
+    } else if (lm.id === 'shuishang_airport') {
+      // 1:1 嘉義水上機場：航廈 + 跑道滑行道 + 夜間綠白塔台信標
+      const tarmac = new THREE.Mesh(track(new THREE.BoxGeometry(92, 0.25, 34)), quayMat);
+      tarmac.position.set(0, 0.12, -26);
+      const terminal = new THREE.Mesh(track(new THREE.BoxGeometry(34, 8.2, 16)), plazaMat);
+      terminal.position.set(-8, 4.1, -12);
+      const hangar = new THREE.Mesh(track(new THREE.CylinderGeometry(11, 11, 22, 12, 1, false, 0, Math.PI)), countyDarkSteelMat);
+      hangar.rotation.z = Math.PI / 2;
+      hangar.position.set(22, 0.2, -16);
+      const towerStem = new THREE.Mesh(track(new THREE.CylinderGeometry(2.1, 2.8, 22, 10)), plazaMat);
+      towerStem.position.set(-28, 11, -14);
+      const towerGlowMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.8, roughness: 0.2 })
+      );
+      signEmissiveMats.push(towerGlowMat);
+      const towerCab = new THREE.Mesh(track(new THREE.CylinderGeometry(4.2, 3.0, 4.0, 12)), towerGlowMat);
+      towerCab.position.set(-28, 23, -14);
+      grp.add(tarmac, terminal, hangar, towerStem, towerCab);
+      colliders.push({ minX: lm.x - 32, maxX: lm.x + 32, minZ: lm.z - 25, maxZ: lm.z - 4, minY: baseY, maxY: baseY + 25 });
+    } else if (lm.id === 'shuishang_tropic') {
+      // 1:1 北回歸線太陽館 (23.5°N 幽浮球體主館 + 第六代日晷塔柱)
+      const discMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0x38bdf8, emissiveIntensity: 0.35, metalness: 0.5, roughness: 0.3 })
+      );
+      signEmissiveMats.push(discMat);
+      const ufoDisc = new THREE.Mesh(track(new THREE.CylinderGeometry(16, 12, 4.8, 24)), discMat);
+      ufoDisc.position.set(0, 7.5, -18);
+      const centerOrb = new THREE.Mesh(track(new THREE.SphereGeometry(7.2, 18, 14)), countyAccentMat);
+      centerOrb.position.set(0, 9.5, -18);
+      const pylonL = new THREE.Mesh(track(new THREE.BoxGeometry(2.2, 16, 3.2)), countyDarkSteelMat);
+      pylonL.position.set(-8, 8, -18);
+      const pylonR = pylonL.clone();
+      pylonR.position.set(8, 8, -18);
+      grp.add(ufoDisc, centerOrb, pylonL, pylonR);
+      colliders.push({ minX: lm.x - 16, maxX: lm.x + 16, minZ: lm.z - 34, maxZ: lm.z - 2, minY: baseY, maxY: baseY + 17 });
+    } else if (lm.id === 'taibao_stadium') {
+      // 1:1 嘉義縣立田徑場 (橢圓紅白看台 + 綠茵場地 + 四角夜間照明塔)
+      const turf = new THREE.Mesh(
+        track(new THREE.BoxGeometry(58, 0.25, 36)),
+        track(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }))
+      );
+      turf.position.set(0, 0.15, -18);
+      const standN = new THREE.Mesh(track(new THREE.BoxGeometry(66, 7.5, 8)), plazaMat);
+      standN.position.set(0, 3.75, -39);
+      const standS = standN.clone();
+      standS.position.set(0, 3.75, 3);
+      const floodGlowMat = track(
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xe0f2fe, emissiveIntensity: 0.85 })
+      );
+      signEmissiveMats.push(floodGlowMat);
+      for (const [fx, fz] of [[-32, -39], [32, -39], [-32, 3], [32, 3]] as const) {
+        const mast = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.65, 22, 8)), countyDarkSteelMat);
+        mast.position.set(fx, 11, fz);
+        const bank = new THREE.Mesh(track(new THREE.BoxGeometry(4.2, 1.8, 0.8)), floodGlowMat);
+        bank.position.set(fx, 22, fz);
+        grp.add(mast, bank);
+      }
+      grp.add(turf, standN, standS);
+      colliders.push({ minX: lm.x - 34, maxX: lm.x + 34, minZ: lm.z - 43, maxZ: lm.z - 34, minY: baseY, maxY: baseY + 10 });
+    } else if (lm.id === 'meishan_ladder') {
+      // 1:1 梅山太平雲梯：白色雙高塔吊索結構 + 高空人行橋面 + 夜間七彩光雕欄杆
+      const whiteTowerMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.3 }));
+      const deckGlowMat = track(
+        new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.65 })
+      );
+      signEmissiveMats.push(deckGlowMat);
+      for (const tx of [-24, 24]) {
+        const colA = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 24, 1.4)), whiteTowerMat);
+        colA.position.set(tx, 12, -21);
+        const colB = colA.clone();
+        colB.position.set(tx, 12, -13);
+        const topTie = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, 1.4, 9.6)), whiteTowerMat);
+        topTie.position.set(tx, 23.5, -17);
+        grp.add(colA, colB, topTie);
+        colliders.push({ minX: lm.x + tx - 1.5, maxX: lm.x + tx + 1.5, minZ: lm.z - 22, maxZ: lm.z - 12, minY: baseY, maxY: baseY + 24 });
+      }
+      const bridgeDeck = new THREE.Mesh(track(new THREE.BoxGeometry(56, 0.9, 6.2)), whiteTowerMat);
+      bridgeDeck.position.set(0, 7.5, -17);
+      const glowRail = new THREE.Mesh(track(new THREE.BoxGeometry(56, 0.35, 6.5)), deckGlowMat);
+      glowRail.position.set(0, 8.6, -17);
+      grp.add(bridgeDeck, glowRail);
+    } else if (lm.id === 'fanlu_eternity_bridge') {
+      // 1:1 觸口天長地久吊橋 (紅色鋼構吊橋塔 + 八掌溪山谷橋身)
+      for (const bx of [-22, 22]) {
+        const redPylonL = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 16, 1.2)), countyRedRoofMat);
+        redPylonL.position.set(bx, 8, -20);
+        const redPylonR = redPylonL.clone();
+        redPylonR.position.set(bx, 8, -14);
+        const crossTie = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 1.2, 7.4)), countyRedRoofMat);
+        crossTie.position.set(bx, 15.5, -17);
+        grp.add(redPylonL, redPylonR, crossTie);
+      }
+      const susDeck = new THREE.Mesh(track(new THREE.BoxGeometry(52, 0.65, 5.2)), plazaMat);
+      susDeck.position.set(0, 4.2, -17);
+      grp.add(susDeck);
+    } else if (lm.id === 'dapu_reservoir') {
+      // 1:1 曾文水庫觀景大壩與溢洪道廣場
+      const damWall = new THREE.Mesh(track(new THREE.BoxGeometry(74, 15, 10)), quayMat);
+      damWall.position.set(0, 7.5, -24);
+      const waterFace = new THREE.Mesh(
+        track(new THREE.BoxGeometry(66, 0.4, 24)),
+        track(new THREE.MeshStandardMaterial({ color: 0x0e7490, roughness: 0.16, metalness: 0.42 }))
+      );
+      waterFace.position.set(0, 12.8, -40);
+      const pavilion = new THREE.Mesh(track(new THREE.ConeGeometry(8.5, 3.2, 6)), countyAccentMat);
+      pavilion.position.set(0, 18.2, -24);
+      grp.add(damWall, waterFace, pavilion);
+      colliders.push({ minX: lm.x - 37, maxX: lm.x + 37, minZ: lm.z - 29, maxZ: lm.z - 19, minY: baseY, maxY: baseY + 16 });
+    } else if (lm.id === 'alishan_sunrise') {
+      // 1:1 祝山日出觀景台＋高山檜木日出雲海木棧平台
+      const deckPad = new THREE.Mesh(track(new THREE.BoxGeometry(36, 1.4, 22)), countyCedarTrunkMat);
+      deckPad.position.set(0, 0.7, -14);
+      const sunArch = new THREE.Mesh(track(new THREE.TorusGeometry(6.8, 0.55, 8, 20, Math.PI)), countyAccentMat);
+      sunArch.position.set(0, 1.4, -22);
+      grp.add(deckPad, sunArch);
     } else if (lm.kind === 'station' || lm.kind === 'museum') {
       const hall = new THREE.Mesh(track(new THREE.BoxGeometry(36, 9.5, 22)), countyAccentMat);
       hall.position.set(0, 4.75, -18);
@@ -8453,7 +9601,7 @@ if (budaiPuddleMask > 0.01) {
       grp.add(hall, wing);
       colliders.push({ minX: lm.x - 18, maxX: lm.x + 18, minZ: lm.z - 29, maxZ: lm.z - 7, minY: baseY, maxY: baseY + 14 });
     } else if (lm.kind === 'alpine' || lm.kind === 'nature') {
-      // Mountain sacred red cedars & wooden torii archway
+      // Mountain sacred red cedars & wooden torii archway + Alishan red forest train
       [-14, 14].forEach((tx) => {
         const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(1.1, 1.6, 22, 8)), countyCedarTrunkMat);
         trunk.position.set(tx, 11, -18);
@@ -8468,9 +9616,13 @@ if (budaiPuddleMask > 0.01) {
       gateR.position.set(5.2, 4.1, -4);
       const beam = new THREE.Mesh(track(new THREE.BoxGeometry(13.6, 0.85, 1.1)), countyRedRoofMat);
       beam.position.set(0, 7.8, -4);
-      grp.add(gateL, gateR, beam);
+      const trainLoco = new THREE.Mesh(track(new THREE.BoxGeometry(8.5, 3.6, 3.4)), countyRedRoofMat);
+      trainLoco.position.set(-6, 1.8, 8);
+      const trainCar = new THREE.Mesh(track(new THREE.BoxGeometry(9.2, 3.4, 3.4)), countyAccentMat);
+      trainCar.position.set(5.2, 1.7, 8);
+      grp.add(gateL, gateR, beam, trainLoco, trainCar);
     } else {
-      // Civic landmark monument / central fountain / harbor pavilion
+      // Civic landmark monument / central plaza obelisk
       const basePool = new THREE.Mesh(track(new THREE.CylinderGeometry(12, 13, 1.1, 24)), countyDarkSteelMat);
       basePool.position.set(0, 0.55, -12);
       const obelisk = new THREE.Mesh(track(new THREE.CylinderGeometry(1.1, 2.2, 14, 10)), countyAccentMat);
@@ -8644,7 +9796,14 @@ if (budaiPuddleMask > 0.01) {
     streetLampGlowMats,
     lampHeadPositions,
     lampGroundGlowMat,
+    lampConeMat,
     lampConesInst,
+    bridgeStripMat,
+    bridgeBeaconMat,
+    tunnelEntranceMat,
+    tunnelInteriorMat,
+    tunnelZones,
+    tunnelLuminairePositions,
     signEmissiveMats,
     facadeMaterials,
     roadMaterials: [sharedRoadMat, road4LaneMat, rampLaneMat, narrowAlleyMat, interMat, hwyRoadMat, bridgeDeckMat],
@@ -8662,6 +9821,7 @@ if (budaiPuddleMask > 0.01) {
     dispose,
     sprayZone: { x: 525, z: 120, radius: 6.2 },
     fuelZone: { x: 1018, z: 58.5, radius: 5.5 },
+    fuelZones,
     gunShopZone: { x: 306, z: 118, radius: 11.0 },
     missionTriggers,
     landmarks: [...BUDAI_LANDMARKS, ...CHIAYI_COUNTY_LANDMARKS],

@@ -18,9 +18,12 @@ import {
 import {
   computeRealisticCoastingSpeed,
   computeRealisticCrashDamage,
+  computeSlopeGravityAccelMs2,
+  computeVehicleSlopeAngles,
   evaluateCounterSteerAssist,
   evaluateVehicleGearAndRpm,
   getVehicleMassKg,
+  getVehicleWheelProbeExtents,
 } from './gtaSystems';
 import {
   CHANGELOG_ENTRIES,
@@ -236,13 +239,13 @@ describe('Realistic off-throttle coasting deceleration physics', () => {
   });
 });
 
-describe('v6.3 auto update log detection & permanent dismissal', () => {
-  it('publishes v6.3 metrics, 4 technical pillars, and leading release notes', () => {
-    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v6.3');
+describe('v7.1 auto update log detection & permanent dismissal', () => {
+  it('publishes v7.1 metrics, 4 technical pillars, and leading release notes', () => {
+    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v7.1');
     assert.equal(UPDATE_LOG_METRICS.length, 4);
     assert.equal(LATEST_UPDATE_LOG_HIGHLIGHTS.length, 4);
-    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v6.3'));
-    assert.ok(CHANGELOG_ENTRIES[0].items.length >= 5);
+    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v7.1'));
+    assert.ok(CHANGELOG_ENTRIES[0].items.length >= 3);
   });
 
   it('auto-generates recent changes when version changes and hides after dont-show-again', () => {
@@ -260,16 +263,16 @@ describe('v6.3 auto update log detection & permanent dismissal', () => {
     const firstLaunch = generateAutoUpdateLogPanel(LATEST_UPDATE_LOG_VERSION, memoryStorage);
     assert.equal(firstLaunch.versionChanged, true);
     assert.equal(firstLaunch.shouldAutoShow, true);
-    assert.ok(firstLaunch.recentChanges.length >= 5);
+    assert.ok(firstLaunch.recentChanges.length >= 3);
 
     assert.equal(markUpdateLogSeen(LATEST_UPDATE_LOG_VERSION, memoryStorage), true);
     const afterDontShow = detectUpdateLogVersionChange(LATEST_UPDATE_LOG_VERSION, memoryStorage);
     assert.equal(afterDontShow.changed, false);
     assert.equal(afterDontShow.shouldShow, false);
 
-    const nextRelease = detectUpdateLogVersionChange('v6.4', memoryStorage);
+    const nextRelease = detectUpdateLogVersionChange('v7.2', memoryStorage);
     assert.equal(nextRelease.changed, true);
-    assert.equal(nextRelease.previousVersion, 'v6.3');
+    assert.equal(nextRelease.previousVersion, 'v7.1');
     assert.equal(nextRelease.shouldShow, true);
   });
 });
@@ -591,6 +594,38 @@ describe('v6.3 progressive hydraulic braking & inertia drift dynamics', () => {
     assert.ok(trailBrakeSlide.nextDriftAngleRad > 0.08, 'Drift angle should smoothly swing outward');
   });
 });
+
+describe('3D slope pitch/roll kinematics and uphill/downhill grade gravity', () => {
+  it('computes nose-up negative pitch uphill, nose-down positive pitch downhill, and positive roll when left is higher', () => {
+    const ext = getVehicleWheelProbeExtents('sedan');
+    assert.ok(ext.halfL > ext.halfW && ext.halfW > 0);
+
+    const uphill = computeVehicleSlopeAngles(1.2, 1.2, 0.4, 0.4, ext.halfL * 2, ext.halfW * 2);
+    assert.ok(uphill.pitchRad < -0.15, `Expected negative pitch (nose up), got ${uphill.pitchRad}`);
+    assert.equal(uphill.rollRad, 0);
+
+    const downhill = computeVehicleSlopeAngles(0.4, 0.4, 1.2, 1.2, ext.halfL * 2, ext.halfW * 2);
+    assert.ok(downhill.pitchRad > 0.15, `Expected positive pitch (nose down), got ${downhill.pitchRad}`);
+
+    const leftBanked = computeVehicleSlopeAngles(1.3, 0.7, 1.3, 0.7, ext.halfL * 2, ext.halfW * 2);
+    assert.equal(leftBanked.pitchRad, 0);
+    assert.ok(leftBanked.rollRad > 0.2, `Expected positive roll tilting left side up, got ${leftBanked.rollRad}`);
+  });
+
+  it('applies negative gravity drag uphill, positive boost downhill, hill-hold when stopped, and zero for boats', () => {
+    const uphillAccel = computeSlopeGravityAccelMs2(-0.22, 'sedan', 14, true, false);
+    const downhillAccel = computeSlopeGravityAccelMs2(0.22, 'sedan', 14, false, false);
+    assert.ok(uphillAccel < -1.5, `Expected negative uphill gravity pull, got ${uphillAccel}`);
+    assert.ok(downhillAccel > 1.5, `Expected positive downhill gravity push, got ${downhillAccel}`);
+
+    // Hill-hold prevents idle creep when stopped & braking or on mild grade
+    assert.equal(computeSlopeGravityAccelMs2(-0.12, 'sedan', 0.2, false, false), 0);
+    assert.equal(computeSlopeGravityAccelMs2(-0.35, 'sedan', 0.2, false, true), 0);
+    // Boat ignores terrain slope gravity
+    assert.equal(computeSlopeGravityAccelMs2(-0.35, 'boat', 12, true, false), 0);
+  });
+});
+
 
 
 

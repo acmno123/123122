@@ -15,7 +15,7 @@ export interface UpdateLogTechnicalSection {
   points: string[];
 }
 
-export const LATEST_UPDATE_LOG_VERSION = 'v6.3';
+export const LATEST_UPDATE_LOG_VERSION = 'v7.1';
 export const UPDATE_LOG_SEEN_STORAGE_KEY = 'budai_coast_update_log_seen_version';
 
 export interface UpdateLogMetric {
@@ -25,51 +25,51 @@ export interface UpdateLogMetric {
 }
 
 export const UPDATE_LOG_METRICS: UpdateLogMetric[] = [
-  { label: '四大城鎮與幹線', value: '太保/朴子/新港/東石 · 高架直達', accent: 'text-emerald-300' },
-  { label: '超跑輪胎與內裝', value: 'GLTF 四輪旋轉 · 完整 3D 駕駛艙', accent: 'text-sky-300' },
-  { label: '漸進煞車與慣性甩尾', value: '真實煞距 · Trail-Brake 甩尾角動量', accent: 'text-amber-300' },
-  { label: '全境房屋室內可使用', value: '超過 85% 民宅/超商/百貨可進入互動', accent: 'text-violet-300' },
+  { label: '全嘉義縣 18 鄉鎮＋嘉義市', value: '33 座經典地標 · 21 條市鎮街道 · 7 座加油站全實裝', accent: 'text-emerald-300' },
+  { label: '物理級擬真光影照明', value: '雙光束遮光罩 · L 鍵遠近燈 · 體積霧光束 · 紅藍警燈', accent: 'text-amber-300' },
+  { label: '3D 坡度物理與全域車流', value: '四輪貼地俯仰重力 · AI 投射頭燈 · 全縣動態車流', accent: 'text-sky-300' },
+  { label: '風光電能源與高山林相', value: '1,400+ 高山神木櫻花榕樹 · 風機太陽能光電區', accent: 'text-violet-300' },
 ];
 
 export const LATEST_UPDATE_LOG_HIGHLIGHTS: UpdateLogTechnicalSection[] = [
   {
     id: 'physics',
-    badge: 'PROGRESSIVE HYDRAULIC BRAKE · 2ND-ORDER INERTIA DRIFT',
-    title: '寫實漸進煞車距離與二階角動量慣性甩尾物理',
+    badge: 'REALISTIC OPTICS · ECE DUAL-BEAM · VOLUMETRIC SHAFTS',
+    title: '擬真光學頭燈照射、L 鍵遠近光切換與體積霧光束系統',
     accentClass: 'text-amber-400',
     points: [
-      '真實煞車煞停距離（computeRealisticBrakingStep）：廢除「一踩煞車瞬間靜止」的僵硬減速，導入 0.18 秒油壓建壓曲線、ABS 路面／暴雨抓地力折減與各車種制動力上限（跑車 9.8 m/s²、貨卡 6.8 m/s²），高速煞停約需真實 2.6–4.5 秒，並加入歸零 0.24 秒防誤觸倒車鎖定。',
-      '二階角動量甩尾物理（evaluateDriftAndDriveDynamics）：將側滑姿態從單純角度內插升級為具備偏擺角速度（driftAngularVel）與慣性擺盪（oversteer / counter-steer 阻尼）的動力模型，支援入彎重煞 Trail-Braking 誘導甩尾、手煞車重心拋甩與順暢出彎收角。',
-    ],
-  },
-  {
-    id: 'cockpit',
-    badge: 'GLTF 4-WHEEL SPIN · COMPLETE 3D INTERIOR COCKPIT',
-    title: 'GLTF 超跑四輪獨立旋轉轉向修復與完整 3D 駕駛艙內裝',
-    accentClass: 'text-sky-400',
-    points: [
-      'GLTF 輪圈與碟盤同步旋轉修復（createGltfSupercarVisual）：將 scene.gltf 內的四顆輪胎節點連同同心煞車碟盤一併抽出掛載至 wheelGroup 旋轉軸心，加入胎壁紋路與五爪輪圈對比，並將前輪卡鉗轉接至 steerPivot，車輪滾動與前輪打角清楚分明、不再卡鉗穿模或靜止不動。',
-      '1:1 超跑全立體 3D 駕駛艙：為 GLTF 超跑從零打造完整內裝結構——雙色麂皮筒型賽車椅、A 柱與車頂蓬、防眩車內後視鏡、金屬油門煞車踏板、中控冷氣出風口、排檔桿、帶 12 點紅標的 3 輻平底賽車方向盤與隨轉速即時擺動之雙指針儀表，並精準對齊第一人稱視角。',
+      '歐規不對稱雙光束頭燈遮光片（SpotLight.map）：依車種自動區分 6000K 白光 LED／標準鹵素／3800K 機車暖黃燈色溫，具備清晰水平切線與右側 15° 上揚路牌補光，搭配近距離保桿補光、車尾煞車紅光地面溢色與車底霓虹反射，桌機高畫質下更開啟頭燈即時陰影投射。',
+      '按下 L 鍵自由切換「自動近光 AUTO / 遠光燈 HIGH BEAM / 關閉 OFF」，夜間與雨霧天候下兩側頭燈投射柔和漸層體積光束（駕駛艙與引擎蓋第一人稱自動隱藏避免遮擋視線）。',
+      '全面修復各鄉鎮電線桿路燈夜間地面光暈，將傳統硬邊假光錐重製為柔和漸層物理光柱，區分市區高架白光 LED 與鄉間暖黃鈉燈色溫並將動態點光源池擴增至 8 盞。',
     ],
   },
   {
     id: 'traffic',
-    badge: '1:1 CHIA-YI TOWNS · CORRIDOR MALLS · EXPRESSWAY VIADUCTS',
-    title: '太保／朴子／新港／東石 1:1 擴建與高架快速公路直通網路',
+    badge: 'ALL 18 TOWNSHIPS · 33 LANDMARKS · 7 GAS STATIONS',
+    title: '全嘉義縣 18 鄉鎮＋嘉義市全面填充實景建築、地標、加油站與森林',
+    accentClass: 'text-sky-400',
+    points: [
+      '一口氣補足水上機場、北回歸線太陽館、中央噴水圓環＆文化路夜市、射日塔、蘭潭月影潭心、縣立田徑場、太平雲梯、觸口天長地久橋、曾文水庫大壩、阿里山神木與祝山日出觀景台等 33 座地標。',
+      '擴張 21 條鄉鎮市區格狀街道與連棟超商／百貨／街屋（嘉義市中山文化路、水上、民雄中正大學、大林、義竹、鹿草、六腳、溪口、竹崎、梅山、番路、阿里山），並在全縣關鍵路口建置 7 座可實際補滿氮氣與修車的中油／台亞加油站。',
+      '沿西濱沿海布設風力發電機與太陽能光電專區，並依海拔與公路植栽特性種植逾 1,400 棵榕樹、樟樹、紅檜神木、櫻花與棕櫚椰林，搭配 AI 動態雙頭燈光影與警車紅藍爆閃點光源。',
+    ],
+  },
+  {
+    id: 'cockpit',
+    badge: '3D SLOPE KINEMATICS · SEAMLESS VIADUCTS & RAMPS',
+    title: '四輪貼地坡度物理、高架匝道無縫接軌與玉山／海岸遠景補齊',
     accentClass: 'text-emerald-400',
     points: [
-      '太保市、朴子市、新港鄉、東石鄉 1:1 地標與街道聚落：實裝嘉義縣政府雙翼官署廣場、故宮南院至美橋與墨韻水池、高鐵嘉義站海鷗翼玻璃帷幕、朴子配天宮與新港奉天宮雙簷媽祖廟宇及東石彩霞雙塔漁人碼頭，周邊布滿騎樓店屋與住宅街區。',
-      '跨鄉鎮幹線商圈＋三條高架高速公路直通：縣168、縣163、縣157、台17 與台1線沿途全面增設透天民宅、24H 7-ELEVEN／全家超商、在地小吃餐廳與大型百貨購物商場；並開通「國道一號中山高嘉義段」「台82線東西向快速道路（高鐵太保↔嘉義系統）」「台61線北延東石高架」與 10 座雙向斜坡交流道匝道！',
+      '台61線北延、台82線與國道1號系統全面立體縫合（10.2m）並補齊 20 座匝道與朴子溪 3D 結構橋樑；四輪接地法線採樣同步驅動車體俯仰翻滾、上下坡重力加減速、三種攝影機視角與 AI 車流貼地傾角。',
     ],
   },
   {
     id: 'graphics',
-    badge: 'ENTERABLE INTERIORS EVERYWHERE · AUTO UPDATE LOG',
-    title: '全境絕大多數房屋與商場開放可進入室內互動',
+    badge: 'COUNTY GPS GRAPH ROUTING · RADAR FUEL & SOLAR OVERLAY',
+    title: '大地圖與雷達小地圖全面同步全縣地標、加油站與再生能源圖層',
     accentClass: 'text-violet-400',
     points: [
-      '布袋、北門及嘉義全縣房屋室內大解放：街邊透天厝、三合院、鄉野獨棟前院、四大鄉鎮商圈與跨鎮幹道沿線超商、餐廳、官署大廳及百貨商場，高達 83%–100% 均設有實體大門、室內家具燈光與可用「E 鍵」互動（屋內歇息補血、超商滿血滿氮氣、百貨精品護甲＋40、廟宇祈福減星）。',
-      '更新日誌自動化整合（UpdateLogModal v6.3）：版本升級自動彙整本次物理、GLTF 車款、城鎮道路與室內系統升級重點並提供一鍵不再顯示記錄。',
+      '大地圖與小地圖同步繪製 7 座加油站、太陽能光電區、海線風機與 33 座鄉鎮地標，支援 16 樞紐跨縣市最短路徑 GPS 導航與即時坡度高程識別。',
     ],
   },
 ];
@@ -203,6 +203,27 @@ export function generateAutoUpdateLogPanel(
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v7.1 超級優化 (Extreme Performance & Zero-GC) · 矩陣自動更新凍結與視錐裁剪',
+    date: '2026-12-05',
+    category: 'engine',
+    items: [
+      '超級效能架構全面升級：全場景靜態世界物件與 InstancedMesh 實作矩陣自動更新凍結（matrixAutoUpdate = false）與視錐裁剪（frustumCulled = false），大幅降低 CPU 矩陣開銷。',
+      'AI 車流與警察追緝運算多幀分桶調度：將遠距與非視野範圍的 AI 車輛進行分桶更新，確保桌機、平板與行動裝置在全縣 18 鄉鎮高密度環境下維持 60+ FPS 絲滑流暢。',
+      '零 GC 點光源與光束緩衝池：完全消除運行期間的暫時記憶體配置，保持長時間飆車、穿梭隧道與暴雨天候無抖動卡頓。',
+    ],
+  },
+  {
+    version: 'v7.0 全嘉義縣 18 鄉鎮實景滿載 · 物理級擬真光學照明與體積光束 · 全坡度物理同步',
+    date: '2026-12-05',
+    category: 'world',
+    items: [
+      '嘉義全境 18 鄉鎮＋嘉義市全面填充：新增 33 座經典地標（射日塔、蘭潭月影潭心、中央噴水圓環＆文化路夜市、水上機場、北回歸線太陽館、太平雲梯、天長地久橋、曾文水庫、祝山日出）、21 條鄉鎮市區街道聚落、7 座可實際補給氮氣加油站、沿海風機、太陽能園區、8 座高速公路龍門架與逾 1,400 棵海拔分類森林。',
+      '真實光學頭燈與街道夜間照明重構：實作不對稱雙光束頭燈遮光片、L 鍵近／遠光／關燈切換、車型專屬色溫（LED／鹵素／暖黃機車）、近距離保桿補光、煞車尾燈／底盤霓虹溢色、霧夜體積光束與桌機即時頭燈陰影；同時修復全縣鄉道電線桿路燈夜間光池並消除硬邊假光錐。',
+      'AI 車流與警車真實光影投射＋全域生成：對向與前方來車投射 4 組動態頭燈 SpotLight 與 48 組地面雙光束光影，通緝警車加裝紅藍交錯爆閃點光源，且 NPC 車流與路邊停靠車輛正式覆蓋全嘉義縣各鄉鎮市道路。',
+      '四輪貼地坡度物理與立體路網接通：國1／台82／台61 20 座匝道及朴子溪橋樑全縫合，車輛俯仰翻滾、上下坡重力加速、三視角攝影機與玉山／海峽遠景全面協同運作。',
+    ],
+  },
   {
     version: 'v6.3 嘉義四鎮 1:1 擴建與高架直通 · GLTF 輪胎內裝完整實裝 · 漸進煞車與真實甩尾 · 全境室內開放',
     date: '2026-12-04',

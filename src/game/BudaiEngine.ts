@@ -74,8 +74,11 @@ import {
 import {
   BUDAI_PEDESTRIAN_WALK_ROUTES,
   BUDAI_WATERFRONT_WALK_ROUTES,
+  CHIAYI_COUNTY_ROADS,
   DrivingSurfaceKind,
   classifyDrivingSurface,
+  computeTunnelContaining,
+  computeTunnelProximity,
   createInitialMultiplayerState,
   evaluateTrafficSignal,
   getAllSignalIntersections,
@@ -91,6 +94,11 @@ import {
   TAIWAN_STREET_CAR_VARIANTS,
   TaiwanStreetCarVariant,
 } from './worldLayout';
+import {
+  GlobalRoadLightingFrame,
+  createGlobalRoadLightingFrame,
+  evaluateGlobalRoadLighting,
+} from './roadLighting';
 import {
   applyHumanPose,
   applyShadowLodVisual,
@@ -120,7 +128,11 @@ import {
   createCoastalEnvTexture,
   createContactShadowTexture,
   createCrackedGlassTexture,
+  createFlashlightCookieTexture,
+  createGroundBeamPoolTexture,
   createSmokeParticleTexture,
+  createVehicleHeadlightCookieTexture,
+  createVolumetricLightConeTexture,
 } from './textures';
 import {
   DAY_HOURS_PER_SEC,
@@ -211,6 +223,7 @@ import {
   computeSirenDopplerShift,
   computeTrafficDensityMultiplier,
   computeWantedResponsePlan,
+  evaluateChassisStressParameters,
   evaluateCounterSteerAssist,
   evaluateEngineStartupEnvelope,
   evaluateGovernorStep,
@@ -224,9 +237,13 @@ import {
   findSafeTrafficRespawnAlongCoord,
   generateRepeatableJob,
   getHornReactionRangeMeters,
+  VehicleSlopeAnglesResult,
+  computeSlopeGravityAccelMs2,
+  computeVehicleSlopeAnglesInto,
   getVehicleHalfExtents,
   getVehicleMassKg,
   getVehiclePhysicsProfile,
+  getVehicleWheelProbeExtents,
   pickChiayiHornReactionLine,
   resolveMissionTaskConfig,
   selectDiverseTrafficSpawnSpec,
@@ -391,6 +408,8 @@ interface VehicleEntity {
   z: number;
   vy: number;
   yaw: number;
+  terrainPitch?: number;
+  terrainRoll?: number;
   speed: number;
   steerAngle: number;
   maxSpeed: number;
@@ -1001,7 +1020,9 @@ interface PooledBulletSlot {
 
 const PARTICLE_POOL_SIZE = 256;
 const BULLET_POOL_SIZE = 64;
-const STREET_LIGHT_POOL_SIZE = 6;
+const STREET_LIGHT_POOL_SIZE = 8;
+const AI_HEADLIGHT_SPOT_POOL_SIZE = 4;
+const MAX_AI_GROUND_BEAMS = 48;
 
 // 自適應解析度下限：畫質幾乎無感，但能保住 60FPS
 const MIN_RENDER_SCALE = 0.7;
@@ -1088,10 +1109,34 @@ export class BudaiEngine {
   private interiorLight!: THREE.PointLight;
   private flashlight!: THREE.SpotLight;
   private flashlightTarget!: THREE.Object3D;
+  private flashlightCookieTex!: THREE.CanvasTexture;
   private streetLightPool: THREE.PointLight[] = [];
+  private tunnelLightPool: THREE.PointLight[] = [];
   private streetLightAccum = 0;
+  private roadLighting: GlobalRoadLightingFrame = createGlobalRoadLightingFrame();
   private vehicleHeadlight!: THREE.SpotLight;
   private vehicleHeadlightTarget!: THREE.Object3D;
+  private vehicleHeadlightFill!: THREE.SpotLight;
+  private vehicleHeadlightFillTarget!: THREE.Object3D;
+  private vehicleTaillightLight!: THREE.PointLight;
+  private vehicleNeonLight!: THREE.PointLight;
+  private vehicleHeadlightCookieTex!: THREE.CanvasTexture;
+  private volumetricConeTex!: THREE.CanvasTexture;
+  private vehicleBeamGroup!: THREE.Group;
+  private vehicleBeamMat!: THREE.MeshBasicMaterial;
+  private vehicleBeamGeo!: THREE.BufferGeometry;
+  private headlightBeamMode: 'auto' | 'high' | 'off' = 'auto';
+  private aiHeadlightSpots: THREE.SpotLight[] = [];
+  private aiHeadlightTargets: THREE.Object3D[] = [];
+  private aiBeamMat!: THREE.MeshBasicMaterial;
+  private aiBeamPoolMesh!: THREE.InstancedMesh;
+  private groundBeamPoolTex!: THREE.CanvasTexture;
+  private policeStrobeLight!: THREE.PointLight;
+  private readonly aiSpotTopDist = new Float32Array(AI_HEADLIGHT_SPOT_POOL_SIZE);
+  private readonly aiSpotTopVecs: Array<VehicleEntity | null> = Array.from(
+    { length: AI_HEADLIGHT_SPOT_POOL_SIZE },
+    () => null
+  );
   private world!: WorldRefs;
   private audio = new GameAudio();
 
@@ -1429,6 +1474,11 @@ export class BudaiEngine {
   private readonly scratchKeepMpIds = new Set<string>();
   private readonly scratchRemoveMpIds: string[] = [];
   private readonly scratchObbHit: ObbOverlapResult = { hit: false, nx: 0, nz: 0, overlap: 0 };
+  private readonly scratchSlopeAngles: VehicleSlopeAnglesResult = {
+    pitchRad: 0,
+    rollRad: 0,
+    avgY: 0,
+  };
   private stageTrafficMs = 0;
   private stagePedsMs = 0;
   private stageStreamerMs = 0;
@@ -1534,6 +1584,9 @@ export class BudaiEngine {
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
+      failIfMajorPerformanceCaveat: false,
+      stencil: false,
+      depth: true,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1555,7 +1608,7 @@ export class BudaiEngine {
     this.scene.fog = new THREE.FogExp2(0xc98468, 0.00098);
     this.rain = new RainSystem(this.platform === 'desktop' ? 1100 : 600);
     this.scene.add(this.rain.object);
-    const initialFar = this.platform === 'desktop' ? 1450 : this.platform === 'tablet' ? 1050 : 850;
+    const initialFar = this.platform === 'desktop' ? 3200 : this.platform === 'tablet' ? 2200 : 1550;
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.65, initialFar);
 
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -1564,6 +1617,7 @@ export class BudaiEngine {
     this.skyDomeMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       fog: false,
+      depthTest: false,
       depthWrite: false,
       uniforms: {
         uZenithColor: { value: new THREE.Color(0x1e3557) },
@@ -1665,7 +1719,8 @@ export class BudaiEngine {
         }
       `,
     });
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(720, 32, 16), this.skyDomeMat);
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(2800, 32, 16), this.skyDomeMat);
+    this.skyDome.renderOrder = -1000;
     this.scene.add(this.skyDome);
 
     this.hemiLight = new THREE.HemisphereLight(0x9ac8eb, 0x3b352c, 0.82);
@@ -1674,23 +1729,116 @@ export class BudaiEngine {
     this.interiorLight = new THREE.PointLight(0xffdca8, 0, 36, 1.15);
     this.scene.add(this.interiorLight);
 
-    this.flashlight = new THREE.SpotLight(0xfff7e2, 0, 48, Math.PI / 5.2, 0.45, 1.3);
+    const lightAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.flashlightCookieTex = createFlashlightCookieTexture(lightAniso);
+    this.vehicleHeadlightCookieTex = createVehicleHeadlightCookieTexture(lightAniso);
+    this.volumetricConeTex = createVolumetricLightConeTexture();
+    this.groundBeamPoolTex = createGroundBeamPoolTexture();
+
+    this.flashlight = new THREE.SpotLight(0xfff7e2, 0, 52, Math.PI / 5.4, 0.42, 1.55);
+    this.flashlight.map = this.flashlightCookieTex;
     this.flashlightTarget = new THREE.Object3D();
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
 
     for (let i = 0; i < STREET_LIGHT_POOL_SIZE; i++) {
-      const sl = new THREE.PointLight(0xffcf7d, 0, 46, 1.35);
+      const sl = new THREE.PointLight(0xffcf7d, 0, 56, 1.55);
       this.scene.add(sl);
       this.streetLightPool.push(sl);
     }
 
-    this.vehicleHeadlight = new THREE.SpotLight(0xfff5dc, 0, 122, Math.PI / 3.2, 0.56, 1.08);
+    for (let i = 0; i < 4; i++) {
+      const tl = new THREE.PointLight(0xffe4b8, 0, 44, 1.35);
+      this.scene.add(tl);
+      this.tunnelLightPool.push(tl);
+    }
+
+    this.vehicleHeadlight = new THREE.SpotLight(0xf8fafc, 0, 132, Math.PI / 3.1, 0.52, 1.45);
+    this.vehicleHeadlight.map = this.vehicleHeadlightCookieTex;
+    this.vehicleHeadlight.shadow.mapSize.width = 512;
+    this.vehicleHeadlight.shadow.mapSize.height = 512;
+    this.vehicleHeadlight.shadow.camera.near = 1.2;
+    this.vehicleHeadlight.shadow.camera.far = 115;
+    this.vehicleHeadlight.shadow.bias = -0.00045;
     this.vehicleHeadlightTarget = new THREE.Object3D();
     this.scene.add(this.vehicleHeadlight);
     this.scene.add(this.vehicleHeadlightTarget);
     this.vehicleHeadlight.target = this.vehicleHeadlightTarget;
+
+    this.vehicleHeadlightFill = new THREE.SpotLight(0xfef3c7, 0, 26, Math.PI / 2.2, 0.85, 1.6);
+    this.vehicleHeadlightFillTarget = new THREE.Object3D();
+    this.scene.add(this.vehicleHeadlightFill);
+    this.scene.add(this.vehicleHeadlightFillTarget);
+    this.vehicleHeadlightFill.target = this.vehicleHeadlightFillTarget;
+
+    this.vehicleTaillightLight = new THREE.PointLight(0xff1e2d, 0, 12, 1.8);
+    this.vehicleNeonLight = new THREE.PointLight(0x38bdf8, 0, 10, 1.8);
+    this.policeStrobeLight = new THREE.PointLight(0xff2233, 0, 28, 1.55);
+    this.scene.add(this.vehicleTaillightLight, this.vehicleNeonLight, this.policeStrobeLight);
+
+    // Volumetric dual fog cones for player vehicle headlights (auto-hidden in cockpit/hood FP views)
+    this.vehicleBeamGeo = new THREE.ConeGeometry(1.85, 16, 16, 1, true);
+    this.vehicleBeamGeo.translate(0, -8, 0);
+    this.vehicleBeamGeo.rotateX(-Math.PI / 2);
+    this.vehicleBeamMat = new THREE.MeshBasicMaterial({
+      map: this.volumetricConeTex,
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.vehicleBeamGroup = new THREE.Group();
+    this.vehicleBeamGroup.rotation.order = 'YXZ';
+    const coneL = new THREE.Mesh(this.vehicleBeamGeo, this.vehicleBeamMat);
+    coneL.position.set(-0.68, 0.72, 2.05);
+    coneL.rotation.x = 0.045;
+    const coneR = new THREE.Mesh(this.vehicleBeamGeo, this.vehicleBeamMat);
+    coneR.position.set(0.68, 0.72, 2.05);
+    coneR.rotation.x = 0.045;
+    this.vehicleBeamGroup.add(coneL, coneR);
+    this.vehicleBeamGroup.visible = false;
+    this.scene.add(this.vehicleBeamGroup);
+
+    // Pooled SpotLights for closest AI traffic & police vehicles + instanced ground beam projection pool
+    for (let i = 0; i < AI_HEADLIGHT_SPOT_POOL_SIZE; i++) {
+      const sp = new THREE.SpotLight(0xfff4de, 0, 52, Math.PI / 4.2, 0.68, 1.6);
+      sp.map = this.vehicleHeadlightCookieTex;
+      const tg = new THREE.Object3D();
+      this.scene.add(sp);
+      this.scene.add(tg);
+      sp.target = tg;
+      this.aiHeadlightSpots.push(sp);
+      this.aiHeadlightTargets.push(tg);
+    }
+    const aiBeamGeo = new THREE.PlaneGeometry(5.8, 22);
+    aiBeamGeo.rotateX(-Math.PI / 2);
+    aiBeamGeo.rotateY(Math.PI);
+    aiBeamGeo.translate(0, 0, 12.8);
+    this.aiBeamMat = new THREE.MeshBasicMaterial({
+      map: this.groundBeamPoolTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.aiBeamPoolMesh = new THREE.InstancedMesh(aiBeamGeo, this.aiBeamMat, MAX_AI_GROUND_BEAMS);
+    this.aiBeamPoolMesh.frustumCulled = false;
+    this.aiBeamPoolMesh.visible = false;
+    _colorA.setHex(0xffffff);
+    for (let i = 0; i < MAX_AI_GROUND_BEAMS; i++) {
+      this.aiBeamPoolMesh.setMatrixAt(i, _zeroScaleMat);
+      this.aiBeamPoolMesh.setColorAt(i, _colorA);
+    }
+    this.aiBeamPoolMesh.instanceMatrix.needsUpdate = true;
+    if (this.aiBeamPoolMesh.instanceColor) this.aiBeamPoolMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.aiBeamPoolMesh);
 
     this.sunLight = new THREE.DirectionalLight(0xffb56b, 2.0);
     this.sunLight.position.set(-140, 48, 80);
@@ -2134,6 +2282,7 @@ export class BudaiEngine {
       const y = s.kind === 'boat' || this.world.isWaterAt(s.x, s.z)
         ? -0.35
         : this.world.groundHeightAt(s.x, s.z, yHint);
+      visual.root.rotation.order = 'YXZ';
       visual.root.position.set(s.x, y, s.z);
       visual.root.rotation.y = s.yaw;
       this.scene.add(visual.root);
@@ -2141,7 +2290,7 @@ export class BudaiEngine {
       const specs = computeUpgradedSpecs(s.kind, 0, 0, 0, 0);
       const gltfSpeedBoost = s.gltfVariant === 'apex_rs' ? 1.24 : s.gltfVariant === 'obsidian_gt' ? 1.16 : 1.0;
       const gltfAccelBoost = s.gltfVariant === 'apex_rs' ? 1.26 : s.gltfVariant === 'obsidian_gt' ? 1.18 : 1.0;
-      this.vehicles.push({
+      const starterEnt: VehicleEntity = {
         id: idCounter++,
         kind: s.kind,
         name: s.name,
@@ -2169,6 +2318,8 @@ export class BudaiEngine {
         z: s.z,
         vy: 0,
         yaw: s.yaw,
+        terrainPitch: 0,
+        terrainRoll: 0,
         speed: 0,
         steerAngle: 0,
         maxSpeed: Number((specs.maxSpeed * gltfSpeedBoost).toFixed(2)),
@@ -2188,7 +2339,9 @@ export class BudaiEngine {
         flashTimer: 0,
         glassHp: 2,
         damage: 0,
-      });
+      };
+      this.applyStaticVehicleGroundAlignment(starterEnt);
+      this.vehicles.push(starterEnt);
     });
 
     // 多樣化路面交通車流：經典國產轎車／掀背車、台式小黃計程車、外送與通勤機車、都會 SUV、海港與冷凍貨卡、西濱 GT 跑車
@@ -2269,6 +2422,7 @@ export class BudaiEngine {
         variant
       );
       populateVehicleWithNpcCrew(visual, kind, false, i + 7);
+      visual.root.rotation.order = 'YXZ';
       visual.root.position.set(x, y, z);
       visual.root.rotation.y = yaw;
       this.scene.add(visual.root);
@@ -2276,7 +2430,7 @@ export class BudaiEngine {
       const tierRank: 0 | 1 | 2 = i < 48 ? 0 : i < 72 ? 1 : 2;
       const specs = computeUpgradedSpecs(kind, 0, 0, 0, 0);
 
-      this.vehicles.push({
+      const trafficEnt: VehicleEntity = {
         id: idCounter++,
         kind,
         name: spec.name,
@@ -2302,6 +2456,8 @@ export class BudaiEngine {
         z,
         vy: 0,
         yaw,
+        terrainPitch: 0,
+        terrainRoll: 0,
         speed: spec.cruiseSpeedMs,
         steerAngle: 0,
         maxSpeed: specs.maxSpeed,
@@ -2326,7 +2482,9 @@ export class BudaiEngine {
         flashTimer: 0,
         glassHp: 2,
         damage: 0,
-      });
+      };
+      this.applyStaticVehicleGroundAlignment(trafficEnt);
+      this.vehicles.push(trafficEnt);
     }
 
     // 22 Roadside Parked Locked Cars aligned neatly along real-scale roads (Toyota Altis/Camry + Nissan Sentra/Teana/Tiida + Trucks/SUVs)
@@ -2353,17 +2511,37 @@ export class BudaiEngine {
       [-1410, 10194, Math.PI / 2, 'sedan', '2007 Nissan Sentra M1 (南鯤鯓)', 0xcbd5e1, TAIWAN_STREET_CAR_VARIANTS[6]],
       [-1474, 12154, Math.PI / 2, 'sports', '路邊上鎖水晶跑車 (北門教堂)', 0x0284c7],
       [-1474, 13034, Math.PI / 2, 'pickup', '路邊上鎖鹽田貨卡 (井仔腳)', 0xd97706],
+      // 全嘉義縣 18 鄉鎮市路邊停靠車輛（東石、朴子、太保、水上、嘉義市、民雄、新港、六腳、大林、竹崎、梅山、番路、阿里山、大埔、中埔、義竹、鹿草）
+      [-1640, -9620, Math.PI / 2, 'pickup', '東石漁人碼頭鮮蚵貨卡', 0x0284c7],
+      [9440, -9060, 0, 'sedan', '朴子配天宮海通路轎車', 0xf8fafc, TAIWAN_STREET_CAR_VARIANTS[2]],
+      [16290, -8760, Math.PI / 2, 'sports', '太保高鐵特區超跑', 0x0f172a, TAIWAN_STREET_CAR_VARIANTS[5]],
+      [26150, -5680, 0, 'suv', '水上北回歸線休旅車', 0x15803d],
+      [29980, -11390, Math.PI / 2, 'sedan', '嘉義中央噴水文化路轎車', 0xbe123c, TAIWAN_STREET_CAR_VARIANTS[8]],
+      [30190, -11060, 0, 'scooter', '嘉義林森東路外送機車', 0xea580c],
+      [30020, -19730, Math.PI / 2, 'sedan', '民雄中正大學省道轎車', 0x3b82f6, TAIWAN_STREET_CAR_VARIANTS[4]],
+      [14620, -15860, Math.PI / 2, 'sedan', '新港奉天宮老街房車', 0xf1f5f9, TAIWAN_STREET_CAR_VARIANTS[1]],
+      [11460, -13560, 0, 'pickup', '六腳蒜頭糖廠五分車貨卡', 0xd97706],
+      [32100, -23800, 0, 'suv', '大林慈濟大道休旅車', 0x475569],
+      [39960, -13820, 0, 'pickup', '竹崎親水公園山產貨卡', 0x0369a1],
+      [43150, -23150, Math.PI / 2, 'sports', '梅山太平雲梯雲海跑車', 0xea580c],
+      [44920, -7220, Math.PI / 2, 'suv', '番路觸口阿里山補給休旅', 0x4d7c0f],
+      [32850, -9850, 0, 'sedan', '中埔穀倉台18線轎車', 0xcbd5e1, TAIWAN_STREET_CAR_VARIANTS[7]],
+      [66090, -14760, 0, 'suv', '阿里山森林鐵道越野休旅', 0x047857],
+      [45360, 8280, Math.PI / 2, 'pickup', '大埔曾文水庫壩頂貨卡', 0x0284c7],
+      [6180, 1260, Math.PI / 2, 'scooter', '義竹中正路巡田機車', 0xdc2626],
+      [12620, -2360, Math.PI / 2, 'sedan', '鹿草圓山路通勤房車', 0x94a3b8, TAIWAN_STREET_CAR_VARIANTS[0]],
     ];
 
     baySpots.forEach(([bx, bz, byaw, bKind, bName, bColor, variant], idx) => {
       const visual = createVehicleMesh(bKind, bColor, this.contactShadowTex, this.isSoftwareGl, variant);
       const y = this.world.groundHeightAt(bx, bz, 0);
+      visual.root.rotation.order = 'YXZ';
       visual.root.position.set(bx, y, bz);
       visual.root.rotation.y = byaw;
       this.scene.add(visual.root);
 
       const specs = computeUpgradedSpecs(bKind, 0, 0, 0, 0);
-      this.vehicles.push({
+      const parkedEnt: VehicleEntity = {
         id: idCounter++,
         kind: bKind,
         name: bName,
@@ -2389,6 +2567,8 @@ export class BudaiEngine {
         z: bz,
         vy: 0,
         yaw: byaw,
+        terrainPitch: 0,
+        terrainRoll: 0,
         speed: 0,
         steerAngle: 0,
         maxSpeed: specs.maxSpeed,
@@ -2409,7 +2589,9 @@ export class BudaiEngine {
         flashTimer: 0,
         glassHp: 2,
         damage: 0,
-      });
+      };
+      this.applyStaticVehicleGroundAlignment(parkedEnt);
+      this.vehicles.push(parkedEnt);
     });
 
     // Police Cruisers (布袋派出所、商港巡邏車、台17線巡邏)
@@ -2558,6 +2740,7 @@ export class BudaiEngine {
     const visual = createVehicleMesh('police', 0x0f172a, this.contactShadowTex, this.isSoftwareGl);
     populateVehicleWithNpcCrew(visual, 'police', true, Math.floor(Math.abs(x + z)) + 1);
     const y = this.world.groundHeightAt(x, z, 0);
+    visual.root.rotation.order = 'YXZ';
     visual.root.position.set(x, y, z);
     visual.root.rotation.y = yaw;
     this.scene.add(visual.root);
@@ -2588,6 +2771,8 @@ export class BudaiEngine {
       z,
       vy: 0,
       yaw,
+      terrainPitch: 0,
+      terrainRoll: 0,
       speed: parked ? 0 : 20,
       steerAngle: 0,
       maxSpeed: specs.maxSpeed,
@@ -2608,8 +2793,81 @@ export class BudaiEngine {
       glassHp: 2,
       damage: 0,
     };
+    this.applyStaticVehicleGroundAlignment(ent);
     this.vehicles.push(ent);
     return ent;
+  }
+
+  private sampleVehicleGroundSlope(
+    v: VehicleEntity,
+    centerGroundY: number,
+    out: VehicleSlopeAnglesResult,
+    includeRoll = true
+  ): VehicleSlopeAnglesResult {
+    if (v.kind === 'boat') {
+      out.pitchRad = 0;
+      out.rollRad = 0;
+      out.avgY = centerGroundY;
+      return out;
+    }
+    const probe = getVehicleWheelProbeExtents(v.kind);
+    const sinY = Math.sin(v.yaw);
+    const cosY = Math.cos(v.yaw);
+    // Vehicle local +Z = (sinY, cosY), local +X (left) = (cosY, -sinY)
+    const fx = sinY * probe.halfL;
+    const fz = cosY * probe.halfL;
+
+    if (!includeRoll) {
+      const hFrontRaw = this.world.groundHeightAt(v.x + fx, v.z + fz, centerGroundY);
+      const hRearRaw = this.world.groundHeightAt(v.x - fx, v.z - fz, centerGroundY);
+      const hFront = Math.abs(hFrontRaw - centerGroundY) <= 1.45 ? hFrontRaw : centerGroundY;
+      const hRear = Math.abs(hRearRaw - centerGroundY) <= 1.45 ? hRearRaw : centerGroundY;
+      return computeVehicleSlopeAnglesInto(
+        hFront,
+        hFront,
+        hRear,
+        hRear,
+        probe.halfL * 2,
+        probe.halfW * 2,
+        out
+      );
+    }
+
+    const lx = cosY * probe.halfW;
+    const lz = -sinY * probe.halfW;
+    const hFLRaw = this.world.groundHeightAt(v.x + fx + lx, v.z + fz + lz, centerGroundY);
+    const hFRRaw = this.world.groundHeightAt(v.x + fx - lx, v.z + fz - lz, centerGroundY);
+    const hRLRaw = this.world.groundHeightAt(v.x - fx + lx, v.z - fz + lz, centerGroundY);
+    const hRRRaw = this.world.groundHeightAt(v.x - fx - lx, v.z - fz - lz, centerGroundY);
+
+    const hFL = Math.abs(hFLRaw - centerGroundY) <= 1.45 ? hFLRaw : centerGroundY;
+    const hFR = Math.abs(hFRRaw - centerGroundY) <= 1.45 ? hFRRaw : centerGroundY;
+    const hRL = Math.abs(hRLRaw - centerGroundY) <= 1.45 ? hRLRaw : centerGroundY;
+    const hRR = Math.abs(hRRRaw - centerGroundY) <= 1.45 ? hRRRaw : centerGroundY;
+
+    return computeVehicleSlopeAnglesInto(
+      hFL,
+      hFR,
+      hRL,
+      hRR,
+      probe.halfL * 2,
+      probe.halfW * 2,
+      out
+    );
+  }
+
+  private applyStaticVehicleGroundAlignment(v: VehicleEntity): void {
+    v.visual.root.rotation.order = 'YXZ';
+    if (v.kind === 'boat') {
+      v.terrainPitch = 0;
+      v.terrainRoll = 0;
+      v.visual.root.rotation.set(0, v.yaw, 0);
+      return;
+    }
+    this.sampleVehicleGroundSlope(v, v.y, this.scratchSlopeAngles, true);
+    v.terrainPitch = this.scratchSlopeAngles.pitchRad;
+    v.terrainRoll = this.scratchSlopeAngles.rollRad;
+    v.visual.root.rotation.set(v.terrainPitch, v.yaw, v.terrainRoll);
   }
 
   private getSpecsForKind(kind: VehicleKind) {
@@ -3188,7 +3446,7 @@ export class BudaiEngine {
       veh.visual.bodyPivot.rotation.set(0, 0, 0);
       veh.visual.bodyPivot.scale.set(1, 1, 1);
       veh.visual.root.position.set(sv.x, sv.y, sv.z);
-      veh.visual.root.rotation.y = sv.yaw;
+      this.applyStaticVehicleGroundAlignment(veh);
       if (sv.glassHp >= 2) {
         this.restoreVehicleGlass(veh);
       } else {
@@ -3226,7 +3484,7 @@ export class BudaiEngine {
         targetVeh.yaw = data.playerYaw;
         targetVeh.speed = 0;
         targetVeh.visual.root.position.set(targetVeh.x, targetVeh.y, targetVeh.z);
-        targetVeh.visual.root.rotation.y = targetVeh.yaw;
+        this.applyStaticVehicleGroundAlignment(targetVeh);
         this.enterVehicle(targetVeh, true);
       }
     } else {
@@ -3961,7 +4219,7 @@ export class BudaiEngine {
       }
     }
 
-    const nextFar = mode === 'desktop' ? 1450 : mode === 'tablet' ? 1050 : 850;
+    const nextFar = mode === 'desktop' ? 3200 : mode === 'tablet' ? 2200 : 1550;
     if (this.camera.far !== nextFar) {
       this.camera.far = nextFar;
       this.camera.updateProjectionMatrix();
@@ -4132,6 +4390,18 @@ export class BudaiEngine {
     const refZ = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
     this.sunLight.position.set(refX + f.sunPos.x, f.sunPos.y, refZ + f.sunPos.z);
 
+    const tunnelProx = this.world
+      ? computeTunnelProximity(refX, refZ, this.world.tunnelZones)
+      : 0;
+    evaluateGlobalRoadLighting(
+      this.roadLighting,
+      this.worldHour,
+      this.weather.levels,
+      this.weather.flash,
+      this.engineElapsedSec,
+      tunnelProx
+    );
+
     if (this.rimLight) {
       this.rimLight.color.copy(f.hemiSky).lerp(f.waterShallow, 0.38);
       this.rimLight.intensity =
@@ -4151,7 +4421,7 @@ export class BudaiEngine {
     (this.scene.background as THREE.Color).copy(f.fogColor);
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(f.fogColor);
-    const farCompensation = this.platform === 'mobile' ? 1.3 : this.platform === 'tablet' ? 1.15 : 1.02;
+    const farCompensation = this.platform === 'mobile' ? 1.12 : this.platform === 'tablet' ? 0.92 : 0.72;
     fog.density = f.fogDensity * farCompensation;
 
     const skyUniforms = this.skyDomeMat.uniforms;
@@ -4176,15 +4446,36 @@ export class BudaiEngine {
     this.world.waterUniforms.uShallowColor.value.copy(f.waterShallow);
     this.world.waterUniforms.uStormLevel.value = this.weather.levels.storm;
 
-    // 節流整場景材質陣列掃描（約每 0.14 秒同步一次即可平滑反映日夜與路面濕度）
+    // 節流整場景材質陣列掃描（約每 0.14 秒同步一次即可平滑反映日夜、天候與隧道適應照明）
     if (Math.abs(this.engineElapsedSec - this.lastSkyMaterialSyncStamp) >= 0.14) {
       this.lastSkyMaterialSyncStamp = this.engineElapsedSec;
       const visualAtmo = this.gtaFlags.visualAtmosphere;
-      const lampsLit = f.lampEmissive > 0.08;
-      for (const m of this.world.streetLampGlowMats) m.emissiveIntensity = lampsLit ? f.lampEmissive : 0;
-      this.world.lampConesInst.visible = lampsLit && visualAtmo;
+      const rl = this.roadLighting;
+      const lampsLit = rl.streetLampActive;
+      for (const m of this.world.streetLampGlowMats) {
+        m.emissiveIntensity = lampsLit ? rl.streetLampEmissive : 0;
+      }
+      this.world.lampConeMat.opacity = visualAtmo && lampsLit ? rl.streetLampConeOpacity : 0;
+      this.world.lampConesInst.visible =
+        visualAtmo && lampsLit && rl.streetLampConeOpacity > 0.005;
       this.world.lampGroundGlowMat.opacity =
-        lampsLit && visualAtmo ? Math.min(0.62, f.lampEmissive * 0.25) : 0;
+        visualAtmo && lampsLit ? rl.streetLampGroundPoolOpacity : 0;
+
+      // 橋樑裝飾光條與航標燈隨黃昏／深夜／雨霧同步點亮與切換安全色溫
+      const bridgeEm = rl.bridgeStripActive
+        ? rl.bridgeStripEmissive * (visualAtmo ? 1 : 0.68)
+        : 0;
+      this.world.bridgeStripMat.emissiveIntensity = bridgeEm;
+      this.world.bridgeStripMat.color.setHex(rl.bridgeStripColorHex);
+      this.world.bridgeStripMat.emissive.setHex(rl.bridgeStripColorHex);
+      this.world.bridgeBeaconMat.emissiveIntensity = rl.bridgeStripActive
+        ? rl.bridgeBeaconPulse * (visualAtmo ? 1.85 : 1.05)
+        : 0;
+
+      // 隧道洞口日間視覺適應增亮 vs 夜間柔光減眩光
+      this.world.tunnelEntranceMat.emissiveIntensity = rl.tunnelEntranceEmissive;
+      this.world.tunnelInteriorMat.emissiveIntensity = rl.tunnelInteriorEmissive;
+
       for (const m of this.world.signEmissiveMats) {
         m.emissiveIntensity = visualAtmo ? f.signEmissive : Math.min(0.35, f.signEmissive);
       }
@@ -4204,10 +4495,11 @@ export class BudaiEngine {
         visualAtmo ? this.weather.levels.cloud : 0
       );
       const wetnessVal = visualAtmo ? this.weather.levels.wetness : 0;
+      const wetReflect = visualAtmo ? rl.wetReflectivityBoost : 1;
       for (const rm of this.world.roadMaterials) {
         rm.roughness = roadSurface.roughness;
         rm.metalness = roadSurface.metalness;
-        rm.envMapIntensity = roadSurface.envMapIntensity;
+        rm.envMapIntensity = roadSurface.envMapIntensity * wetReflect;
         rm.clearcoat = visualAtmo ? roadSurface.clearcoat : 0;
         rm.clearcoatRoughness = roadSurface.clearcoatRoughness;
         if (rm.normalMap) {
@@ -5856,6 +6148,21 @@ export class BudaiEngine {
     if (this.justPressed.has('KeyY')) this.cycleWeather();
     if (this.justPressed.has('KeyN')) this.toggleMute();
     if (this.justPressed.has('KeyH')) this.triggerHorn();
+    if (this.justPressed.has('KeyL') && this.currentVehicle) {
+      this.headlightBeamMode =
+        this.headlightBeamMode === 'auto'
+          ? 'high'
+          : this.headlightBeamMode === 'high'
+            ? 'off'
+            : 'auto';
+      const beamLabel =
+        this.headlightBeamMode === 'high'
+          ? '遠光燈 HIGH BEAM'
+          : this.headlightBeamMode === 'off'
+            ? '關閉頭燈 OFF'
+            : '自動近光 AUTO';
+      this.showToast(`車燈切換：${beamLabel}`);
+    }
     if (this.justPressed.has('KeyV')) this.switchProtagonist();
     if (this.justPressed.has('KeyR')) this.cycleRadioStation();
     if (this.justPressed.has('Digit1')) this.equipWeapon('none');
@@ -5939,21 +6246,21 @@ export class BudaiEngine {
       this.flashlight.intensity = 0;
     }
 
-    // Update Night Streetlight Pool (零 GC：預配置 TypedArray 找出最近 2~4 盞夜燈)
+    // Update Night Streetlight Pool (零 GC：預配置 TypedArray 找出最近 3~8 盞夜燈，並以真實燈具型號區分 LED 白光 vs 鈉黃燈)
     const refPx = this.currentVehicle ? this.currentVehicle.x : this.playerX;
     const refPz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
-    const activeLightBudget = this.platform === 'mobile' ? 2 : STREET_LIGHT_POOL_SIZE;
-    if (this.skyFrame.lampEmissive > 0.08 && !this.isSoftwareGl) {
-      const lampInt = Math.min(9.5, this.skyFrame.lampEmissive * 3.15);
+    const activeLightBudget = this.platform === 'mobile' ? 3 : STREET_LIGHT_POOL_SIZE;
+    if (this.roadLighting.streetLampActive && !this.isSoftwareGl) {
+      const lampInt = this.roadLighting.streetLampPointIntensity;
       this.streetLightAccum += dt;
-      if (this.streetLightAccum >= 0.15) {
+      if (this.streetLightAccum >= 0.14) {
         this.streetLightAccum = 0;
         const topIdx = this.lampTopIdx;
         const topDist = this.lampTopDist;
         const lastSlot = activeLightBudget - 1;
         for (let s = 0; s < STREET_LIGHT_POOL_SIZE; s++) {
           topIdx[s] = -1;
-          topDist[s] = 115 * 115;
+          topDist[s] = 128 * 128;
         }
         const list = this.world.lampHeadPositions;
         for (let i = 0; i < list.length; i++) {
@@ -5978,6 +6285,7 @@ export class BudaiEngine {
           if (idx >= 0) {
             const lp = list[idx];
             pl.position.set(lp.x, lp.y, lp.z);
+            pl.color.setHex(lp.isLed ? 0xeef6ff : 0xffcd78);
             pl.intensity = lampInt;
           } else {
             pl.intensity = 0;
@@ -5998,25 +6306,146 @@ export class BudaiEngine {
       }
     }
 
+    // Update 4-Light Tunnel Illumination Pool when approaching or inside mountain road tunnels
+    const tLums = this.world.tunnelLuminairePositions;
+    if (!this.isSoftwareGl && this.roadLighting.tunnelPointLightIntensity > 0.05 && tLums.length > 0) {
+      const tPoolCount = this.tunnelLightPool.length;
+      const bestD2 = [65 * 65, 65 * 65, 65 * 65, 65 * 65];
+      const bestIdx = [-1, -1, -1, -1];
+      for (let i = 0; i < tLums.length; i++) {
+        const tl = tLums[i];
+        const dx = tl.x - refPx;
+        const dz = tl.z - refPz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= bestD2[tPoolCount - 1]) continue;
+        let p = tPoolCount - 1;
+        while (p > 0 && d2 < bestD2[p - 1]) {
+          bestD2[p] = bestD2[p - 1];
+          bestIdx[p] = bestIdx[p - 1];
+          p--;
+        }
+        bestD2[p] = d2;
+        bestIdx[p] = i;
+      }
+      for (let slot = 0; slot < tPoolCount; slot++) {
+        const pl = this.tunnelLightPool[slot];
+        const idx = bestIdx[slot];
+        if (idx >= 0) {
+          const lum = tLums[idx];
+          pl.position.set(lum.x, lum.y, lum.z);
+          pl.color.setHex(lum.isEntrance ? 0xfff0d4 : this.roadLighting.tunnelLightColorHex);
+          pl.intensity = this.roadLighting.tunnelPointLightIntensity * (lum.isEntrance ? 1.22 : 0.95);
+        } else {
+          pl.intensity = 0;
+        }
+      }
+    } else {
+      for (let slot = 0; slot < this.tunnelLightPool.length; slot++) {
+        this.tunnelLightPool[slot].intensity = 0;
+      }
+    }
+
     const rainHeadlightStrength = Math.max(this.weather.levels.rain, this.weather.levels.storm);
-    if (this.currentVehicle && (this.skyFrame.lampEmissive > 0.12 || rainHeadlightStrength > 0.22)) {
+    const beamOn =
+      Boolean(this.currentVehicle) &&
+      this.headlightBeamMode !== 'off' &&
+      (this.headlightBeamMode === 'high' || this.roadLighting.headlightAutoOn);
+
+    if (this.currentVehicle && beamOn) {
       const cv = this.currentVehicle;
-      const hx = cv.x + Math.sin(cv.yaw) * 2.15;
-      const hy = cv.y + 0.95;
-      const hz = cv.z + Math.cos(cv.yaw) * 2.15;
+      const isHighBeam = this.headlightBeamMode === 'high';
+      const headPitch = (cv.terrainPitch ?? 0) + cv.visual.bodyPivot.rotation.x * 0.65;
+      const cosP = Math.cos(headPitch);
+      const sinP = -Math.sin(headPitch);
+      const sinYaw = Math.sin(cv.yaw);
+      const cosYaw = Math.cos(cv.yaw);
+      const hx = cv.x + sinYaw * 2.15 * cosP;
+      const hy = cv.y + 0.96 + 2.15 * sinP;
+      const hz = cv.z + cosYaw * 2.15 * cosP;
+
+      const beamColorHex =
+        cv.kind === 'scooter'
+          ? 0xffe0a8
+          : cv.kind === 'sports' || cv.kind === 'police' || cv.kind === 'suv'
+            ? 0xf4f8ff
+            : 0xfff2d6;
+      this.vehicleHeadlight.color.setHex(beamColorHex);
+      this.vehicleHeadlight.distance = isHighBeam ? 172 : 126;
+      this.vehicleHeadlight.angle = isHighBeam ? Math.PI / 3.55 : Math.PI / 3.05;
+      this.vehicleHeadlight.penumbra = isHighBeam ? 0.44 : 0.56;
       this.vehicleHeadlight.position.set(hx, hy, hz);
+      const throwRange = isHighBeam ? 64 : 46;
       this.vehicleHeadlightTarget.position.set(
-        cv.x + Math.sin(cv.yaw) * 48,
-        cv.y - 1.2,
-        cv.z + Math.cos(cv.yaw) * 48
+        cv.x + sinYaw * throwRange * cosP,
+        cv.y + 0.96 + throwRange * sinP - (isHighBeam ? 0.55 : 1.75),
+        cv.z + cosYaw * throwRange * cosP
       );
-      const factor = Math.max(
-        Math.min(1.65, this.skyFrame.lampEmissive * 0.9),
-        rainHeadlightStrength * 1.35
+
+      this.vehicleHeadlightFill.color.setHex(beamColorHex);
+      this.vehicleHeadlightFill.position.set(hx, hy - 0.12, hz);
+      this.vehicleHeadlightFillTarget.position.set(
+        cv.x + sinYaw * 12 * cosP,
+        cv.y + 0.72 + 12 * sinP - 1.5,
+        cv.z + cosYaw * 12 * cosP
       );
-      this.vehicleHeadlight.intensity = 11.2 * factor;
+
+      const envFactor = Math.max(this.roadLighting.headlightStrength, isHighBeam ? 0.95 : 0);
+      this.vehicleHeadlight.intensity = (isHighBeam ? 16.5 : 12.2) * envFactor;
+      this.vehicleHeadlightFill.intensity = 4.8 * envFactor;
+
+      // Single extra shadow caster on desktop when high-quality headlights active (max 2 shadow casters total!)
+      this.vehicleHeadlight.castShadow =
+        !this.isSoftwareGl &&
+        this.platform === 'desktop' &&
+        this.aaaPreset !== 'standard' &&
+        envFactor > 0.35;
+
+      // Rear Crimson Taillight / Brake Light Spill + Underglow Neon Ground Spill
+      this.vehicleTaillightLight.position.set(
+        cv.x - sinYaw * 2.45 * cosP,
+        cv.y + 0.82 - 2.45 * sinP,
+        cv.z - cosYaw * 2.45 * cosP
+      );
+      this.vehicleTaillightLight.intensity =
+        (this.currentBrakeInput ? 3.2 : 1.15) * Math.min(1.4, envFactor);
+
+      if (cv.neonColorHex && this.roadLighting.streetLampActive) {
+        this.vehicleNeonLight.color.setHex(cv.neonColorHex);
+        this.vehicleNeonLight.position.set(cv.x, cv.y + 0.32, cv.z);
+        this.vehicleNeonLight.intensity = 1.9 * Math.min(1.3, Math.max(0.55, this.roadLighting.streetLampEmissive * 0.5));
+      } else {
+        this.vehicleNeonLight.intensity = 0;
+      }
+
+      // Fog-reactive volumetric headlight shafts (suppressed in cockpit/hood to keep windshield sharp)
+      const showVolBeams =
+        this.cameraMode !== 'cockpit' &&
+        this.cameraMode !== 'hood' &&
+        envFactor > 0.32 &&
+        cv.kind !== 'boat';
+      this.vehicleBeamGroup.visible = showVolBeams;
+      if (showVolBeams) {
+        this.vehicleBeamGroup.position.set(cv.x, cv.y, cv.z);
+        this.vehicleBeamGroup.rotation.set(headPitch, cv.yaw, cv.terrainRoll ?? 0);
+        const beamScaleLen = isHighBeam ? 1.45 : 1.0;
+        this.vehicleBeamGroup.scale.set(1, 1, beamScaleLen);
+        this.vehicleBeamMat.color.setHex(beamColorHex);
+        this.vehicleBeamMat.opacity = Math.min(
+          0.28,
+          (0.08 +
+            rainHeadlightStrength * 0.11 +
+            this.weather.levels.haze * 0.08 +
+            (isHighBeam ? 0.05 : 0)) *
+            Math.min(1.25, envFactor)
+        );
+      }
     } else {
       this.vehicleHeadlight.intensity = 0;
+      this.vehicleHeadlight.castShadow = false;
+      this.vehicleHeadlightFill.intensity = 0;
+      this.vehicleTaillightLight.intensity = 0;
+      this.vehicleNeonLight.intensity = 0;
+      this.vehicleBeamGroup.visible = false;
     }
 
     if (this.saltDryingActive) {
@@ -6722,7 +7151,8 @@ export class BudaiEngine {
         activelyChatting ||
         activelyGazingSea ||
         activelyPickingTrash ||
-        react === 'yield'
+        react === 'yield' ||
+        (inVeh && playerSpeedAbs < 0.4 && distToPlayer < 16)
       ) {
         moveMult = 0;
       } else {
@@ -7311,6 +7741,19 @@ export class BudaiEngine {
       });
     }
 
+    if (v.kind !== 'boat' && this.airborneTime < 0.08) {
+      const slopeGravityAccel = computeSlopeGravityAccelMs2(
+        v.terrainPitch ?? 0,
+        v.kind,
+        v.speed,
+        effectiveThrottle,
+        brake || handbrake
+      );
+      if (slopeGravityAccel !== 0) {
+        v.speed += slopeGravityAccel * dt;
+      }
+    }
+
     if (useGearCap && v.speed > gearMaxSpeed) {
       // 退檔超速或觸及該檔位極速：引擎壓縮煞車平滑把車速拉回檔位極速內
       const overspeedDecel = Math.max(rpmState.engineBrakeDecelMs2, 6.8);
@@ -7359,8 +7802,8 @@ export class BudaiEngine {
         dt;
     }
 
-    v.driftAngularVel = driftDynamics.nextDriftAngularVel;
-    v.driftAngle = driftDynamics.nextDriftAngleRad;
+    v.driftAngularVel = 0;
+    v.driftAngle = 0;
 
     const targetCsIntensity = csAssist?.active ? csAssist.intensity : 0;
     const targetCsComp = csAssist?.active ? csAssist.compensationSteer : 0;
@@ -7376,18 +7819,9 @@ export class BudaiEngine {
       csAssist?.active ? 16 : 11,
       dt
     );
-    this.currentCounterSteerActive =
-      Boolean(csAssist?.active) || this.currentCounterSteerIntensity > 0.04;
-    this.currentDriftAngleDeg =
-      v.kind === 'boat'
-        ? 0
-        : THREE.MathUtils.damp(
-            this.currentDriftAngleDeg,
-            THREE.MathUtils.radToDeg(v.driftAngle),
-            14,
-            dt
-          );
-    const moveYaw = v.yaw - v.driftAngle;
+    this.currentCounterSteerActive = false;
+    this.currentDriftAngleDeg = 0;
+    const moveYaw = v.yaw;
     const nextX = v.x + Math.sin(moveYaw) * v.speed * dt;
     const nextZ = v.z + Math.cos(moveYaw) * v.speed * dt;
 
@@ -7503,33 +7937,77 @@ export class BudaiEngine {
         v.z = THREE.MathUtils.clamp(nextZ, WORLD_BOUNDS.minZ + 40, WORLD_BOUNDS.maxZ - 40);
       }
 
+      const fwdSin = Math.sin(v.yaw);
+      const fwdCos = Math.cos(v.yaw);
       const groundY = this.world.groundHeightAt(v.x, v.z, v.y);
-      const prevGroundY = this.world.groundHeightAt(
-        v.x - Math.sin(v.yaw) * 0.5,
-        v.z - Math.cos(v.yaw) * 0.5,
-        v.y
-      );
-      if (v.y <= groundY + 0.08 && groundY > prevGroundY + 0.04 && v.speed > 18) {
-        v.vy = Math.max(v.vy, v.speed * 0.28);
+      const aheadGroundY = this.world.groundHeightAt(v.x + fwdSin * 1.25, v.z + fwdCos * 1.25, v.y);
+      let nearStuntRamp = false;
+      for (let ri = 0; ri < this.world.ramps.length; ri++) {
+        const sr = this.world.ramps[ri];
+        if (Math.abs(v.x - sr.x) <= sr.halfL + 3.5 && Math.abs(v.z - sr.z) <= sr.halfL + 3.5) {
+          nearStuntRamp = true;
+          break;
+        }
+      }
+      if (
+        nearStuntRamp &&
+        v.y >= 1.2 &&
+        v.y <= groundY + 0.18 &&
+        v.speed > 16 &&
+        aheadGroundY < groundY - 0.55
+      ) {
+        v.vy = Math.max(v.vy, v.speed * 0.34);
       }
 
-      v.vy -= 22 * dt;
-      v.y += v.vy * dt;
-      if (v.y <= groundY) {
-        if (this.airborneTime > 0.65) {
-          const bonus = Math.round(this.airborneTime * 320);
-          this.cash += bonus;
-          this.audio.playPickup();
-          this.showToast(`特技飛車落地！獎勵 +$${bonus}`);
-          if (this.mission.active && this.mission.id === 'high_heel_stunt') {
-            this.completeMission(1500, '高跟鞋飛車挑戰完成！');
-          }
-        }
-        this.airborneTime = 0;
+      const slopeTrackGap = v.y - groundY;
+      const downhillStickWindow = Math.max(0.14, Math.abs(v.speed) * dt * 0.34);
+      if (
+        !nearStuntRamp &&
+        v.vy <= 0.4 &&
+        slopeTrackGap > 0 &&
+        slopeTrackGap <= downhillStickWindow
+      ) {
         v.y = groundY;
         v.vy = 0;
+        this.airborneTime = 0;
       } else {
-        this.airborneTime += dt;
+        v.vy -= 22 * dt;
+        v.y += v.vy * dt;
+        if (v.y <= groundY) {
+          if (this.airborneTime > 0.65) {
+            const bonus = Math.round(this.airborneTime * 320);
+            this.cash += bonus;
+            this.audio.playPickup();
+            this.showToast(`特技飛車落地！獎勵 +$${bonus}`);
+            if (this.mission.active && this.mission.id === 'high_heel_stunt') {
+              this.completeMission(1500, '高跟鞋飛車挑戰完成！');
+            }
+          }
+          this.airborneTime = 0;
+          v.y = groundY;
+          v.vy = 0;
+        } else if (v.y - groundY > 0.32) {
+          this.airborneTime += dt;
+        }
+      }
+
+      if (v.y <= groundY + 0.25) {
+        this.sampleVehicleGroundSlope(v, groundY, this.scratchSlopeAngles, true);
+        v.terrainPitch = THREE.MathUtils.damp(
+          v.terrainPitch ?? 0,
+          this.scratchSlopeAngles.pitchRad,
+          14,
+          dt
+        );
+        v.terrainRoll = THREE.MathUtils.damp(
+          v.terrainRoll ?? 0,
+          this.scratchSlopeAngles.rollRad,
+          14,
+          dt
+        );
+      } else {
+        v.terrainPitch = THREE.MathUtils.damp(v.terrainPitch ?? 0, 0, 1.8, dt);
+        v.terrainRoll = THREE.MathUtils.damp(v.terrainRoll ?? 0, 0, 1.8, dt);
       }
 
       if (Math.abs(v.speed) > 0.8) {
@@ -7589,13 +8067,19 @@ export class BudaiEngine {
       }
     }
 
+    if (v.kind === 'boat') {
+      v.terrainPitch = 0;
+      v.terrainRoll = 0;
+    }
+
     this.playerX = v.x;
     this.playerY = v.y;
     this.playerZ = v.z;
     this.playerYaw = v.yaw;
 
+    v.visual.root.rotation.order = 'YXZ';
     v.visual.root.position.set(v.x, v.y, v.z);
-    v.visual.root.rotation.y = v.yaw;
+    v.visual.root.rotation.set(v.terrainPitch ?? 0, v.yaw, v.terrainRoll ?? 0);
     const damageTilt = useHandling && (v.damage ?? 0) > 0.25 ? (v.damage ?? 0) * 0.045 : 0;
     const rollScale = prof?.bodyRollScale ?? 1;
     const pitchScale = prof?.pitchDiveScale ?? 1;
@@ -7665,7 +8149,13 @@ export class BudaiEngine {
     v.visual.taillightMat.emissiveIntensity = brake || handbrake ? 2.6 : 0.85;
     const rainLampActive = Math.max(this.weather.levels.rain, this.weather.levels.storm) > 0.22;
     v.visual.headlightMat.emissiveIntensity =
-      this.timeOfDay === 'night' || rainLampActive ? 2.5 : 0.85;
+      this.headlightBeamMode === 'off'
+        ? 0.2
+        : this.headlightBeamMode === 'high'
+          ? 3.4
+          : this.timeOfDay === 'night' || rainLampActive
+            ? 2.65
+            : 0.85;
 
     for (let wi = 0; wi < v.visual.wheels.length; wi++) {
       const wRadius = v.visual.wheelDims[wi]?.radius ?? 0.36;
@@ -8032,8 +8522,17 @@ export class BudaiEngine {
       this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
     const activeFrameBucket = this.aiFrameCounter & 3;
     this.closestPoliceDist = 999;
+    let closestStrobeCruiser: VehicleEntity | null = null;
+    let closestStrobeDist = 110;
     let movingNpcCount = 0;
     let cruiserSearchIdx = 0;
+
+    const aiHeadlightsActive = this.roadLighting.headlightAutoOn;
+    let aiBeamCount = 0;
+    for (let si = 0; si < AI_HEADLIGHT_SPOT_POOL_SIZE; si++) {
+      this.aiSpotTopDist[si] = 135 * 135;
+      this.aiSpotTopVecs[si] = null;
+    }
 
     for (const v of this.vehicles) {
       if (v.occupiedByPlayer) continue;
@@ -8170,6 +8669,10 @@ export class BudaiEngine {
             this.closestPoliceZ = v.z;
             this.closestPoliceVx = svx;
             this.closestPoliceVz = svz;
+          }
+          if (directDist < closestStrobeDist) {
+            closestStrobeDist = directDist;
+            closestStrobeCruiser = v;
           }
 
           const nx = v.x + svx * dt;
@@ -8515,7 +9018,7 @@ export class BudaiEngine {
                     z: cv.z,
                     radius: cv.radius,
                     speedMs: playerSpeedAbs,
-                    isStaticObstacle: playerSpeedAbs < 2.4,
+                    isStaticObstacle: playerSpeedAbs < 0.4,
                   });
                 }
               } else if (Math.abs(px - v.x) < 28 && Math.abs(pz - v.z) < 28) {
@@ -8691,6 +9194,76 @@ export class BudaiEngine {
                 v.yaw = v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
               }
             }
+          } else if (nearbySpans.length === 0 && !isHwy61) {
+            // 嘉義縣 18 鄉鎮與市區路網動態生成補充車流（東石/朴子/太保/水上/嘉義市/民雄/大林/中埔/竹崎/梅山/番路/阿里山）
+            let countyPick: {
+              axis: 'x' | 'z';
+              coord: number;
+              min: number;
+              max: number;
+              lanes: 2 | 4;
+            } | null = null;
+            let bestSegDist = 1150;
+            for (let ri = 0; ri < CHIAYI_COUNTY_ROADS.length; ri++) {
+              const road = CHIAYI_COUNTY_ROADS[ri];
+              for (let pi = 0; pi < road.points.length - 1; pi++) {
+                const [ax, az] = road.points[pi];
+                const [bx, bz] = road.points[pi + 1];
+                const dxS = Math.abs(bx - ax);
+                const dzS = Math.abs(bz - az);
+                if (dxS < 180 && dzS < 180) continue;
+                const midX = (ax + bx) * 0.5;
+                const midZ = (az + bz) * 0.5;
+                const dSeg = Math.hypot(midX - px, midZ - pz);
+                if (dSeg < bestSegDist && (dxS < 36 || dzS < 36)) {
+                  bestSegDist = dSeg;
+                  const isNs = dzS >= dxS;
+                  countyPick = {
+                    axis: isNs ? 'z' : 'x',
+                    coord: isNs ? midX : midZ,
+                    min: isNs ? Math.min(az, bz) + 12 : Math.min(ax, bx) + 12,
+                    max: isNs ? Math.max(az, bz) - 12 : Math.max(ax, bx) - 12,
+                    lanes: road.width >= 18 ? 4 : 2,
+                  };
+                }
+              }
+            }
+            if (countyPick) {
+              const lOff = countyPick.lanes === 4 ? 3.8 : 3.1;
+              const nextLaneCoord =
+                countyPick.axis === 'z'
+                  ? countyPick.coord - v.aiDir * lOff
+                  : countyPick.coord + v.aiDir * lOff;
+              const safeAlong = findSafeTrafficRespawnAlongCoord({
+                axis: countyPick.axis,
+                dir: v.aiDir,
+                laneCoord: nextLaneCoord,
+                routeMin: countyPick.min,
+                routeMax: countyPick.max,
+                playerAlong: countyPick.axis === 'z' ? pz : px,
+                vehicleId: v.id,
+                occupied,
+              });
+              if (safeAlong !== null) {
+                v.aiAxis = countyPick.axis;
+                v.aiBaseRoute = countyPick.coord;
+                v.aiRouteMin = countyPick.min;
+                v.aiRouteMax = countyPick.max;
+                v.aiLanes = countyPick.lanes;
+                v.aiLaneOffset = 0;
+                v.aiLaneCoord = nextLaneCoord;
+                if (countyPick.axis === 'z') {
+                  v.x = nextLaneCoord;
+                  v.z = safeAlong;
+                  v.yaw = v.aiDir > 0 ? 0 : Math.PI;
+                } else {
+                  v.z = nextLaneCoord;
+                  v.x = safeAlong;
+                  v.yaw = v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+                }
+                v.y = this.world.groundHeightAt(v.x, v.z, 0);
+              }
+            }
           } else if (isHwy61) {
             const safeAlong = findSafeTrafficRespawnAlongCoord({
               axis: 'z',
@@ -8722,18 +9295,84 @@ export class BudaiEngine {
         v.kind === 'boat'
           ? -0.35 + Math.sin(this.world.waterUniforms.uTime.value * 1.6 + v.id) * 0.1
           : this.world.groundHeightAt(v.x, v.z, v.y);
-      v.visual.root.position.set(v.x, v.y, v.z);
-      v.visual.root.rotation.y = v.yaw;
+      v.visual.root.rotation.order = 'YXZ';
+      if (v.kind === 'boat') {
+        v.terrainPitch = 0;
+        v.terrainRoll = 0;
+        v.visual.root.position.set(v.x, v.y, v.z);
+        v.visual.root.rotation.set(0, v.yaw, 0);
+      } else {
+        this.sampleVehicleGroundSlope(v, v.y, this.scratchSlopeAngles, dCam < 180);
+        v.terrainPitch = THREE.MathUtils.damp(
+          v.terrainPitch ?? 0,
+          this.scratchSlopeAngles.pitchRad,
+          12,
+          dt
+        );
+        v.terrainRoll = THREE.MathUtils.damp(
+          v.terrainRoll ?? 0,
+          this.scratchSlopeAngles.rollRad,
+          12,
+          dt
+        );
+        v.visual.root.position.set(v.x, v.y, v.z);
+        v.visual.root.rotation.set(v.terrainPitch, v.yaw, v.terrainRoll);
+      }
       if (!v.isPolice && !v.isParkedLocked) {
         v.visual.taillightMat.emissiveIntensity = v.aiBraking
-          ? 2.5
-          : this.timeOfDay === 'night' || this.weather.levels.rain > 0.25
-            ? 1.05
+          ? 2.65
+          : aiHeadlightsActive
+            ? 1.25
             : 0.65;
-        v.visual.headlightMat.emissiveIntensity =
-          this.timeOfDay === 'night' || this.weather.levels.rain > 0.25 ? 2.2 : 0.75;
+        v.visual.headlightMat.emissiveIntensity = aiHeadlightsActive ? 2.45 : 0.75;
         for (let fi = 0; fi < v.visual.frontSteerPivots.length; fi++) {
           v.visual.frontSteerPivots[fi].rotation.y = v.steerAngle;
+        }
+      } else if (v.isPolice) {
+        v.visual.headlightMat.emissiveIntensity = aiHeadlightsActive || wantedPlan.wantedLevel > 0 ? 2.6 : 0.75;
+      }
+
+      if (
+        aiHeadlightsActive &&
+        !v.isParkedLocked &&
+        v.kind !== 'boat' &&
+        dCam <= visDist &&
+        (v.isPolice || !v.driverRemoved)
+      ) {
+        // Track top 4 closest active AI/Police vehicles for real SpotLight cookie projection
+        const d2Spot = dCam * dCam;
+        const lastAiSlot = AI_HEADLIGHT_SPOT_POOL_SIZE - 1;
+        if (d2Spot < this.aiSpotTopDist[lastAiSlot]) {
+          let sPos = lastAiSlot;
+          while (sPos > 0 && d2Spot < this.aiSpotTopDist[sPos - 1]) {
+            this.aiSpotTopDist[sPos] = this.aiSpotTopDist[sPos - 1];
+            this.aiSpotTopVecs[sPos] = this.aiSpotTopVecs[sPos - 1];
+            sPos--;
+          }
+          this.aiSpotTopDist[sPos] = d2Spot;
+          this.aiSpotTopVecs[sPos] = v;
+        }
+
+        // Instanced forward ground headlight wash along sloped terrain (+0.22m prevents slope Z-fighting)
+        if (aiBeamCount < MAX_AI_GROUND_BEAMS) {
+          _vec3A.set(v.x, v.y + 0.22, v.z);
+          _quatA.setFromEuler(
+            v.visual.root.rotation
+          );
+          const beamWidth = v.kind === 'scooter' ? 0.52 : 1.0;
+          const beamLen = v.kind === 'scooter' ? 0.68 : 1.05;
+          _vec3Scale.set(beamWidth, 1, beamLen);
+          _mat4A.compose(_vec3A, _quatA, _vec3Scale);
+          this.aiBeamPoolMesh.setMatrixAt(aiBeamCount, _mat4A);
+          _colorA.setHex(
+            v.kind === 'scooter'
+              ? 0xffe0a8
+              : v.kind === 'sports' || v.isPolice
+                ? 0xf4f8ff
+                : 0xfff3d8
+          );
+          this.aiBeamPoolMesh.setColorAt(aiBeamCount, _colorA);
+          aiBeamCount++;
         }
       }
       if (Math.abs(v.speed) > 0.1) {
@@ -8853,6 +9492,64 @@ export class BudaiEngine {
           }
         }
       }
+    }
+
+    // Apply pooled SpotLights & instanced ground beams for closest active AI/police vehicles + Red/Blue Police Strobe
+    if (aiHeadlightsActive && aiBeamCount > 0) {
+      this.aiBeamPoolMesh.count = aiBeamCount;
+      this.aiBeamPoolMesh.visible = true;
+      this.aiBeamPoolMesh.instanceMatrix.needsUpdate = true;
+      if (this.aiBeamPoolMesh.instanceColor) this.aiBeamPoolMesh.instanceColor.needsUpdate = true;
+    } else {
+      this.aiBeamPoolMesh.visible = false;
+    }
+
+    const spotBudget =
+      this.isSoftwareGl || !aiHeadlightsActive
+        ? 0
+        : this.platform === 'mobile'
+          ? 1
+          : AI_HEADLIGHT_SPOT_POOL_SIZE;
+    const spotFactor = Math.max(0.25, this.roadLighting.headlightStrength * 0.85);
+    this.aiBeamMat.opacity = aiHeadlightsActive
+      ? THREE.MathUtils.clamp(0.18 + spotFactor * 0.24, 0.16, 0.48)
+      : 0;
+    for (let si = 0; si < this.aiHeadlightSpots.length; si++) {
+      const sp = this.aiHeadlightSpots[si];
+      const tg = this.aiHeadlightTargets[si];
+      const av = si < spotBudget ? this.aiSpotTopVecs[si] : null;
+      if (av) {
+        const pitch = av.terrainPitch ?? 0;
+        const cosP = Math.cos(pitch);
+        const sinP = -Math.sin(pitch);
+        const sy = Math.sin(av.yaw);
+        const cy = Math.cos(av.yaw);
+        sp.position.set(av.x + sy * 2.0 * cosP, av.y + 0.88 + 2.0 * sinP, av.z + cy * 2.0 * cosP);
+        tg.position.set(
+          av.x + sy * 28 * cosP,
+          av.y + 0.88 + 28 * sinP - 1.2,
+          av.z + cy * 28 * cosP
+        );
+        sp.color.setHex(
+          av.kind === 'scooter' ? 0xffe0a8 : av.kind === 'sports' || av.isPolice ? 0xf4f8ff : 0xfff2d6
+        );
+        sp.intensity = (av.kind === 'scooter' ? 4.2 : 6.8) * spotFactor;
+      } else {
+        sp.intensity = 0;
+      }
+    }
+
+    if (closestStrobeCruiser && wantedPlan.wantedLevel > 0 && !this.isSoftwareGl) {
+      const redFlash = Math.sin(closestStrobeCruiser.flashTimer) > 0;
+      this.policeStrobeLight.color.setHex(redFlash ? 0xff2233 : 0x2563eb);
+      this.policeStrobeLight.position.set(
+        closestStrobeCruiser.x,
+        closestStrobeCruiser.y + 2.25,
+        closestStrobeCruiser.z
+      );
+      this.policeStrobeLight.intensity = 8.5;
+    } else {
+      this.policeStrobeLight.intensity = 0;
     }
 
     const pursuitStep = evaluatePoliceSearchAndThreat({
@@ -9001,17 +9698,22 @@ export class BudaiEngine {
       this.onOpenWorkshopCb?.();
     }
 
-    // 3b. CPC Gas Station (中油布袋加油站 - Refill Nitro & Repair Vehicle)
+    // 3b. All 7 Chiayi County Gas Stations (全台17/18/1/82 嘉義各鄉鎮加油站 - Refill Nitro & Repair Vehicle)
     if (this.fuelCooldown > 0) this.fuelCooldown -= dt;
-    const fz = this.world.fuelZone;
-    if (this.currentVehicle && this.fuelCooldown <= 0 && Math.hypot(px - fz.x, pz - fz.z) < fz.radius) {
-      this.fuelCooldown = 6;
-      this.nitro = 100;
-      this.currentVehicle.damage = Math.max(0, (this.currentVehicle.damage ?? 0) - 0.35);
-      this.health = Math.min(100, this.health + 25);
-      this.audio.playPickup();
-      this.spawnParticles(px, 1.0, pz, 10, 0x38bdf8, 5);
-      this.showToast('中油布袋加油站：氮氣已補滿 100%，車況回復！');
+    if (this.currentVehicle && this.fuelCooldown <= 0) {
+      for (let fi = 0; fi < this.world.fuelZones.length; fi++) {
+        const fz = this.world.fuelZones[fi];
+        if (Math.hypot(px - fz.x, pz - fz.z) < fz.radius) {
+          this.fuelCooldown = 6;
+          this.nitro = 100;
+          this.currentVehicle.damage = Math.max(0, (this.currentVehicle.damage ?? 0) - 0.35);
+          this.health = Math.min(100, this.health + 25);
+          this.audio.playPickup();
+          this.spawnParticles(px, (this.currentVehicle.y ?? 0) + 1.0, pz, 10, 0x38bdf8, 5);
+          this.showToast(`${fz.name}：氮氣已補滿 100%，車況回復！`);
+          break;
+        }
+      }
     }
 
     // 4b. Storyline Chapter Progression
@@ -10877,9 +11579,24 @@ export class BudaiEngine {
 
   private getCurrentInteriorZone(x: number, y: number, z: number) {
     for (const iz of this.world.interiorZones) {
+      if (iz.minY !== undefined && y < iz.minY - 0.5) continue;
       if (x >= iz.minX && x <= iz.maxX && z >= iz.minZ && z <= iz.maxZ && y < iz.ceilingY) {
         return iz;
       }
+    }
+    const tunHit = computeTunnelContaining(x, y, z, this.world.tunnelZones);
+    if (tunHit) {
+      return {
+        id: tunHit.tunnel.id,
+        name: tunHit.tunnel.name,
+        minX: x - 18,
+        maxX: x + 18,
+        minZ: z - 18,
+        maxZ: z + 18,
+        minY: tunHit.floorY,
+        ceilingY: tunHit.ceilingY,
+        isTunnel: true,
+      };
     }
     return null;
   }
@@ -10943,7 +11660,8 @@ export class BudaiEngine {
       : this.freeCamYaw;
 
     const interior = this.getCurrentInteriorZone(targetX, targetY, targetZ);
-    if (interior) {
+    const inTunnel = Boolean((interior as { isTunnel?: boolean } | null)?.isTunnel);
+    if (interior && !inTunnel) {
       this.interiorLight.position.set(
         (interior.minX + interior.maxX) / 2,
         interior.ceilingY - 0.7,
@@ -10999,6 +11717,9 @@ export class BudaiEngine {
     }
 
     let cockpitVibRoll = 0;
+    const vehTerrainPitch = this.currentVehicle?.terrainPitch ?? 0;
+    const vehTerrainRoll = this.currentVehicle?.terrainRoll ?? 0;
+    const vehSlopeUpSin = Math.sin(-vehTerrainPitch);
     if (inVehicleCockpit && this.currentVehicle) {
       const v = this.currentVehicle;
       const eye = v.visual.cockpitEyeOffset;
@@ -11008,7 +11729,7 @@ export class BudaiEngine {
       // Local (+X left/right, +Z forward) rotated by vehicle yaw around Y
       const worldOffsetX = (eye.x + turnLeanX) * cosV + eye.z * sinV;
       const worldOffsetZ = -(eye.x + turnLeanX) * sinV + eye.z * cosV;
-      const bodyBounce = v.visual.bodyPivot.rotation.x * 0.45;
+      const bodyBounce = v.visual.bodyPivot.rotation.x * 0.45 + eye.z * vehSlopeUpSin * 0.72;
 
       // 第一人稱駕駛艙引擎啟動劇烈震動 + 怠速／高轉／引擎煞車細微機械震顫
       const t = this.engineElapsedSec;
@@ -11025,6 +11746,7 @@ export class BudaiEngine {
       const vibWorldZ = -vibLocalX * sinV;
       cockpitVibRoll =
         v.visual.bodyPivot.rotation.z * 0.52 +
+        vehTerrainRoll * 0.48 +
         startupVib * Math.sin(t * 49) * 0.007;
 
       const cornerPreviewYaw = yaw + v.steerAngle * 0.1 * speedRatio;
@@ -11033,7 +11755,10 @@ export class BudaiEngine {
         targetY + eye.y + bodyBounce + vibLocalY,
         targetZ + worldOffsetZ + vibWorldZ
       );
-      const lookPitchY = -Math.tan(this.camPitchOffset - 0.08) * 14 - v.visual.bodyPivot.rotation.x * 3.2;
+      const lookPitchY =
+        -Math.tan(this.camPitchOffset - 0.08) * 14 -
+        v.visual.bodyPivot.rotation.x * 3.2 +
+        vehSlopeUpSin * 18;
       _vec3C.set(
         _vec3B.x + Math.sin(cornerPreviewYaw) * 18,
         _vec3B.y - 0.52 + lookPitchY + vibLocalY * 0.65,
@@ -11069,12 +11794,12 @@ export class BudaiEngine {
     } else if (this.currentVehicle && this.cameraMode === 'hood') {
       _vec3B.set(
         targetX + Math.sin(yaw) * 1.1,
-        targetY + 1.55,
+        targetY + 1.55 + vehSlopeUpSin * 1.1,
         targetZ + Math.cos(yaw) * 1.1
       );
       _vec3C.set(
         targetX + Math.sin(yaw) * 20,
-        targetY + 1.2,
+        targetY + 1.2 + vehSlopeUpSin * 20,
         targetZ + Math.cos(yaw) * 20
       );
       this.camPos.copy(_vec3B);
@@ -11085,9 +11810,13 @@ export class BudaiEngine {
           ? speedRatio * (this.platform === 'mobile' ? 0.75 : 1.15)
           : 0;
       const dist = (interior
-        ? this.currentVehicle
-          ? 4.6
-          : 2.4
+        ? inTunnel
+          ? this.currentVehicle
+            ? 5.6
+            : 3.2
+          : this.currentVehicle
+            ? 4.6
+            : 2.4
         : this.cameraMode === 'cinematic'
           ? 18
           : this.currentVehicle
@@ -11096,7 +11825,10 @@ export class BudaiEngine {
               : 10.2
             : 5.6) + drivePullback;
       const height = interior
-        ? Math.min(interior.ceilingY - 0.85, this.currentVehicle ? 2.1 : 1.58)
+        ? Math.max(
+            0.9,
+            Math.min(interior.ceilingY - targetY - 0.85, this.currentVehicle ? 2.25 : 1.62)
+          )
         : this.cameraMode === 'cinematic'
           ? 7.5
           : (this.currentVehicle ? 3.8 : 2.6) + this.camPitchOffset * 4.5;
@@ -11107,9 +11839,11 @@ export class BudaiEngine {
           : yaw;
       let desiredX = targetX - Math.sin(cornerOrbitYaw) * dist;
       let desiredZ = targetZ - Math.cos(cornerOrbitYaw) * dist;
-      const desiredY = targetY + height;
+      const camSlopeOffsetY =
+        this.currentVehicle && (!interior || inTunnel) ? -vehSlopeUpSin * dist * 0.36 : 0;
+      const desiredY = targetY + height + camSlopeOffsetY;
 
-      if (interior && !this.currentVehicle) {
+      if (interior && !inTunnel && !this.currentVehicle) {
         desiredX = THREE.MathUtils.clamp(desiredX, interior.minX + 0.5, interior.maxX - 0.5);
         desiredZ = THREE.MathUtils.clamp(desiredZ, interior.minZ + 0.5, interior.maxZ - 0.5);
       }
@@ -11123,9 +11857,11 @@ export class BudaiEngine {
         this.currentVehicle && !interior && this.cameraMode === 'chase'
           ? yaw + this.currentVehicle.steerAngle * 0.14 * speedRatio - this.currentVehicle.driftAngle * 0.18
           : yaw;
+      const lookSlopeOffsetY =
+        this.currentVehicle && !interior ? vehSlopeUpSin * lookAhead * 0.92 : 0;
       _vec3C.set(
         targetX + Math.sin(cornerLookYaw) * lookAhead,
-        targetY + (interior ? 1.25 : 1.4),
+        targetY + (interior ? 1.25 : 1.4) + lookSlopeOffsetY,
         targetZ + Math.cos(cornerLookYaw) * lookAhead
       );
       this.camLook.lerp(_vec3C, 1 - Math.exp(-12 * dt));
@@ -11141,6 +11877,13 @@ export class BudaiEngine {
       this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 10, dt);
     } else {
       this.camera.position.copy(this.camPos);
+    }
+    if (this.currentVehicle && (this.currentVehicle.damage ?? 0) > 0.05) {
+      const stress = evaluateChassisStressParameters(this.currentVehicle.damage ?? 0, Math.abs(this.currentVehicle.speed) / 45);
+      const vScale = (inFirstPerson ? 0.016 : 0.012) * stress.stressRatio;
+      this.camera.position.x += (Math.random() - 0.5) * stress.cameraShakeAmpPx * vScale;
+      this.camera.position.y += (Math.random() - 0.5) * stress.cameraShakeAmpPx * vScale;
+      this.camera.position.z += (Math.random() - 0.5) * stress.cameraShakeAmpPx * vScale;
     }
     this.camera.lookAt(this.camLook);
     if (inFirstPerson && Math.abs(cockpitVibRoll) > 0.0002) {
@@ -11622,12 +12365,13 @@ export class BudaiEngine {
           color: '#f97316',
           label: '布袋槍店',
         },
-        {
-          x: this.world.fuelZone.x,
-          z: this.world.fuelZone.z,
-          type: 'gas',
+        ...this.world.fuelZones.map((fz) => ({
+          x: fz.x,
+          z: fz.z,
+          type: 'gas' as const,
           color: '#ef4444',
-        },
+          label: fz.name,
+        })),
         { x: 700, z: -610, type: 'salt', color: '#f8fafc', label: '洲南曬鹽' },
         { x: -1720, z: 13000, type: 'salt', color: '#f8fafc', label: '井仔腳曬鹽' },
       ];
@@ -12063,6 +12807,18 @@ export class BudaiEngine {
     this.contactShadowTex?.dispose();
     this.smokeTex?.dispose();
     this.crackedGlassTex?.dispose();
+    this.flashlightCookieTex?.dispose();
+    this.vehicleHeadlightCookieTex?.dispose();
+    this.volumetricConeTex?.dispose();
+    this.groundBeamPoolTex?.dispose();
+    this.vehicleBeamGeo?.dispose();
+    this.vehicleBeamMat?.dispose();
+    if (this.aiBeamPoolMesh) {
+      this.scene.remove(this.aiBeamPoolMesh);
+      this.aiBeamPoolMesh.geometry.dispose();
+      (this.aiBeamPoolMesh.material as THREE.Material).dispose();
+      this.aiBeamPoolMesh.dispose();
+    }
     this.currentEnvRT?.dispose();
     this.studioEnvRT?.dispose();
     this.currentSkyTex?.dispose();

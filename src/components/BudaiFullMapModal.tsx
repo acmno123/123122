@@ -41,6 +41,11 @@ import {
   CHIAYI_COUNTY_LANDMARKS,
   CHIAYI_COUNTY_PADDY_FIELDS,
   CHIAYI_COUNTY_ROADS,
+  CHIAYI_COUNTY_SOLAR_FARMS,
+  CHIAYI_COUNTY_WINDMILLS,
+  CHIAYI_EXPRESSWAYS,
+  CHIAYI_EXPRESSWAY_RAMPS,
+  CHIAYI_FUEL_STATIONS,
   getChiayiTerrainHeight,
   getFourLaneMedianSegments,
   HWY61_RAMP_OFFSET,
@@ -112,24 +117,86 @@ function computeNavigationRoute(
     };
   }
 
-  // Long cross-county navigation (eastward to Puzi / Taibao / Chiayi / Alishan)
-  if (Math.max(px, tx) > 5500 || Math.min(pz, tz) < -5500) {
-    const isAlpine = Math.max(px, tx) > 36000;
-    const isMidCounty = Math.max(px, tx) > 15000 && !isAlpine;
-    const hub1 = { x: 9245, z: -7600 }; // Puzi Tai82 junction
-    const hub2 = { x: 29980, z: -11360 }; // Chiayi Central Fountain
-    const hub3 = { x: 44995, z: -7260 }; // Chukou Alishan Gateway
+  // Long cross-county navigation via real highway hub graph (Hwy 61 / Tai 82 / Nat 1 / Tai 17 / Tai 18 / Tai 3 / Co 166)
+  if (Math.max(px, tx) > 3800 || Math.min(pz, tz) < -3800 || Math.max(pz, tz) > 7800) {
+    interface RouteHub {
+      x: number;
+      z: number;
+      corridor: string;
+      links: Array<{ to: number; corridor: string }>;
+    }
+    const hubs: RouteHub[] = [
+      { x: 520, z: 0, corridor: '布袋市區幹線', links: [{ to: 1, corridor: '台17線' }, { to: 15, corridor: '台17線五王大橋' }] }, // 0: Budai
+      { x: 1056, z: -4020, corridor: '過溝台17/台61聯絡', links: [{ to: 0, corridor: '台17線' }, { to: 2, corridor: '台61北延高架' }] }, // 1: Guogou
+      { x: -1200, z: -7600, corridor: '東石台82/台61系統', links: [{ to: 1, corridor: '台61北延高架' }, { to: 3, corridor: '台82線快速道路' }] }, // 2: Dongshi
+      { x: 9245, z: -7600, corridor: '朴子台82交流道', links: [{ to: 2, corridor: '台82線' }, { to: 4, corridor: '台82線' }, { to: 8, corridor: '台19線' }] }, // 3: Puzi
+      { x: 17010, z: -7600, corridor: '高鐵太保台82', links: [{ to: 3, corridor: '台82線' }, { to: 5, corridor: '台82線' }, { to: 8, corridor: '縣166/縣159' }] }, // 4: Taibao
+      { x: 22600, z: -7600, corridor: '嘉義系統交流道', links: [{ to: 4, corridor: '台82線' }, { to: 6, corridor: '台82線' }, { to: 9, corridor: '國道1號' }, { to: 7, corridor: '縣168/台1' }] }, // 5: Chiayi Sys
+      { x: 26410, z: -6500, corridor: '台82水上交流道', links: [{ to: 5, corridor: '台82線' }, { to: 7, corridor: '台1線' }, { to: 11, corridor: '台82/台18聯絡道' }] }, // 6: Shuishang
+      { x: 29980, z: -11360, corridor: '嘉義市中心圓環', links: [{ to: 5, corridor: '北港路/國1' }, { to: 6, corridor: '台1線' }, { to: 9, corridor: '國1/台1線' }, { to: 11, corridor: '台18線阿里山公路' }, { to: 12, corridor: '縣159/台3線' }] }, // 7: Chiayi City
+      { x: 18050, z: -18700, corridor: '新港奉天宮', links: [{ to: 3, corridor: '台19/縣157' }, { to: 4, corridor: '縣159' }, { to: 9, corridor: '縣166/民雄聯絡' }] }, // 8: Xingang
+      { x: 22600, z: -19700, corridor: '國1民雄交流道', links: [{ to: 5, corridor: '國道1號' }, { to: 7, corridor: '國道1號' }, { to: 8, corridor: '縣166/新港線' }, { to: 10, corridor: '國道1號' }] }, // 9: Minxiong
+      { x: 22600, z: -24760, corridor: '國1大林交流道', links: [{ to: 9, corridor: '國道1號' }, { to: 12, corridor: '縣162/台3線' }] }, // 10: Dalin
+      { x: 44995, z: -7260, corridor: '觸口阿里山門戶', links: [{ to: 6, corridor: '台18線/台82聯絡' }, { to: 7, corridor: '台18線阿里山公路' }, { to: 12, corridor: '台3線內山公路' }, { to: 13, corridor: '台18線高山段' }, { to: 14, corridor: '台3線南段' }] }, // 11: Chukou
+      { x: 39800, z: -19800, corridor: '梅山/竹崎台3線', links: [{ to: 7, corridor: '縣166/竹崎線' }, { to: 10, corridor: '縣162' }, { to: 11, corridor: '台3線內山公路' }] }, // 12: Meishan
+      { x: 61000, z: -11200, corridor: '阿里山高山公路', links: [{ to: 11, corridor: '台18線阿里山公路' }] }, // 13: Alishan
+      { x: 45400, z: 9200, corridor: '曾文水庫/大埔', links: [{ to: 11, corridor: '台3線山道' }] }, // 14: Dapu
+      { x: 1056, z: 11800, corridor: '北門南鯤鯓/鹽田', links: [{ to: 0, corridor: '台17線五王大橋' }] }, // 15: Beimen
+    ];
 
-    if (px < 5000 && tx > 6000) {
-      pts.push({ x: 1056, z: -4020 });
-      pts.push(hub1);
+    const nearestHub = (x: number, z: number) => {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < hubs.length; i++) {
+        const d = Math.hypot(x - hubs[i].x, z - hubs[i].z);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      return best;
+    };
+
+    const startIdx = nearestHub(px, pz);
+    const endIdx = nearestHub(tx, tz);
+    const dist = new Array<number>(hubs.length).fill(Infinity);
+    const prev = new Array<number>(hubs.length).fill(-1);
+    const prevCorridor = new Array<string>(hubs.length).fill('嘉義全縣公路網');
+    const visited = new Array<boolean>(hubs.length).fill(false);
+    dist[startIdx] = 0;
+
+    for (let step = 0; step < hubs.length; step++) {
+      let u = -1;
+      for (let i = 0; i < hubs.length; i++) {
+        if (!visited[i] && (u === -1 || dist[i] < dist[u])) u = i;
+      }
+      if (u === -1 || u === endIdx) break;
+      visited[u] = true;
+      for (const edge of hubs[u].links) {
+        const w = Math.hypot(hubs[edge.to].x - hubs[u].x, hubs[edge.to].z - hubs[u].z);
+        if (dist[u] + w < dist[edge.to]) {
+          dist[edge.to] = dist[u] + w;
+          prev[edge.to] = u;
+          prevCorridor[edge.to] = edge.corridor;
+        }
+      }
     }
-    if (Math.max(px, tx) > 17000 && Math.min(px, tx) < 30000) {
-      pts.push(hub2);
+
+    const chain: number[] = [];
+    let cur = endIdx;
+    while (cur !== -1) {
+      chain.push(cur);
+      cur = prev[cur];
     }
-    if (isAlpine) {
-      if (px < 28000) pts.push(hub2);
-      pts.push(hub3);
+    chain.reverse();
+
+    const corridors = new Set<string>();
+    for (const nodeIdx of chain) {
+      if (Math.hypot(hubs[nodeIdx].x - px, hubs[nodeIdx].z - pz) > 250 &&
+          Math.hypot(hubs[nodeIdx].x - tx, hubs[nodeIdx].z - tz) > 250) {
+        pts.push({ x: hubs[nodeIdx].x, z: hubs[nodeIdx].z });
+      }
+      if (prev[nodeIdx] !== -1) corridors.add(prevCorridor[nodeIdx]);
     }
     pts.push({ x: tx, z: tz });
 
@@ -137,11 +204,12 @@ function computeNavigationRoute(
     for (let i = 1; i < pts.length; i++) {
       totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
     }
-    const routeName = isAlpine
-      ? '台18線阿里山公路 / 台3線山道'
-      : isMidCounty
-        ? '台82線快速道路 / 縣168線'
-        : '台17線 / 嘉義海線公路';
+    const routeName =
+      corridors.size > 0
+        ? Array.from(corridors).slice(0, 2).join(' → ')
+        : Math.max(px, tx) > 36000
+          ? '台18線阿里山公路 / 台3線山道'
+          : '台82線 / 國道1號 / 嘉義全縣路網';
     return {
       waypoints: pts,
       distanceMeters: Math.round(totalLen),
@@ -439,15 +507,37 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
       ctx.stroke();
     }
 
+    // Perimeter neighboring county silhouettes (Yunlin North, Tainan South, Yushan Eastern Backdrop)
+    ctx.fillStyle = '#14231d';
+    rectWorld(1000, -36000, 78000, -28000); // North Yunlin edge
+    rectWorld(-1840, 13350, 78000, 22000); // South Tainan edge
+    ctx.fillStyle = '#12261c';
+    rectWorld(72000, -36000, 96000, 22000); // Distant Yushan / Central Mountain Range skirt
+
     // 1:1 Chiayi County Geography Zones (West Plain -> Foothills -> Alishan Ridges)
     ctx.fillStyle = '#1b2e26'; // Jianan Coastal & Rural Plain (x: 2450..24000)
     rectWorld(2450, -28000, 24000, 14500);
     ctx.fillStyle = '#213a2a'; // Eastern Foothills (竹崎 / 觸口 / 梅山 / 大埔 100-230m)
     rectWorld(24000, -28000, 44000, 14500);
-    ctx.fillStyle = '#1b3626'; // Alishan Alpine Forest Belt (44000..72000, up to 860m)
+    ctx.fillStyle = '#1b3626'; // Alishan Alpine Forest Belt (44000..72000, up to 2170m)
     rectWorld(44000, -28000, 72000, 14500);
     ctx.fillStyle = '#163022'; // Alishan High Crest (>56000)
     rectWorld(56000, -24000, 70500, 4000);
+
+    // Topographic Elevation Contours (200m / 600m / 1200m / 1800m ridge lines)
+    ctx.strokeStyle = 'rgba(134, 239, 172, 0.14)';
+    ctx.lineWidth = 1;
+    [32000, 44000, 52000, 60000, 68000].forEach((cx, idx) => {
+      ctx.beginPath();
+      for (let wz = -27000; wz <= 14000; wz += 2500) {
+        const wobble = Math.sin(wz * 0.00035 + idx * 1.3) * 1400;
+        const px = toX(cx + wobble);
+        const py = toY(wz);
+        if (wz === -27000) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
 
     // Dongshi Coast & North Extension
     ctx.fillStyle = '#1e2c3a';
@@ -464,9 +554,9 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
     rectWorld(-1180, 4640, 2450, 5360);
     rectWorld(-140, 5360, 2450, 7400);
 
-    // Tainan Beimen Coastal Landmass
+    // Tainan Beimen Coastal Landmass (including SE plain plate up to 2450)
     ctx.fillStyle = '#243042';
-    rectWorld(-1840, 8300, 2450, 13350);
+    rectWorld(-1840, 8300, 2450, 14500);
 
     // Outer Sandbar (外傘頂洲)
     ctx.fillStyle = '#9c8c69';
@@ -531,6 +621,10 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
         rectWorld(px - pw * 0.36, pz - pd * 0.4, px + pw * 0.36, pz - pd * 0.18);
       }
     }
+    ctx.fillStyle = '#1d4ed8';
+    for (const sf of CHIAYI_COUNTY_SOLAR_FARMS) {
+      rectWorld(sf.x - sf.w * 0.5, sf.z - sf.d * 0.5, sf.x + sf.w * 0.5, sf.z + sf.d * 0.5);
+    }
 
     // Small Streams
     ctx.fillStyle = '#0ea5e9';
@@ -545,10 +639,11 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
       );
     }
 
-    // Longgong Creek & Haomeiliao Lagoon
+    // Longgong Creek, Haomeiliao Lagoon & Puzi River (朴子溪)
     ctx.fillStyle = '#0c3554';
     rectWorld(-940, -80, 2450, -20);
     rectWorld(-1760, 4640, -1180, 5360);
+    rectWorld(-2200, -6525, 26000, -6355);
 
     const drawLine = (x1: number, z1: number, x2: number, z2: number) => {
       ctx.beginPath();
@@ -557,7 +652,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
       ctx.stroke();
     };
 
-    // 10 Chiayi County Highways & Mountain Roads
+    // Chiayi County Highways & Mountain Roads
     for (const road of CHIAYI_COUNTY_ROADS) {
       ctx.strokeStyle = road.routeCode.includes('82')
         ? '#10b981'
@@ -576,6 +671,35 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
       });
       ctx.stroke();
     }
+
+    // Chiayi County Viaducts (Nat 1 Freeway, Tai 82 Viaduct, Tai 61 Dongshi North) & Interchange Ramps
+    for (const exp of CHIAYI_EXPRESSWAYS) {
+      ctx.strokeStyle = exp.routeCode.includes('國道') ? '#f97316' : '#10b981';
+      ctx.lineWidth = Math.max(2.8, exp.width * pixelsPerMeter);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      exp.points.forEach(([ex, ez], idx) => {
+        if (idx === 0) ctx.moveTo(toX(ex), toY(ez));
+        else ctx.lineTo(toX(ex), toY(ez));
+      });
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.75)';
+      ctx.lineWidth = Math.max(0.8, 2.0 * pixelsPerMeter);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = Math.max(1.5, 11 * pixelsPerMeter);
+    for (const ramp of CHIAYI_EXPRESSWAY_RAMPS) {
+      drawLine(ramp.ax, ramp.az, ramp.bx, ramp.bz);
+    }
+
+    // Puzi River Cross-River Bridges
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = Math.max(2.2, 16 * pixelsPerMeter);
+    [1056, 9160, 14800, 18050, 22600, 24800].forEach((bx) => {
+      drawLine(bx, -6540, bx, -6340);
+    });
 
     // Budai Urban Street Grid (shows crisply when zoomed in >= 3.5x)
     for (const span of ROAD_SPANS) {
@@ -696,22 +820,41 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
       ctx.restore();
     }
 
-    // County Geographical Labels
+    // County Geographical Labels & Route Shields
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
     ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
     ctx.fillText('臺灣海峽', toX(-3200), toY(-10000));
     ctx.fillText('曾文水庫', toX(45400), toY(11500));
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.fillText('玉山・中央山脈群峰', toX(79500), toY(-8000));
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.62)';
+    ctx.fillText('朴子溪河道', toX(12000), toY(-6440) - 10);
 
-    ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
-    ctx.fillStyle = 'rgba(253, 224, 71, 0.8)';
-    ctx.fillText('台82線', toX(13000), toY(-7600) - 9);
-    ctx.fillText('台18線阿里山公路', toX(53500), toY(-10900) - 10);
-    ctx.fillStyle = 'rgba(110, 231, 183, 0.85)';
-    ctx.fillText('台61線', toX(HWY61_X), toY(1800));
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.85)';
-    ctx.fillText('台3線內山公路', toX(44200), toY(-2000));
+    const drawRouteShield = (wx: number, wz: number, code: string, bg: string, fg: string) => {
+      const sx = toX(wx);
+      const sy = toY(wz);
+      if (sx < -40 || sx > CANVAS_W + 40 || sy < -20 || sy > CANVAS_H + 20) return;
+      ctx.font = 'bold 9px "Noto Sans TC", sans-serif';
+      const w = Math.max(26, ctx.measureText(code).width + 10);
+      ctx.fillStyle = bg;
+      ctx.fillRect(sx - w * 0.5, sy - 8, w, 16);
+      ctx.strokeStyle = '#080c14';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(sx - w * 0.5, sy - 8, w, 16);
+      ctx.fillStyle = fg;
+      ctx.fillText(code, sx, sy + 0.5);
+    };
+
+    drawRouteShield(22600, -12500, '國1', '#c2410c', '#fff7ed');
+    drawRouteShield(13200, -7600, '台82', '#065f46', '#ecfdf5');
+    drawRouteShield(HWY61_X, 1800, '台61', '#065f46', '#ecfdf5');
+    drawRouteShield(53500, -10900, '台18 阿里山', '#92400e', '#fef3c7');
+    drawRouteShield(44200, -2000, '台3', '#075985', '#e0f2fe');
+    drawRouteShield(18200, -14200, '縣166', '#334155', '#f8fafc');
+    drawRouteShield(13200, -10200, '縣168', '#334155', '#f8fafc');
+    drawRouteShield(25600, -14500, '台1', '#334155', '#f8fafc');
 
     // Chiayi County 16 Townships & Landmarks
     ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
@@ -733,6 +876,37 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
       ctx.fillText(label, lx + 1, ly - 10);
       ctx.fillStyle = '#f8fafc';
       ctx.fillText(label, lx, ly - 11);
+    }
+
+    // Coastal Windmills
+    ctx.fillStyle = '#bae6fd';
+    for (const wm of CHIAYI_COUNTY_WINDMILLS) {
+      const wx = toX(wm.x);
+      const wy = toY(wm.z);
+      if (wx < -10 || wx > CANVAS_W + 10 || wy < -10 || wy > CANVAS_H + 10) continue;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // All 7 Chiayi County Fuel Stations
+    for (const fs of CHIAYI_FUEL_STATIONS) {
+      const fx = toX(fs.x);
+      const fy = toY(fs.z);
+      if (fx < -24 || fx > CANVAS_W + 24 || fy < -16 || fy > CANVAS_H + 16) continue;
+      ctx.fillStyle = fs.brand === 'cpc' ? '#ef4444' : '#10b981';
+      ctx.fillRect(fx - 4, fy - 4, 8, 8);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(fx - 4, fy - 4, 8, 8);
+      if (zoom >= 2.2) {
+        ctx.font = 'bold 9px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#080c14';
+        ctx.fillText(`⛽ ${fs.name}`, fx + 1, fy + 13);
+        ctx.fillStyle = '#fecaca';
+        ctx.fillText(`⛽ ${fs.name}`, fx, fy + 12);
+      }
     }
 
     // Budai Downtown Landmarks (when zoomed in >= 3.0x)
@@ -1250,7 +1424,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               }`}
             >
               <Mountain className="w-3.5 h-3.5" />
-              <span>{t('map.tabCounty')}</span>
+              <span>{t('map.tabCounty')} ({CHIAYI_COUNTY_LANDMARKS.length})</span>
             </button>
             <button
               type="button"

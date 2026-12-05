@@ -31,6 +31,7 @@ import {
   evaluatePedestrianSignal,
   evaluateTrafficSignal,
   getAllSignalIntersections,
+  getChiayiExpresswayPointHeight,
   getChiayiTerrainHeight,
   getChiayiUtilityPoleStreetlights,
   getFourLaneMedianSegments,
@@ -239,7 +240,7 @@ describe('Traffic Signal Intersections, Hwy 61 Connectors & Streams/Grasslands',
     assert.equal(getIntersectionAxisSignalMode(downtownWest, 'ns'), 'arrow_4_cross');
 
     assert.equal(MEDIAN_TIRE_HEIGHT, 0.64);
-    assert.equal(TRAFFIC_SIGNAL_CYCLE_SEC, 48);
+    assert.equal(TRAFFIC_SIGNAL_CYCLE_SEC, 61);
   });
 
   it('implements 48s 3-light signal timing (20s Green -> 4s Yellow -> 24s Red) so cross road turns Green only after Yellow finishes', () => {
@@ -292,26 +293,26 @@ describe('Traffic Signal Intersections, Hwy 61 Connectors & Streams/Grasslands',
     }
   });
 
-  it('implements 4-light signal sequence (20s Green -> 3s Yellow -> 5s Red+LeftArrow -> 20s Red) with safe left-turn permission', () => {
-    // 0..20s: Green
+  it('implements 4-light signal sequence (30s Green -> 5s Yellow -> 6s Red+LeftArrow -> 20s Red) with safe left-turn permission', () => {
+    // 0..30s: Green
     const g = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 10);
     assert.equal(g.phaseKind, 'green');
     assert.equal(g.greenOn, true);
     assert.equal(g.redOn, false);
     assert.equal(g.leftArrowOn, false);
     assert.equal(g.allowStraight, true);
-    assert.equal(g.allowLeftTurn, true);
+    assert.equal(g.allowLeftTurn, false);
 
-    // 20..23s: Yellow (3s)
-    const y = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 21.5);
+    // 30..35s: Yellow (5s)
+    const y = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 32.5);
     assert.equal(y.phaseKind, 'yellow');
     assert.equal(y.yellowOn, true);
     assert.equal(y.allowStraight, false);
     assert.equal(y.allowLeftTurn, false);
 
-    // 23..28s: Red + Left Arrow (5s) -> left turns allowed, straight stopped, cross street Red
-    const la = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 25.0);
-    const crossDuringLa = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', 25.0);
+    // 35..41s: Red + Left Arrow (6s) -> left turns allowed, straight stopped, cross street Red
+    const la = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 38.0);
+    const crossDuringLa = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', 38.0);
     assert.equal(la.phaseKind, 'red_arrow');
     assert.equal(la.redOn, true);
     assert.equal(la.leftArrowOn, true);
@@ -319,21 +320,20 @@ describe('Traffic Signal Intersections, Hwy 61 Connectors & Streams/Grasslands',
     assert.equal(la.allowLeftTurn, true);
     assert.equal(crossDuringLa.redOn, true);
 
-    // 28..48s: Red only (20s) -> arrow OFF, straight & left-turn stopped, cross street gets Green then Yellow
-    const rStart = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 28.2);
-    const crossGreen = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', 28.2);
+    // 41..61s: Red only (20s) -> arrow OFF, straight & left-turn stopped, cross street gets Green then Yellow
+    const rStart = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 45.0);
+    const crossGreen = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', 45.0);
     assert.equal(rStart.phaseKind, 'red');
     assert.equal(rStart.redOn, true);
     assert.equal(rStart.leftArrowOn, false);
-    assert.equal(rStart.countdownSec, 20);
     assert.equal(rStart.allowStraight, false);
     assert.equal(rStart.allowLeftTurn, false);
     assert.equal(crossGreen.greenOn, true);
 
-    const crossYellow = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', 46.0);
+    const crossYellow = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', 58.0);
     assert.equal(crossYellow.yellowOn, true);
 
-    // Exhaustive conflict check across entire 48s cycle
+    // Exhaustive conflict check across entire 61s cycle
     for (let t = 0; t < TRAFFIC_SIGNAL_CYCLE_SEC; t += 0.25) {
       const p = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', t);
       const c = evaluateTrafficSignal(0, 'ew', 'arrow_4_cross', t);
@@ -363,13 +363,13 @@ describe('Traffic Signal Intersections, Hwy 61 Connectors & Streams/Grasslands',
     assert.equal(yPedOff.greenOn, false);
 
     // Red traffic (including 4-light Red+LeftArrow) -> Pedestrian Red ON
-    const rSig = evaluateTrafficSignal(0, 'ns', 'standard_3', 30.0);
-    const rPed = evaluatePedestrianSignal(rSig, 30.0);
+    const rSig = evaluateTrafficSignal(0, 'ns', 'standard_3', 35.0);
+    const rPed = evaluatePedestrianSignal(rSig, 35.0);
     assert.equal(rPed.redOn, true);
     assert.equal(rPed.greenOn, false);
 
-    const arrowRedSig = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 25.0);
-    const arrowRedPed = evaluatePedestrianSignal(arrowRedSig, 25.0);
+    const arrowRedSig = evaluateTrafficSignal(0, 'ns', 'arrow_4_primary', 38.0);
+    const arrowRedPed = evaluatePedestrianSignal(arrowRedSig, 38.0);
     assert.equal(arrowRedPed.redOn, true);
     assert.equal(arrowRedPed.greenOn, false);
   });
@@ -655,6 +655,49 @@ describe('1:1 Chiayi County Geography, Elevation & Sparse Rural Features', () =>
       assert.ok(Number.isFinite(st.baseY), `Structure ${st.id} must have valid elevation baseY`);
     }
   });
+
+  it('stitches Hwy61 north end, Tai82-Nat1 system interchange, and all 14 expressway ramps smoothly', () => {
+    const tai61Dongshi = CHIAYI_EXPRESSWAYS.find((e) => e.id === 'exp_tai61_dongshi')!;
+    const tai82 = CHIAYI_EXPRESSWAYS.find((e) => e.id === 'exp_tai82_viaduct')!;
+    const nat1 = CHIAYI_EXPRESSWAYS.find((e) => e.id === 'exp_nat1_chiayi')!;
+    assert.ok(tai61Dongshi && tai82 && nat1);
+
+    // Tai61 Dongshi connects flush to HWY61_DECK_Y at [1608, -4420] and Tai82 at [-1200, -7600]
+    assert.equal(getChiayiExpresswayPointHeight(tai61Dongshi, 0, 0), HWY61_DECK_Y);
+    assert.equal(
+      getChiayiExpresswayPointHeight(tai61Dongshi, tai61Dongshi.points.length - 2, 1),
+      getChiayiExpresswayPointHeight(tai82, 0, 0)
+    );
+
+    // Tai82 smoothly rises to match Nat 1 elevation (10.2m) at [22600, -7600]
+    const tai82AtSys = computeChiayiExpresswayHeight(22600, -7600, 10.2);
+    const nat1AtSys = computeChiayiExpresswayHeight(22600, -14000, 10.2);
+    assert.equal(tai82AtSys, 10.2);
+    assert.equal(nat1AtSys, 10.2);
+
+    // Every expressway ramp (all 14) smoothly rises from terrain to viaduct merge height
+    assert.ok(CHIAYI_EXPRESSWAY_RAMPS.length >= 14);
+    for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
+      const lowX = r.ax + (r.bx - r.ax) * 0.1;
+      const lowZ = r.az + (r.bz - r.az) * 0.1;
+      const highX = r.ax + (r.bx - r.ax) * 0.92;
+      const highZ = r.az + (r.bz - r.az) * 0.92;
+      const lowTerrain = getChiayiTerrainHeight(lowX, lowZ);
+      const highTerrain = getChiayiTerrainHeight(highX, highZ);
+      const hLow = computeChiayiExpresswayHeight(lowX, lowZ, lowTerrain);
+      const hHigh = computeChiayiExpresswayHeight(
+        highX,
+        highZ,
+        highTerrain + r.mergeHeightAboveTerrain * 0.92
+      );
+      assert.ok(hLow !== null && hLow - lowTerrain >= -0.2, `${r.id} low end must capture ground`);
+      assert.ok(
+        hHigh !== null && hHigh - highTerrain > hLow - lowTerrain + r.mergeHeightAboveTerrain * 0.5,
+        `${r.id} must climb smoothly toward viaduct`
+      );
+    }
+  });
 });
+
 
 

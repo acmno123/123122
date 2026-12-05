@@ -24,7 +24,12 @@ import {
   hasSeenUpdateLog,
   markUpdateLogSeen,
 } from './game/changelogData';
-import { DEFAULT_GTA_FLAGS, RepeatableJobId, createEmptyPerfMetrics } from './game/gtaSystems';
+import {
+  DEFAULT_GTA_FLAGS,
+  RepeatableJobId,
+  createEmptyPerfMetrics,
+  evaluateChassisStressParameters,
+} from './game/gtaSystems';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { AppLanguage, TRANSLATIONS } from './i18n/translations';
 import { GtaFeatureFlags, HudSnapshot, PlatformMode, SaveSlotId, TimeOfDay, WeaponId } from './types/game';
@@ -327,10 +332,12 @@ function CollisionShakeVisualManager({
   viewportTargetRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const topEdgeRef = useRef<HTMLDivElement | null>(null);
   const bottomEdgeRef = useRef<HTMLDivElement | null>(null);
   const leftEdgeRef = useRef<HTMLDivElement | null>(null);
   const rightEdgeRef = useRef<HTMLDivElement | null>(null);
+  const badgeRef = useRef<HTMLDivElement | null>(null);
   const damageRef = useRef(vehicleDamage);
   damageRef.current = vehicleDamage;
 
@@ -348,49 +355,128 @@ function CollisionShakeVisualManager({
 
     const tick = (now: number) => {
       rafId = window.requestAnimationFrame(tick);
-      // ~30Hz randomized flicker cadence for gritty physical impact feel without excess layout thrash
-      if (now - lastTick < 32) return;
+      // Run high-frequency loop at ~60-90Hz cadence for fine micro-vibration & subtle screen-edge distortion
+      if (now - lastTick < 14) return;
       lastTick = now;
 
-      const dmg = Math.max(0.5, Math.min(1, damageRef.current));
-      const severity = Math.max(0, Math.min(1, (dmg - 0.5) * 2));
-      const flickerA = 0.25 + Math.random() * 0.75;
-      const flickerB = 0.2 + Math.random() * 0.8;
-      const strobeSpike = Math.random() < 0.28 + severity * 0.35 ? 1 : 0.45;
+      const currentDmg = damageRef.current;
+      const stress = evaluateChassisStressParameters(currentDmg);
 
-      const borderAlpha = Math.min(0.95, (0.32 + severity * 0.52) * flickerA * strobeSpike);
-      const glowAlpha = Math.min(0.72, (0.18 + severity * 0.44) * flickerB);
-      const borderWidthPx = Math.round(3 + severity * 7 * (0.7 + Math.random() * 0.5));
-      const insetSpreadPx = Math.round(28 + severity * 64 * flickerA);
+      // High-frequency camera shake scaling with vehicleDamage
+      if (viewportTargetRef.current) {
+        const tSec = now * 0.001;
+        // Two harmonic high-frequency sine oscillators + randomized micro-jitter
+        const freq = stress.cameraShakeFreqHz;
+        const waveX = Math.sin(tSec * freq * 6.283);
+        const waveY = Math.cos(tSec * (freq * 0.92) * 6.283);
+        const waveRot = Math.sin(tSec * (freq * 0.73) * 6.283);
+
+        const jitterRandX = (Math.random() * 2 - 1) * 0.45;
+        const jitterRandY = (Math.random() * 2 - 1) * 0.45;
+        const jitterRandRot = (Math.random() * 2 - 1) * 0.45;
+
+        const strobeSpike = stress.tier === 'critical' && Math.random() < 0.22 ? 1.45 : 1.0;
+
+        const jx = (waveX * 0.55 + jitterRandX) * stress.cameraShakeAmpPx * strobeSpike;
+        const jy = (waveY * 0.55 + jitterRandY) * stress.cameraShakeAmpPx * strobeSpike;
+        const rot = (waveRot * 0.55 + jitterRandRot) * stress.cameraRollJitterDeg * strobeSpike;
+
+        viewportTargetRef.current.style.transform = `translate3d(${jx.toFixed(2)}px, ${jy.toFixed(2)}px, 0) rotate(${rot.toFixed(3)}deg)`;
+      }
+
+      // Screen-edge distortion shader pass: draw subtle chromatic aberration & edge distortion ripple on overlay canvas
+      if (canvasRef.current) {
+        const cvs = canvasRef.current;
+        const width = cvs.clientWidth;
+        const height = cvs.clientHeight;
+        if (cvs.width !== width || cvs.height !== height) {
+          cvs.width = width;
+          cvs.height = height;
+        }
+        const ctx = cvs.getContext('2d');
+        if (ctx && width > 0 && height > 0) {
+          ctx.clearRect(0, 0, width, height);
+
+          if (stress.stressRatio > 0.04) {
+            const caOffset = stress.chromaticAberrationPx;
+
+            // Chromatic fringing and micro-ripple lines along screen edges
+            ctx.save();
+            ctx.globalCompositeOperation = 'screen';
+
+            // Red strain fringe (outer corner / edge)
+            const redAlpha = Math.min(0.48, stress.vignetteStressAlpha * 0.6);
+            ctx.strokeStyle = `rgba(239, 68, 68, ${redAlpha.toFixed(3)})`;
+            ctx.lineWidth = 1.5 + stress.stressRatio * 2;
+            ctx.strokeRect(caOffset, caOffset, width - caOffset * 2, height - caOffset * 2);
+
+            // Cyan compensation fringe (inner edge shift)
+            const cyanAlpha = Math.min(0.38, stress.vignetteStressAlpha * 0.45);
+            ctx.strokeStyle = `rgba(6, 182, 212, ${cyanAlpha.toFixed(3)})`;
+            ctx.lineWidth = 1 + stress.stressRatio * 1.5;
+            ctx.strokeRect(caOffset * 0.5, caOffset * 0.5, width - caOffset, height - caOffset);
+
+            // Corner distortion arcs scaling with edgeDistortionPx
+            if (stress.edgeDistortionPx > 1.2) {
+              const cornerArc = 28 + stress.edgeDistortionPx * 4.2;
+              const arcAlpha = Math.min(0.35, stress.stressRatio * 0.5);
+              ctx.strokeStyle = `rgba(244, 63, 94, ${arcAlpha.toFixed(3)})`;
+              ctx.lineWidth = 2;
+              // Top-left
+              ctx.beginPath();
+              ctx.arc(0, 0, cornerArc, 0, Math.PI * 0.5);
+              ctx.stroke();
+              // Top-right
+              ctx.beginPath();
+              ctx.arc(width, 0, cornerArc, Math.PI * 0.5, Math.PI);
+              ctx.stroke();
+              // Bottom-left
+              ctx.beginPath();
+              ctx.arc(0, height, cornerArc, Math.PI * 1.5, Math.PI * 2);
+              ctx.stroke();
+              // Bottom-right
+              ctx.beginPath();
+              ctx.arc(width, height, cornerArc, Math.PI, Math.PI * 1.5);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+      }
+
+      // Edge vignette strain borders
+      const flicker = 0.8 + Math.random() * 0.2;
+      const borderAlpha = Math.min(0.92, stress.vignetteStressAlpha * flicker);
+      const glowAlpha = Math.min(0.72, stress.vignetteStressAlpha * 0.7 * flicker);
+      const borderWidthPx = Math.max(1, Math.round(1 + stress.edgeDistortionPx * 0.6));
+      const insetSpreadPx = Math.max(8, Math.round(14 + stress.stressRatio * 58));
 
       if (overlayRef.current) {
         overlayRef.current.style.borderWidth = `${borderWidthPx}px`;
-        overlayRef.current.style.borderColor = `rgba(239, 68, 68, ${borderAlpha.toFixed(3)})`;
+        const borderColor =
+          stress.tier === 'critical'
+            ? `rgba(239, 68, 68, ${borderAlpha.toFixed(3)})`
+            : stress.tier === 'fatigue'
+              ? `rgba(249, 115, 22, ${borderAlpha.toFixed(3)})`
+              : `rgba(234, 179, 8, ${(borderAlpha * 0.75).toFixed(3)})`;
+        overlayRef.current.style.borderColor = borderColor;
         overlayRef.current.style.boxShadow = [
           `inset 0 0 ${insetSpreadPx}px rgba(220, 38, 38, ${glowAlpha.toFixed(3)})`,
-          `inset 0 0 ${Math.round(insetSpreadPx * 1.9)}px rgba(153, 27, 27, ${(glowAlpha * 0.55).toFixed(3)})`,
+          `inset 0 0 ${Math.round(insetSpreadPx * 1.8)}px rgba(185, 28, 28, ${(glowAlpha * 0.45).toFixed(3)})`,
         ].join(', ');
       }
 
       if (topEdgeRef.current) {
-        topEdgeRef.current.style.opacity = String((Math.random() * (0.35 + severity * 0.65)).toFixed(2));
+        topEdgeRef.current.style.opacity = String((stress.vignetteStressAlpha * (0.6 + Math.random() * 0.4)).toFixed(2));
       }
       if (bottomEdgeRef.current) {
-        bottomEdgeRef.current.style.opacity = String((Math.random() * (0.35 + severity * 0.65)).toFixed(2));
+        bottomEdgeRef.current.style.opacity = String((stress.vignetteStressAlpha * (0.6 + Math.random() * 0.4)).toFixed(2));
       }
       if (leftEdgeRef.current) {
-        leftEdgeRef.current.style.opacity = String((Math.random() * (0.3 + severity * 0.65)).toFixed(2));
+        leftEdgeRef.current.style.opacity = String((stress.vignetteStressAlpha * (0.5 + Math.random() * 0.4)).toFixed(2));
       }
       if (rightEdgeRef.current) {
-        rightEdgeRef.current.style.opacity = String((Math.random() * (0.3 + severity * 0.65)).toFixed(2));
-      }
-
-      if (viewportTargetRef.current) {
-        const amp = 1.1 + severity * 3.4;
-        const jx = (Math.random() * 2 - 1) * amp * strobeSpike;
-        const jy = (Math.random() * 2 - 1) * amp * strobeSpike;
-        const rot = (Math.random() * 2 - 1) * (0.08 + severity * 0.24) * strobeSpike;
-        viewportTargetRef.current.style.transform = `translate3d(${jx.toFixed(2)}px, ${jy.toFixed(2)}px, 0) rotate(${rot.toFixed(3)}deg)`;
+        rightEdgeRef.current.style.opacity = String((stress.vignetteStressAlpha * (0.5 + Math.random() * 0.4)).toFixed(2));
       }
     };
 
@@ -406,6 +492,14 @@ function CollisionShakeVisualManager({
   if (!active) return null;
 
   const pct = Math.min(100, Math.round(vehicleDamage * 100));
+  const stress = evaluateChassisStressParameters(vehicleDamage);
+
+  const badgeColorClass =
+    stress.tier === 'critical'
+      ? 'bg-red-950/90 border-red-400/80 text-red-200 shadow-[0_0_14px_rgba(239,68,68,0.65)]'
+      : stress.tier === 'fatigue'
+        ? 'bg-amber-950/90 border-amber-400/75 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.55)]'
+        : 'bg-slate-950/85 border-yellow-400/60 text-yellow-200 shadow-[0_0_8px_rgba(234,179,8,0.4)]';
 
   return (
     <div
@@ -414,30 +508,43 @@ function CollisionShakeVisualManager({
       data-collision-shake-manager="true"
       className="fixed inset-0 z-[8] pointer-events-none border-solid will-change-transform"
       style={{
-        borderWidth: '4px',
-        borderColor: 'rgba(239, 68, 68, 0.65)',
-        boxShadow: 'inset 0 0 42px rgba(220, 38, 38, 0.42)',
+        borderWidth: '2px',
+        borderColor: 'rgba(239, 68, 68, 0.4)',
+        boxShadow: 'inset 0 0 24px rgba(220, 38, 38, 0.25)',
       }}
     >
-      {/* 隨機閃爍紅光四邊感應條 */}
+      {/* 螢幕邊緣畸變著色器濾鏡畫布 (Screen-edge distortion shader canvas) */}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      />
+
+      {/* 四邊漸層應力邊緣感應條 */}
       <div
         ref={topEdgeRef}
-        className="absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-red-600/45 via-rose-500/18 to-transparent"
+        className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-red-600/40 via-rose-500/15 to-transparent transition-opacity duration-75"
       />
       <div
         ref={bottomEdgeRef}
-        className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-red-600/45 via-rose-500/18 to-transparent"
+        className="absolute inset-x-0 bottom-0 h-18 bg-gradient-to-t from-red-600/40 via-rose-500/15 to-transparent transition-opacity duration-75"
       />
       <div
         ref={leftEdgeRef}
-        className="absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-red-600/45 via-rose-500/16 to-transparent"
+        className="absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-red-600/40 via-rose-500/14 to-transparent transition-opacity duration-75"
       />
       <div
         ref={rightEdgeRef}
-        className="absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-red-600/45 via-rose-500/16 to-transparent"
+        className="absolute inset-y-0 right-0 w-14 bg-gradient-to-l from-red-600/40 via-rose-500/14 to-transparent transition-opacity duration-75"
       />
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded bg-red-950/90 border border-red-400/70 text-[10px] font-black tracking-widest text-red-200 uppercase shadow-[0_0_14px_rgba(239,68,68,0.55)] font-mono-num">
-        CHASSIS IMPACT · {pct}%
+
+      {/* 底盤應力遙測儀表徽章 */}
+      <div
+        ref={badgeRef}
+        className={`absolute top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded border text-[10px] font-black tracking-widest uppercase font-mono-num flex items-center gap-1.5 backdrop-blur-xs ${badgeColorClass}`}
+      >
+        <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping opacity-75" />
+        <span>CHASSIS STRESS · {pct}%</span>
+        <span className="opacity-60 text-[9px]">[{stress.warningLabel}]</span>
       </div>
     </div>
   );
@@ -511,6 +618,9 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
       setHud(snapshot);
     });
     engineRef.current = engine;
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __budaiEngine?: BudaiEngine }).__budaiEngine = engine;
+    }
     engine.setOnOpenWorkshop(() => setShowWorkshop(true));
     engine.setOnOpenGunShop(() => setShowGunShop(true));
 
@@ -650,7 +760,7 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
       </div>
 
       <CollisionShakeVisualManager
-        active={hud.phase === 'playing' && hud.inVehicle && hud.vehicleDamage > 0.5}
+        active={hud.phase === 'playing' && hud.inVehicle && hud.vehicleDamage > 0.05}
         vehicleDamage={hud.vehicleDamage}
         viewportTargetRef={viewportShakeRef}
       />

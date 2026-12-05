@@ -2442,20 +2442,200 @@ export function createUtilityPoleBaseReflectorTexture(maxAnisotropy = 4): THREE.
 }
 
 /**
- * Smooth radial downward night streetlamp illumination pool texture
+ * Smooth multi-stop streetlamp ground illumination pool texture (neutral white alpha so instanceColor tints cleanly)
  */
 export function createStreetLampGlowTexture(): THREE.CanvasTexture {
-  const canvas = createProceduralCanvas();
-  canvas.width = 256;
-  canvas.height = 256;
+  const canvas = createProceduralCanvas(256, 256);
   const ctx = getProcedural2DContext(canvas);
-  const grad = ctx.createRadialGradient(128, 128, 4, 128, 128, 124);
-  grad.addColorStop(0.0, 'rgba(255, 232, 179, 0.96)');
-  grad.addColorStop(0.28, 'rgba(253, 212, 130, 0.56)');
-  grad.addColorStop(0.62, 'rgba(251, 191, 36, 0.18)');
-  grad.addColorStop(1.0, 'rgba(251, 191, 36, 0.0)');
-  ctx.fillStyle = grad;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Outer soft atmospheric pool
+  const outerGrad = ctx.createRadialGradient(128, 128, 2, 128, 128, 124);
+  outerGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+  outerGrad.addColorStop(0.18, 'rgba(255, 252, 244, 0.66)');
+  outerGrad.addColorStop(0.42, 'rgba(255, 246, 230, 0.30)');
+  outerGrad.addColorStop(0.72, 'rgba(255, 238, 210, 0.09)');
+  outerGrad.addColorStop(1.0, 'rgba(255, 230, 195, 0.0)');
+  ctx.fillStyle = outerGrad;
   ctx.fillRect(0, 0, 256, 256);
+
+  const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Vertical inverse-square volumetric light shaft texture for cones (zero hard cutoff at top or bottom)
+ */
+export function createVolumetricLightConeTexture(): THREE.CanvasTexture {
+  const canvas = createProceduralCanvas(128, 256);
+  const ctx = getProcedural2DContext(canvas);
+  ctx.clearRect(0, 0, 128, 256);
+
+  // Canvas top (y=0, v=1) is cone apex; bottom (y=256, v=0) is far end
+  const vGrad = ctx.createLinearGradient(0, 0, 0, 256);
+  vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.12)');
+  vGrad.addColorStop(0.08, 'rgba(255, 255, 255, 0.85)');
+  vGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.42)');
+  vGrad.addColorStop(0.58, 'rgba(255, 255, 255, 0.14)');
+  vGrad.addColorStop(0.84, 'rgba(255, 255, 255, 0.03)');
+  vGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, 128, 256);
+
+  const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Dual asymmetric ECE automotive headlight gobo/cookie texture for SpotLight.map
+ * Features sharp-but-feathered horizon cutoff, 15-deg right-shoulder sign illumination,
+ * twin projector hotspots, and wide near-bumper asphalt fill fading cleanly to black.
+ */
+export function createVehicleHeadlightCookieTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = createProceduralCanvas(size, size);
+  const ctx = getProcedural2DContext(canvas);
+
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  // Soft asymmetric horizon clip mask (lower half + 15-deg right-side shoulder lift)
+  ctx.beginPath();
+  ctx.moveTo(0, 118);
+  ctx.lineTo(134, 118);
+  ctx.lineTo(256, 84);
+  ctx.lineTo(256, 256);
+  ctx.lineTo(0, 256);
+  ctx.closePath();
+  ctx.clip();
+
+  // Wide foreground curb-to-curb road wash
+  const wideGrad = ctx.createRadialGradient(128, 168, 8, 128, 168, 118);
+  wideGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.72)');
+  wideGrad.addColorStop(0.45, 'rgba(235, 242, 255, 0.36)');
+  wideGrad.addColorStop(0.78, 'rgba(210, 224, 248, 0.10)');
+  wideGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = wideGrad;
+  ctx.fillRect(0, 72, size, 184);
+
+  // Left projector hotspot
+  const leftSpot = ctx.createRadialGradient(90, 134, 2, 90, 134, 52);
+  leftSpot.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  leftSpot.addColorStop(0.32, 'rgba(255, 252, 245, 0.78)');
+  leftSpot.addColorStop(0.68, 'rgba(220, 232, 255, 0.22)');
+  leftSpot.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = leftSpot;
+  ctx.fillRect(28, 78, 124, 112);
+
+  // Right projector hotspot (slightly higher & stronger to illuminate right curb / road signs)
+  const rightSpot = ctx.createRadialGradient(166, 128, 2, 166, 128, 56);
+  rightSpot.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  rightSpot.addColorStop(0.35, 'rgba(255, 252, 245, 0.84)');
+  rightSpot.addColorStop(0.72, 'rgba(220, 232, 255, 0.26)');
+  rightSpot.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = rightSpot;
+  ctx.fillRect(102, 70, 128, 116);
+  ctx.restore();
+
+  // Subtle soft sign-retroreflection bleed above the horizon cutoff
+  const bleedGrad = ctx.createRadialGradient(144, 110, 4, 144, 110, 92);
+  bleedGrad.addColorStop(0.0, 'rgba(220, 230, 255, 0.18)');
+  bleedGrad.addColorStop(0.55, 'rgba(190, 210, 245, 0.06)');
+  bleedGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = bleedGrad;
+  ctx.fillRect(24, 20, 212, 150);
+
+  // Radial vignette so SpotLight cone edge never clips into a square
+  const edgeMask = ctx.createRadialGradient(128, 128, 66, 128, 128, 126);
+  edgeMask.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)');
+  edgeMask.addColorStop(0.72, 'rgba(0, 0, 0, 0.35)');
+  edgeMask.addColorStop(1.0, 'rgba(0, 0, 0, 1.0)');
+  ctx.fillStyle = edgeMask;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Tactical LED flashlight beam cookie texture (bright central throw + secondary corona ring)
+ */
+export function createFlashlightCookieTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = createProceduralCanvas(size, size);
+  const ctx = getProcedural2DContext(canvas);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
+
+  // Outer spill corona
+  const spill = ctx.createRadialGradient(128, 128, 12, 128, 128, 122);
+  spill.addColorStop(0.0, 'rgba(255, 252, 245, 0.95)');
+  spill.addColorStop(0.28, 'rgba(245, 248, 255, 0.56)');
+  spill.addColorStop(0.42, 'rgba(220, 232, 255, 0.24)');
+  spill.addColorStop(0.56, 'rgba(235, 242, 255, 0.30)');
+  spill.addColorStop(0.76, 'rgba(180, 205, 245, 0.08)');
+  spill.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = spill;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Forward-projected twin headlight beam wash texture for AI & player asphalt light pools
+ * (y = 256 / v = 0 is bumper edge, y = 0 / v = 1 is far beam tip)
+ */
+export function createGroundBeamPoolTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = createProceduralCanvas(w, h);
+  const ctx = getProcedural2DContext(canvas);
+  ctx.clearRect(0, 0, w, h);
+
+  const drawSingleBeam = (cxStart: number, cxEnd: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cxStart - 7, h - 4);
+    ctx.lineTo(cxEnd - 34, 8);
+    ctx.lineTo(cxEnd + 34, 8);
+    ctx.lineTo(cxStart + 7, h - 4);
+    ctx.closePath();
+    ctx.clip();
+
+    const grad = ctx.createLinearGradient(0, h, 0, 8);
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.90)');
+    grad.addColorStop(0.28, 'rgba(255, 250, 236, 0.58)');
+    grad.addColorStop(0.64, 'rgba(240, 246, 255, 0.22)');
+    grad.addColorStop(1.0, 'rgba(220, 235, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  };
+
+  drawSingleBeam(44, 34);
+  drawSingleBeam(84, 94);
+
+  // Soft lateral Gaussian fade so left/right beam edges feather cleanly
+  ctx.globalCompositeOperation = 'destination-in';
+  const mask = ctx.createRadialGradient(w * 0.5, h * 0.65, 10, w * 0.5, h * 0.52, h * 0.52);
+  mask.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  mask.addColorStop(0.65, 'rgba(255, 255, 255, 0.72)');
+  mask.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
 
   const tex = new THREE.CanvasTexture(canvas as unknown as HTMLCanvasElement);
   tex.colorSpace = THREE.SRGBColorSpace;

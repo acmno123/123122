@@ -167,7 +167,7 @@ async function startServer() {
       const ai = getAiClient();
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: `請以繁體中文回答與嘉義縣布袋鎮及周邊地點相關的真實資訊：${query}`,
+        contents: `請以純文字繁體中文（勿使用 Markdown 符號）回答與嘉義縣全境（含布袋、東石、朴子、太保、水上、嘉義市、民雄、新港、竹崎、梅山、番路、大埔、阿里山及周邊公路景點）相關的真實地點與交通資訊：${query}`,
         config: {
           tools: [{ googleMaps: {} }],
           toolConfig: {

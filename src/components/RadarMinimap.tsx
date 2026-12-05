@@ -20,6 +20,10 @@ import {
   CHIAYI_COUNTY_LANDMARKS,
   CHIAYI_COUNTY_PADDY_FIELDS,
   CHIAYI_COUNTY_ROADS,
+  CHIAYI_COUNTY_SOLAR_FARMS,
+  CHIAYI_EXPRESSWAYS,
+  CHIAYI_EXPRESSWAY_RAMPS,
+  CHIAYI_FUEL_STATIONS,
   getFourLaneMedianSegments,
 } from '../game/worldLayout';
 import { useI18n } from '../i18n/I18nContext';
@@ -82,6 +86,13 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     const sx = (wx: number) => r + (wx - playerX) * scale;
     const sy = (wz: number) => r + (wz - playerZ) * scale;
 
+    // Perimeter county & eastern mountain backdrop
+    ctx.fillStyle = '#14231d';
+    ctx.fillRect(sx(1000), sy(-36000), 77000 * scale, 8000 * scale);
+    ctx.fillRect(sx(-1840), sy(13350), 79840 * scale, 8650 * scale);
+    ctx.fillStyle = '#12261c';
+    ctx.fillRect(sx(72000), sy(-36000), 24000 * scale, 58000 * scale);
+
     // Chiayi County inland plain (x: 2450..24000, z: -28000..14500) & foothill/mountain ridges (x: 24000..72000)
     ctx.fillStyle = '#1b2b24';
     ctx.fillRect(sx(2450), sy(-28000), 21550 * scale, 42500 * scale);
@@ -107,9 +118,9 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     ctx.fillRect(sx(-1180), sy(4640), 3630 * scale, 720 * scale);
     ctx.fillRect(sx(-140), sy(5360), 2590 * scale, 2040 * scale);
 
-    // Tainan Beimen Landmass (x: -1840..2450, z: 8300..13350)
+    // Tainan Beimen Landmass (x: -1840..2450, z: 8300..14500)
     ctx.fillStyle = '#202b3c';
-    ctx.fillRect(sx(-1840), sy(8300), 4290 * scale, 5050 * scale);
+    ctx.fillRect(sx(-1840), sy(8300), 4290 * scale, 6200 * scale);
 
     // Outer Sandbar (外傘頂洲)
     ctx.fillStyle = '#9c8c69';
@@ -220,10 +231,11 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
       }
     }
 
-    // Longgong Creek & Haomeiliao Lagoon
+    // Longgong Creek, Haomeiliao Lagoon & Puzi River (朴子溪)
     ctx.fillStyle = '#0c3554';
     ctx.fillRect(sx(-940), sy(-80), 3390 * scale, 60 * scale);
     ctx.fillRect(sx(-1760), sy(4640), 580 * scale, 720 * scale);
+    ctx.fillRect(sx(-2200), sy(-6525), 28200 * scale, 170 * scale);
 
     // Haomeiliao Wetland Wooden Boardwalk
     ctx.fillStyle = '#6b4f35';
@@ -239,7 +251,11 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
 
     // Chiayi County Inter-Township Highways
     for (const road of CHIAYI_COUNTY_ROADS) {
-      ctx.strokeStyle = road.routeCode.includes('82') ? '#10b981' : '#64748b';
+      ctx.strokeStyle = road.routeCode.includes('82')
+        ? '#10b981'
+        : road.routeCode.includes('18')
+          ? '#d97706'
+          : '#64748b';
       ctx.lineWidth = Math.max(2.2, road.width * scale);
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -250,6 +266,32 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
       });
       ctx.stroke();
     }
+
+    // Chiayi Elevated Expressways & Interchange Ramps
+    for (const exp of CHIAYI_EXPRESSWAYS) {
+      ctx.strokeStyle = exp.routeCode.includes('國道') ? '#f97316' : '#10b981';
+      ctx.lineWidth = Math.max(2.6, exp.width * scale);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      exp.points.forEach(([ex, ez], idx) => {
+        if (idx === 0) ctx.moveTo(sx(ex), sy(ez));
+        else ctx.lineTo(sx(ex), sy(ez));
+      });
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = Math.max(1.5, 11 * scale);
+    for (const ramp of CHIAYI_EXPRESSWAY_RAMPS) {
+      drawLine(ramp.ax, ramp.az, ramp.bx, ramp.bz);
+    }
+
+    // Puzi River Cross-River Bridges
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(2.0, 16 * scale);
+    [1056, 9160, 14800, 18050, 22600, 24800].forEach((bx) => {
+      drawLine(bx, -6540, bx, -6340);
+    });
 
     // Real-scale 2-lane & 4-lane Roads from worldLayout
     for (const span of ROAD_SPANS) {
@@ -354,6 +396,19 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     for (const lm of CHIAYI_COUNTY_LANDMARKS) {
       ctx.fillStyle = lm.color;
       ctx.fillRect(sx(lm.x) - 2.2, sy(lm.z) - 2.2, 4.4, 4.4);
+    }
+    ctx.fillStyle = '#1e3a8a';
+    for (const sf of CHIAYI_COUNTY_SOLAR_FARMS) {
+      ctx.fillRect(
+        sx(sf.x - sf.w * 0.5),
+        sy(sf.z - sf.d * 0.5),
+        Math.max(2, sf.w * scale),
+        Math.max(2, sf.d * scale)
+      );
+    }
+    for (const fs of CHIAYI_FUEL_STATIONS) {
+      ctx.fillStyle = fs.brand === 'cpc' ? '#ef4444' : '#10b981';
+      ctx.fillRect(sx(fs.x) - 2.4, sy(fs.z) - 2.4, 4.8, 4.8);
     }
 
     // Active GPS / Mission / Story Navigation Guidance Line

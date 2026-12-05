@@ -358,6 +358,69 @@ export function shouldTrafficYieldToPlayer(
   return true;
 }
 
+export interface ChassisStressMetrics {
+  stressRatio: number;
+  cameraShakeAmpPx: number;
+  cameraShakeFreqHz: number;
+  cameraRollJitterDeg: number;
+  edgeDistortionPx: number;
+  edgeDistortionStrength: number;
+  chromaticAberrationPx: number;
+  vignetteStressAlpha: number;
+  tier: 'nominal' | 'elastic' | 'fatigue' | 'critical';
+  warningLabel: string;
+}
+
+/**
+ * 依車輛受損值 (vehicleDamage: 0.0 ~ 1.0) 計算底盤應力 (Chassis Stress) 視覺參數
+ * 支援高頻微震、螢幕邊緣畸變著色器濾鏡、色散位移與結構疲勞狀態標籤
+ */
+export function evaluateChassisStressParameters(
+  vehicleDamage: number,
+  speedRatio = 0.5
+): ChassisStressMetrics {
+  const dmg = Math.max(0, Math.min(1, Number.isFinite(vehicleDamage) ? vehicleDamage : 0));
+  // 應力自 dmg > 0.04 起微幅湧現，隨損害程度平滑連續放大
+  const stressRatio = dmg <= 0.04 ? 0 : Math.min(1, (dmg - 0.04) / 0.96);
+  const clampedSpeed = Math.max(0, Math.min(1.5, Number.isFinite(speedRatio) ? speedRatio : 0.5));
+  const dynamicMotionFactor = 0.65 + Math.min(1.0, clampedSpeed) * 0.35;
+
+  const cameraShakeAmpPx = Number((stressRatio * 5.2 * dynamicMotionFactor).toFixed(2));
+  const cameraShakeFreqHz = Math.round(35 + stressRatio * 55);
+  const cameraRollJitterDeg = Number((stressRatio * 0.4 * dynamicMotionFactor).toFixed(3));
+
+  const edgeDistortionPx = Number((stressRatio * 14.0).toFixed(2));
+  const edgeDistortionStrength = Number(Math.pow(stressRatio, 1.2).toFixed(3));
+  const chromaticAberrationPx = Number((stressRatio * 6.2).toFixed(2));
+  const vignetteStressAlpha = Number(Math.min(0.88, stressRatio * 0.92).toFixed(3));
+
+  let tier: 'nominal' | 'elastic' | 'fatigue' | 'critical' = 'nominal';
+  let warningLabel = 'CHASSIS NOMINAL';
+  if (dmg > 0.72) {
+    tier = 'critical';
+    warningLabel = 'CRITICAL CHASSIS FAILURE';
+  } else if (dmg > 0.42) {
+    tier = 'fatigue';
+    warningLabel = 'STRUCTURAL FATIGUE WARNING';
+  } else if (dmg > 0.12) {
+    tier = 'elastic';
+    warningLabel = 'CHASSIS ELASTIC STRESS';
+  }
+
+  return {
+    stressRatio,
+    cameraShakeAmpPx,
+    cameraShakeFreqHz,
+    cameraRollJitterDeg,
+    edgeDistortionPx,
+    edgeDistortionStrength,
+    chromaticAberrationPx,
+    vignetteStressAlpha,
+    tier,
+    warningLabel,
+  };
+}
+
 /**
  * 行人遇到玩家車輛時的禮讓 / 避險判斷
  */
@@ -3117,6 +3180,106 @@ export function checkVehicleObbVsAabb(
   }
   return true;
 }
+
+export interface VehicleSlopeAnglesResult {
+  pitchRad: number;
+  rollRad: number;
+  avgY: number;
+}
+
+/**
+ * 依據車種軸距與輪距取得四輪接地高度取樣半長與半寬（公尺）。
+ */
+export function getVehicleWheelProbeExtents(kind: VehicleKind): { halfL: number; halfW: number } {
+  const ext = getVehicleHalfExtents(kind);
+  return {
+    halfL: Math.max(0.65, ext.halfL * 0.68),
+    halfW: Math.max(0.32, ext.halfW * 0.78),
+  };
+}
+
+/**
+ * 零配置（Zero-GC）計算車體於地形上的俯仰角（pitchRad）與側傾角（rollRad）。
+ * 約定 Three.js Euler `'YXZ'` 旋轉順序與車頭局部 `+Z`、左側局部 `+X`：
+ * - 上坡（frontAvg > rearAvg）時 pitchRad < 0（車頭抬升）
+ * - 左高右低（leftAvg > rightAvg）時 rollRad > 0（車身右側下傾、左側抬升）
+ */
+export function computeVehicleSlopeAnglesInto(
+  hFL: number,
+  hFR: number,
+  hRL: number,
+  hRR: number,
+  wheelbaseM: number,
+  trackWidthM: number,
+  out: VehicleSlopeAnglesResult,
+  maxPitchRad = 0.58,
+  maxRollRad = 0.38
+): VehicleSlopeAnglesResult {
+  const wb = Math.max(0.5, wheelbaseM);
+  const tw = Math.max(0.3, trackWidthM);
+  const frontAvg = (hFL + hFR) * 0.5;
+  const rearAvg = (hRL + hRR) * 0.5;
+  const leftAvg = (hFL + hRL) * 0.5;
+  const rightAvg = (hFR + hRR) * 0.5;
+  const rawPitch = -Math.atan2(frontAvg - rearAvg, wb);
+  const rawRoll = Math.atan2(leftAvg - rightAvg, tw);
+  out.pitchRad = Math.max(-maxPitchRad, Math.min(maxPitchRad, rawPitch)) + 0;
+  out.rollRad = Math.max(-maxRollRad, Math.min(maxRollRad, rawRoll)) + 0;
+  out.avgY = (hFL + hFR + hRL + hRR) * 0.25;
+  return out;
+}
+
+export function computeVehicleSlopeAngles(
+  hFL: number,
+  hFR: number,
+  hRL: number,
+  hRR: number,
+  wheelbaseM: number,
+  trackWidthM: number,
+  maxPitchRad = 0.58,
+  maxRollRad = 0.38
+): VehicleSlopeAnglesResult {
+  return computeVehicleSlopeAnglesInto(
+    hFL,
+    hFR,
+    hRL,
+    hRR,
+    wheelbaseM,
+    trackWidthM,
+    { pitchRad: 0, rollRad: 0, avgY: 0 },
+    maxPitchRad,
+    maxRollRad
+  );
+}
+
+/**
+ * 計算上下坡道路坡度對車輛縱向速度產生的重力加速度分量（m/s²）：
+ * - 上坡（pitchRad < 0）：產生負向阻力（上坡爬坡加重負荷、放油減速）
+ * - 下坡（pitchRad > 0）：產生正向推動（下坡重力順勢加速）
+ * - 靜止或輕微斜坡踩煞車時啟用斜坡駐停保護（Hill-Hold）避免無故倒滑。
+ */
+export function computeSlopeGravityAccelMs2(
+  terrainPitchRad: number,
+  kind: VehicleKind,
+  speedMs: number,
+  throttleActive: boolean,
+  brakeActive: boolean
+): number {
+  if (kind === 'boat') return 0;
+  // terrainPitchRad < 0 => 車頭向上爬坡 => uphillSin > 0
+  const uphillSin = Math.max(-0.62, Math.min(0.62, -Math.sin(terrainPitchRad)));
+  if (Math.abs(uphillSin) < 0.015) return 0;
+
+  if (!throttleActive && Math.abs(speedMs) < 1.15) {
+    if (brakeActive || Math.abs(uphillSin) < 0.14) {
+      return 0;
+    }
+  }
+
+  const gradeMult = kind === 'pickup' ? 0.96 : kind === 'sports' ? 0.88 : 0.92;
+  return -9.81 * gradeMult * uphillSin;
+}
+
 
 
 

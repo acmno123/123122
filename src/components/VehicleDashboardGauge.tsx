@@ -1,5 +1,7 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, Flame } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import { DrivingSurfaceKind, TransmissionMode, VehicleKind } from '../types/game';
 
 interface VehicleDashboardGaugeProps {
@@ -71,6 +73,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
   tireSlipIntensity,
   compact = false,
 }) => {
+  const { t, formatSurface } = useI18n();
   const dmg = Math.max(0, Math.min(1, vehicleDamage));
   const isMildDamage = dmg >= 0.4 && dmg < 0.72 && !engineStalled;
   const isSevereDamage = dmg >= 0.72 || engineStalled;
@@ -87,7 +90,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
     DIAL_START_DEG + 2,
     DIAL_START_DEG + Math.min(1, effectiveRpmNorm) * DIAL_SPAN_DEG
   );
-  const isRedline = !isBlackedOut && effectiveRpmNorm >= 0.84;
+  const isRedline = !isBlackedOut && (effectiveRpmNorm >= 0.84 || revLimiterActive);
   const gearLabel = engineStalled ? 'N' : currentGear === 0 ? 'R' : String(Math.max(1, currentGear));
   const durabilityPct = Math.max(0, Math.round((1 - dmg) * 100));
 
@@ -103,19 +106,21 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
       : '';
 
   const containerBorder = isSevereDamage
-    ? 'border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.22)]'
-    : isMildDamage
-      ? 'border-amber-400/55'
-      : 'border-white/14';
+    ? 'border-rose-500/65 shadow-[0_0_20px_rgba(244,63,94,0.24)]'
+    : revLimiterActive && !isBlackedOut
+      ? 'border-rose-400/55 shadow-[0_0_18px_rgba(244,63,94,0.18)]'
+      : isMildDamage
+        ? 'border-amber-400/55'
+        : 'border-white/14';
 
   const statusText = engineStalled
-    ? '引擎熄火 · 儀表斷電'
+    ? t('gauge.stalled')
     : dmg >= 0.88
-      ? '嚴重損壞 · 刻度熄滅'
+      ? t('gauge.blackout')
       : isSevereDamage
-        ? '損壞警報 · 儀表閃爍震動'
+        ? t('gauge.severe')
         : isMildDamage
-          ? '車況受損 · 刻度抖動'
+          ? t('gauge.mild')
           : null;
 
   if (compact) {
@@ -123,7 +128,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
       <div
         data-vehicle-dashboard="true"
         data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
-        className={`w-[196px] rounded-xl bg-[#070b12]/94 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
+        className={`w-[200px] rounded-xl bg-[#070b13]/95 border ${containerBorder} px-2.5 py-2 shadow-2xl select-none`}
       >
         <div className="grid grid-cols-8 gap-1 mb-1.5" aria-hidden="true">
           {SHIFT_LED_THRESHOLDS.map((thresh, idx) => {
@@ -140,17 +145,18 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
         </div>
         <div className="flex items-center justify-between gap-2">
           <div className={`relative w-[78px] h-[72px] shrink-0 ${gaugeShakeClass}`}>
-            <svg viewBox="0 0 100 92" className="w-full h-full overflow-visible" aria-label="引擎轉速表">
+            <svg viewBox="0 0 100 92" className="w-full h-full overflow-visible" aria-label={t('gauge.rpmAria')}>
               <g className={scaleFlickerClass}>
+                <circle cx="50" cy="52" r="42" fill="#050911" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
                 <path
-                  d={describeArc(50, 52, 38, DIAL_START_DEG, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                  d={describeArc(50, 52, 37, DIAL_START_DEG, DIAL_START_DEG + DIAL_SPAN_DEG)}
                   fill="none"
                   stroke="#1e293b"
                   strokeWidth="6"
                   strokeLinecap="round"
                 />
                 <path
-                  d={describeArc(50, 52, 38, DIAL_START_DEG + DIAL_SPAN_DEG * 0.8, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                  d={describeArc(50, 52, 37, DIAL_START_DEG + DIAL_SPAN_DEG * 0.8, DIAL_START_DEG + DIAL_SPAN_DEG)}
                   fill="none"
                   stroke="#7f1d1d"
                   strokeWidth="6"
@@ -158,7 +164,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                 />
                 {effectiveRpmNorm > 0.02 && (
                   <path
-                    d={describeArc(50, 52, 38, DIAL_START_DEG, activeArcEndDeg)}
+                    d={describeArc(50, 52, 37, DIAL_START_DEG, activeArcEndDeg)}
                     fill="none"
                     stroke={isRedline ? '#ef4444' : isSevereDamage ? '#f59e0b' : '#38bdf8'}
                     strokeWidth="6"
@@ -168,8 +174,8 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                 {MAJOR_TICKS.map((tick) => {
                   const ratio = tick / (MAX_DISPLAY_RPM / 1000);
                   const ang = DIAL_START_DEG + ratio * DIAL_SPAN_DEG;
-                  const pOut = polarToCartesian(50, 52, 34, ang);
-                  const pIn = polarToCartesian(50, 52, 28, ang);
+                  const pOut = polarToCartesian(50, 52, 33, ang);
+                  const pIn = polarToCartesian(50, 52, 27, ang);
                   return (
                     <line
                       key={tick}
@@ -202,31 +208,45 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
           <div className="flex-1 min-w-0 flex flex-col items-end gap-1">
             <div className="flex items-center gap-1">
               {onToggleTransmission && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.92 }}
                   onClick={onToggleTransmission}
-                  className={`px-1 py-0.5 rounded text-[8px] font-black border transition-colors ${
+                  className={`px-1 py-0.5 rounded text-[8px] font-black border overflow-hidden transition-colors ${
                     transmissionMode === 'manual'
                       ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
                       : 'bg-slate-900 border-white/15 text-slate-300'
                   }`}
                 >
-                  {transmissionMode === 'manual' ? '手排' : '自排'}
-                </button>
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.span
+                      key={transmissionMode}
+                      initial={{ opacity: 0, x: -7 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 7 }}
+                      transition={{ type: 'spring', stiffness: 430, damping: 28 }}
+                      className="inline-block"
+                    >
+                      {transmissionMode === 'manual' ? t('gauge.manual') : t('gauge.auto')}
+                    </motion.span>
+                  </AnimatePresence>
+                </motion.button>
               )}
-              <div
-                className={`px-1.5 py-0.5 rounded border font-display font-mono-num text-xs font-black leading-none transition-transform ${
-                  isShifting ? 'scale-110 ring-1 ring-sky-400' : ''
+              <motion.div
+                animate={{ scale: isShifting ? 1.12 : 1 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                className={`px-1.5 py-0.5 rounded border font-display font-mono-num text-xs font-black leading-none ${
+                  isShifting ? 'ring-1 ring-sky-400' : ''
                 } ${
                   isBlackedOut
                     ? 'bg-slate-950 border-slate-800 text-slate-600'
                     : isRedline
-                      ? 'bg-rose-500/20 border-rose-400/70 text-rose-300'
+                      ? 'bg-rose-500/25 border-rose-400/75 text-rose-200'
                       : 'bg-slate-900 border-amber-400/45 text-amber-300'
                 }`}
               >
                 {gearLabel}
-              </div>
+              </motion.div>
               <span className={`text-xl font-black font-display font-mono-num leading-none ${isBlackedOut ? 'text-slate-600' : 'text-white'}`}>
                 {speedKmh}
               </span>
@@ -236,34 +256,43 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
             {vehicleKind !== 'boat' && gearMaxSpeedKmh > 0 && !isBlackedOut && (
               <div className="w-full flex items-center justify-between gap-1 text-[9px] font-mono-num">
                 <span className={revLimiterActive ? 'text-rose-400 font-black' : 'text-slate-400'}>
-                  {revLimiterActive ? 'CUT-OFF 斷油' : `極限 ${gearMaxSpeedKmh}`}
+                  {revLimiterActive ? t('gauge.cutOff') : `${t('gauge.gearMax')} ${gearMaxSpeedKmh}`}
                 </span>
                 {tireSlipIntensity >= 0.16 && (
                   <span className="text-amber-300 font-black">
-                    滑移 {Math.round(Math.min(1, tireSlipIntensity) * 100)}%
+                    {t('gauge.slip')} {Math.round(Math.min(1, tireSlipIntensity) * 100)}%
                   </span>
                 )}
               </div>
             )}
 
-            {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
-              <div className="w-full grid grid-cols-2 gap-1">
-                <button
-                  type="button"
-                  onClick={onShiftDown}
-                  className="h-4 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[9px] font-black text-amber-300"
+            <AnimatePresence initial={false}>
+              {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
+                <motion.div
+                  key="compact-manual-paddles"
+                  initial={{ opacity: 0, y: -6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 410, damping: 28 }}
+                  className="w-full grid grid-cols-2 gap-1"
                 >
-                  退檔 -
-                </button>
-                <button
-                  type="button"
-                  onClick={onShiftUp}
-                  className="h-4 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[9px] font-black text-sky-300"
-                >
-                  進檔 +
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={onShiftDown}
+                    className="h-4 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[9px] font-black text-amber-300"
+                  >
+                    {t('gauge.shiftDownCompact')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onShiftUp}
+                    className="h-4 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[9px] font-black text-sky-300"
+                  >
+                    {t('gauge.shiftUpCompact')}
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div className={`w-full grid grid-cols-2 gap-1 ${scaleFlickerClass}`}>
               <div
@@ -273,8 +302,8 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                     : 'bg-[#0b111c] border-white/10 text-slate-500'
                 }`}
               >
-                <span>油門</span>
-                <span className={`w-1.5 h-2 rounded-xs ${throttleInput && !isBlackedOut ? 'bg-emerald-400' : 'bg-slate-700'}`} />
+                <span className="truncate">{t('gauge.throttle')}</span>
+                <span className={`w-1.5 h-2 rounded-xs shrink-0 ${throttleInput && !isBlackedOut ? 'bg-emerald-400' : 'bg-slate-700'}`} />
               </div>
               <div
                 className={`h-4 rounded border px-1 flex items-center justify-between text-[9px] font-bold transition-colors ${
@@ -283,8 +312,8 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                     : 'bg-[#0b111c] border-white/10 text-slate-500'
                 }`}
               >
-                <span>煞車</span>
-                <span className={`w-1.5 h-2 rounded-xs ${brakeInput && !isBlackedOut ? 'bg-rose-400' : 'bg-slate-700'}`} />
+                <span className="truncate">{t('gauge.brake')}</span>
+                <span className={`w-1.5 h-2 rounded-xs shrink-0 ${brakeInput && !isBlackedOut ? 'bg-rose-400' : 'bg-slate-700'}`} />
               </div>
             </div>
 
@@ -314,23 +343,23 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
     <div
       data-vehicle-dashboard="true"
       data-damage-tier={isBlackedOut ? 'blackout' : isSevereDamage ? 'severe' : isMildDamage ? 'mild' : 'normal'}
-      className={`w-[272px] rounded-xl bg-[#070b12]/95 border ${containerBorder} px-4 py-3 shadow-2xl select-none`}
+      className={`w-[280px] rounded-xl bg-[#070b13]/95 border ${containerBorder} px-4 py-3 shadow-2xl select-none`}
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-        <span className="text-[11px] font-bold text-slate-300 truncate">{vehicleName}</span>
+        <span className="text-[11px] font-bold text-slate-200 truncate">{vehicleName}</span>
         <div className="flex items-center gap-1.5 shrink-0">
           {isShifting && (
             <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/60 text-[9px] font-black text-sky-200 leading-none">
-              換檔
+              {t('gauge.shifting')}
             </span>
           )}
           <span className="text-[10px] font-mono-num text-slate-400">
-            耐久 {durabilityPct}%
+            {t('gauge.durability')} {durabilityPct}%
           </span>
         </div>
       </div>
 
-      {/* 序列式超轉換檔燈列 (F1 / GT Shift Lights) */}
+      {/* Sequential F1 / GT Shift Lights */}
       <div className="mt-2 grid grid-cols-8 gap-1.5" aria-hidden="true">
         {SHIFT_LED_THRESHOLDS.map((thresh, idx) => {
           const lit = !isBlackedOut && effectiveRpmNorm >= thresh;
@@ -346,19 +375,20 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
       </div>
 
       <div className="mt-2 flex items-center gap-3.5">
-        {/* 轉速表圓盤：受損時震動，嚴重損壞或熄火時刻度閃爍／熄滅 */}
+        {/* Tachometer Dial */}
         <div className={`relative w-[114px] h-[102px] shrink-0 ${gaugeShakeClass}`}>
-          <svg viewBox="0 0 120 108" className="w-full h-full overflow-visible" aria-label="即時引擎轉速表">
+          <svg viewBox="0 0 120 108" className="w-full h-full overflow-visible" aria-label={t('gauge.rpmAria')}>
             <g className={scaleFlickerClass}>
+              <circle cx="60" cy="60" r="51" fill="#050810" stroke="rgba(255,255,255,0.07)" strokeWidth="1.2" />
               <path
-                d={describeArc(60, 60, 46, DIAL_START_DEG, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                d={describeArc(60, 60, 45, DIAL_START_DEG, DIAL_START_DEG + DIAL_SPAN_DEG)}
                 fill="none"
                 stroke="#1e293b"
                 strokeWidth="7"
                 strokeLinecap="round"
               />
               <path
-                d={describeArc(60, 60, 46, DIAL_START_DEG + DIAL_SPAN_DEG * 0.8, DIAL_START_DEG + DIAL_SPAN_DEG)}
+                d={describeArc(60, 60, 45, DIAL_START_DEG + DIAL_SPAN_DEG * 0.8, DIAL_START_DEG + DIAL_SPAN_DEG)}
                 fill="none"
                 stroke="#7f1d1d"
                 strokeWidth="7"
@@ -366,7 +396,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
               />
               {effectiveRpmNorm > 0.02 && (
                 <path
-                  d={describeArc(60, 60, 46, DIAL_START_DEG, activeArcEndDeg)}
+                  d={describeArc(60, 60, 45, DIAL_START_DEG, activeArcEndDeg)}
                   fill="none"
                   stroke={isRedline ? '#ef4444' : isSevereDamage ? '#f59e0b' : '#38bdf8'}
                   strokeWidth="7"
@@ -378,9 +408,9 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                 const tickVal = idx * 0.5;
                 const isMajor = idx % 2 === 0;
                 const ang = DIAL_START_DEG + (tickVal / 8) * DIAL_SPAN_DEG;
-                const pOut = polarToCartesian(60, 60, 41, ang);
-                const pIn = polarToCartesian(60, 60, isMajor ? 33 : 36.5, ang);
-                const labelPos = isMajor ? polarToCartesian(60, 60, 25, ang) : null;
+                const pOut = polarToCartesian(60, 60, 40, ang);
+                const pIn = polarToCartesian(60, 60, isMajor ? 32.5 : 36, ang);
+                const labelPos = isMajor ? polarToCartesian(60, 60, 24.5, ang) : null;
                 return (
                   <g key={tickVal}>
                     <line
@@ -433,64 +463,94 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
           </div>
         </div>
 
-        {/* 右側：車速、當前檔位、油門/煞車即時輸入指示 */}
+        {/* Speed, Gear & Pedal Inputs */}
         <div className="flex-1 min-w-0 flex flex-col gap-2">
           <div className="flex items-end justify-between gap-2">
             <div className="flex flex-col">
               <div className="flex items-center gap-1.5">
-                <span className="text-[9px] tracking-wider text-slate-400 uppercase">檔位</span>
+                <span className="text-[9px] tracking-wider text-slate-400 uppercase">{t('gauge.gear')}</span>
                 {onToggleTransmission && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.92 }}
                     onClick={onToggleTransmission}
-                    title="切換自排 / 手排變速箱 (G)"
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-black border cursor-pointer transition-colors ${
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black border overflow-hidden cursor-pointer transition-colors ${
                       transmissionMode === 'manual'
                         ? 'bg-amber-500/25 border-amber-400/65 text-amber-200'
                         : 'bg-[#0b1220] border-white/15 text-slate-300 hover:text-white'
                     }`}
                   >
-                    {transmissionMode === 'manual' ? '手排 [G]' : '自排 [G]'}
-                  </button>
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      <motion.span
+                        key={transmissionMode}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: 10 }}
+                        transition={{ type: 'spring', stiffness: 430, damping: 28 }}
+                        className="inline-block"
+                      >
+                        {transmissionMode === 'manual' ? t('gauge.manualKey') : t('gauge.autoKey')}
+                      </motion.span>
+                    </AnimatePresence>
+                  </motion.button>
                 )}
               </div>
               <div className="mt-0.5 flex items-center gap-1">
-                <div
+                <motion.div
                   data-gear-display="true"
-                  className={`w-10 h-10 rounded-lg border flex items-center justify-center font-display font-mono-num text-xl font-black transition-transform ${
-                    isShifting ? 'scale-110 ring-2 ring-sky-400/80' : ''
+                  animate={{ scale: isShifting ? 1.1 : 1 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                  className={`w-10 h-10 rounded-lg border flex items-center justify-center font-display font-mono-num text-xl font-black overflow-hidden ${
+                    isShifting ? 'ring-2 ring-sky-400/80' : ''
                   } ${
                     isBlackedOut
                       ? 'bg-slate-950 border-slate-800 text-slate-600'
                       : isRedline
-                        ? 'bg-rose-500/20 border-rose-400/75 text-rose-300'
+                        ? 'bg-rose-500/25 border-rose-400/80 text-rose-200'
                         : currentGear === 0
                           ? 'bg-amber-500/20 border-amber-400/65 text-amber-300'
                           : 'bg-[#0b1220] border-sky-400/45 text-white'
                   }`}
                 >
-                  {gearLabel}
-                </div>
-                {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
-                  <div className="flex flex-col gap-1">
-                    <button
-                      type="button"
-                      onClick={onShiftUp}
-                      title="手動進檔 ( ] 或 . )"
-                      className="h-4.5 px-1.5 rounded bg-[#0b1220] hover:bg-sky-500/25 border border-sky-400/40 text-[9px] font-black text-sky-300 cursor-pointer leading-none"
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.span
+                      key={gearLabel}
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      transition={{ duration: 0.11 }}
                     >
-                      進 ]
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onShiftDown}
-                      title="手動退檔 ( [ 或 , )"
-                      className="h-4.5 px-1.5 rounded bg-[#0b1220] hover:bg-amber-500/25 border border-amber-400/40 text-[9px] font-black text-amber-300 cursor-pointer leading-none"
+                      {gearLabel}
+                    </motion.span>
+                  </AnimatePresence>
+                </motion.div>
+                <AnimatePresence initial={false}>
+                  {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
+                    <motion.div
+                      key="desktop-manual-paddles"
+                      initial={{ opacity: 0, x: -12, scale: 0.92 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 10, scale: 0.92 }}
+                      transition={{ type: 'spring', stiffness: 410, damping: 28 }}
+                      className="flex flex-col gap-1"
                     >
-                      退 [
-                    </button>
-                  </div>
-                )}
+                      <button
+                        type="button"
+                        onClick={onShiftUp}
+                        className="h-4.5 px-1.5 rounded bg-[#0b1220] hover:bg-sky-500/25 border border-sky-400/40 text-[9px] font-black text-sky-300 cursor-pointer leading-none"
+                      >
+                        {t('gauge.shiftUp')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onShiftDown}
+                        className="h-4.5 px-1.5 rounded bg-[#0b1220] hover:bg-amber-500/25 border border-amber-400/40 text-[9px] font-black text-amber-300 cursor-pointer leading-none"
+                      >
+                        {t('gauge.shiftDown')}
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
 
@@ -505,24 +565,24 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
               <div className="flex items-center justify-end gap-1 mt-0.5">
                 {revLimiterActive && !isBlackedOut && (
                   <span className="px-1 py-0.5 rounded bg-rose-500/25 border border-rose-400/75 text-[8px] font-black text-rose-200 leading-none font-mono-num">
-                    斷油
+                    {t('gauge.cutOffShort')}
                   </span>
                 )}
                 <span className="text-[10px] font-bold text-amber-400">KM/H</span>
               </div>
               {vehicleKind !== 'boat' && gearMaxSpeedKmh > 0 && !isBlackedOut && (
                 <div className={`text-[9px] font-mono-num mt-0.5 ${revLimiterActive ? 'text-rose-300 font-black' : 'text-slate-400'}`}>
-                  {gearLabel}檔極限 {gearMaxSpeedKmh}
+                  {gearLabel}{t('gauge.gearLimitSuffix')} {gearMaxSpeedKmh}
                 </div>
               )}
             </div>
           </div>
 
-          {/* 即時油門 / 煞車輸入條 */}
+          {/* Live Throttle / Brake Bars */}
           <div className={`space-y-1.5 ${scaleFlickerClass}`}>
             <div className="flex items-center gap-2">
-              <span className="w-8 text-[10px] font-bold text-slate-300 shrink-0">油門</span>
-              <div className="flex-1 h-2.5 rounded-sm bg-slate-900 border border-white/10 overflow-hidden p-0.5">
+              <span className="w-10 text-[10px] font-bold text-slate-300 shrink-0 truncate">{t('gauge.throttle')}</span>
+              <div className="flex-1 h-2.5 rounded-xs bg-slate-900 border border-white/10 overflow-hidden p-0.5">
                 <div
                   data-throttle-bar="true"
                   className={`h-full rounded-xs transition-[transform,opacity] duration-75 origin-left ${
@@ -534,8 +594,8 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-8 text-[10px] font-bold text-slate-300 shrink-0">煞車</span>
-              <div className="flex-1 h-2.5 rounded-sm bg-slate-900 border border-white/10 overflow-hidden p-0.5">
+              <span className="w-10 text-[10px] font-bold text-slate-300 shrink-0 truncate">{t('gauge.brake')}</span>
+              <div className="flex-1 h-2.5 rounded-xs bg-slate-900 border border-white/10 overflow-hidden p-0.5">
                 <div
                   data-brake-bar="true"
                   className={`h-full rounded-xs transition-[transform,opacity] duration-75 origin-left ${
@@ -550,13 +610,13 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
         </div>
       </div>
 
-      {/* 氮氣與抓地狀態列 */}
+      {/* Nitro & Surface Grip Strip */}
       <div className={`mt-2.5 ${scaleFlickerClass}`}>
         <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono-num mb-1">
-          <span>氮氣 NITRO</span>
+          <span>{t('gauge.nitro')}</span>
           <span>{nitro}%</span>
         </div>
-        <div className="h-1.5 bg-slate-800 rounded-sm overflow-hidden">
+        <div className="h-1.5 bg-slate-800 rounded-xs overflow-hidden">
           <div
             className={`h-full transition-[width] duration-100 ${isBlackedOut ? 'bg-slate-600' : 'bg-sky-400'}`}
             style={{ width: `${nitro}%` }}
@@ -576,12 +636,12 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
                     : 'text-slate-400'
               }
             >
-              {surfaceType === 'sand' ? '沙地路面' : surfaceType === 'gravel' ? '碎石土路' : '柏油路面'}
+              {formatSurface(surfaceType, true)}
             </span>
             <span className={tireSlipIntensity >= 0.18 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
               {tireSlipIntensity >= 0.18
-                ? `打滑 ${Math.round(Math.min(1, tireSlipIntensity) * 100)}% · 抓地 ${Math.round(tireGrip * 100)}%`
-                : `抓地 ${Math.round(tireGrip * 100)}%`}
+                ? `${t('gauge.skid')} ${Math.round(Math.min(1, tireSlipIntensity) * 100)}% · ${t('gauge.grip')} ${Math.round(tireGrip * 100)}%`
+                : `${t('gauge.grip')} ${Math.round(tireGrip * 100)}%`}
             </span>
           </div>
           <div className="h-1 w-full rounded-xs bg-slate-800 overflow-hidden">
@@ -617,7 +677,7 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
 
       {vehicleKind === 'boat' && (
         <div className="mt-1.5 text-[10px] text-sky-300 font-bold">
-          靠岸邊或碼頭按 F 登陸 · 追尋海上浮標寶箱
+          {t('gauge.boatHint')}
         </div>
       )}
     </div>

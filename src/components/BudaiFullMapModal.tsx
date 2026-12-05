@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Compass,
   Crosshair,
@@ -44,6 +45,7 @@ import {
   getFourLaneMedianSegments,
   HWY61_RAMP_OFFSET,
 } from '../game/worldLayout';
+import { useI18n } from '../i18n/I18nContext';
 import { LandmarkDef, MinimapBlip, MissionState, StoryState } from '../types/game';
 
 interface BudaiFullMapModalProps {
@@ -74,7 +76,7 @@ const WORLD_H = WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ;
 const DEFAULT_CENTER_X = (WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) * 0.5;
 const DEFAULT_CENTER_Z = (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) * 0.5;
 const MIN_ZOOM = 1;
-const MAX_ZOOM = 36;
+const MAX_ZOOM = 48;
 const MEDIAN_SEGMENTS = getFourLaneMedianSegments();
 
 function nearestValue(val: number, list: number[]): number {
@@ -260,6 +262,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
   worldClock,
   weatherLabel,
 }) => {
+  const { t, lang } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [landmarkFilter, setLandmarkFilter] = useState<'county' | 'budai' | 'schools'>('county');
   const [zoom, setZoom] = useState<number>(1.35);
@@ -335,7 +338,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
 
   const activeGuidanceTarget = useMemo(() => {
     if (gpsTarget) {
-      return { x: gpsTarget.x, z: gpsTarget.z, name: gpsTarget.name, color: '#38bdf8', kind: 'GPS 導航' };
+      return { x: gpsTarget.x, z: gpsTarget.z, name: gpsTarget.name, color: '#38bdf8', kind: t('map.nav.gps') };
     }
     if (mission?.active) {
       return {
@@ -343,7 +346,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
         z: mission.targetZ,
         name: mission.title,
         color: '#facc15',
-        kind: '進行中支線',
+        kind: t('map.nav.mission'),
       };
     }
     if (story && !story.completed) {
@@ -352,11 +355,11 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
         z: story.targetZ,
         name: story.chapterTitle,
         color: '#f43f5e',
-        kind: '主線目標點',
+        kind: t('map.nav.story'),
       };
     }
     return null;
-  }, [gpsTarget, mission, story]);
+  }, [gpsTarget, mission, story, t]);
 
   const navRoute = useMemo(() => {
     if (!activeGuidanceTarget) return null;
@@ -851,22 +854,27 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
     ctx.stroke();
     ctx.restore();
 
-    // Dynamic Scale Bar
-    const targetMeters = zoom >= 12 ? 500 : zoom >= 4 ? 2000 : 10000;
-    const barPx = Math.min(220, targetMeters * pixelsPerMeter);
-    ctx.fillStyle = 'rgba(8, 12, 20, 0.9)';
-    ctx.fillRect(14, CANVAS_H - 42, Math.max(195, barPx + 130), 28);
+    // Dynamic 1:1 Scale Bar + Real-World Viewport Span
+    const targetMeters = zoom >= 32 ? 200 : zoom >= 12 ? 500 : zoom >= 4 ? 2000 : 10000;
+    const barPx = Math.min(200, Math.max(24, targetMeters * pixelsPerMeter));
+    const viewSpanWKm = (CANVAS_W / pixelsPerMeter / 1000).toFixed(zoom >= 16 ? 2 : 1);
+    const viewSpanHKm = (CANVAS_H / pixelsPerMeter / 1000).toFixed(zoom >= 16 ? 2 : 1);
+    const barBoxW = Math.max(230, barPx + 150);
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.92)';
+    ctx.fillRect(14, CANVAS_H - 44, barBoxW, 30);
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(14, CANVAS_H - 42, Math.max(195, barPx + 130), 28);
-    ctx.fillStyle = '#f8fafc';
+    ctx.strokeRect(14, CANVAS_H - 44, barBoxW, 30);
+    ctx.fillStyle = '#fbbf24';
     ctx.fillRect(22, CANVAS_H - 22, barPx, 3);
+    ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'left';
+    const scaleLabel = targetMeters >= 1000 ? `${targetMeters / 1000} km` : `${targetMeters} m`;
     ctx.fillText(
-      `${targetMeters >= 1000 ? `${targetMeters / 1000} km` : `${targetMeters} m`} · 縮放 ${zoom.toFixed(1)}x`,
+      `${scaleLabel} · ${viewSpanWKm}×${viewSpanHKm} km (1:1 · ${zoom.toFixed(1)}x)`,
       22,
-      CANVAS_H - 31
+      CANVAS_H - 32
     );
   }, [
     centerWorld,
@@ -964,7 +972,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
     if (!wasDragging && pointersRef.current.size === 0) {
       const pos = clientToWorld(e.clientX, e.clientY);
       if (pos) {
-        onSetGps(pos.x, pos.z, `自訂標記 (${pos.x}, ${pos.z})`);
+        onSetGps(pos.x, pos.z, `${t('map.nav.customPin')} (${pos.x}m, ${pos.z}m)`);
       }
     }
   };
@@ -997,18 +1005,48 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
         ? schoolAsLandmarks
         : BUDAI_LANDMARKS.map((lm) => ({ ...lm, badge: undefined as string | undefined }));
 
+  const viewportWidthKm = CANVAS_W / pixelsPerMeter / 1000;
+  const viewportHeightKm = CANVAS_H / pixelsPerMeter / 1000;
+  const viewportSpanText =
+    viewportWidthKm < 1.5
+      ? `${Math.round(viewportWidthKm * 1000)} × ${Math.round(viewportHeightKm * 1000)} m`
+      : `${viewportWidthKm.toFixed(1)} × ${viewportHeightKm.toFixed(1)} km`;
+
+  const mapSpring = { type: 'spring' as const, stiffness: 360, damping: 30, mass: 0.85 };
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#050810]/92 p-3 sm:p-4 pointer-events-auto">
-      <div className="w-full max-w-6xl bg-[#0c1424] border border-white/15 rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col lg:flex-row gap-4 max-h-[94vh] overflow-y-auto">
-        <div className="flex-1 flex flex-col items-center min-w-0">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#050810]/94 p-3 sm:p-4 pointer-events-auto"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 26, scale: 0.965 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 18, scale: 0.97 }}
+        transition={mapSpring}
+        className="w-full max-w-6xl bg-[#0a111e] border border-white/14 rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col lg:flex-row gap-4 max-h-[94vh] overflow-y-auto"
+      >
+        <motion.div
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -12 }}
+          transition={{ ...mapSpring, delay: 0.03 }}
+          className="flex-1 flex flex-col items-center min-w-0"
+        >
           {/* Header & Map Zoom Toolbar */}
           <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <div>
-              <div className="text-xs font-bold text-amber-400">
-                嘉義縣 1:1 全境戰術地圖（77.2 × 42.5 km）· 拖曳平移 · 滾輪縮放 · 點擊導航
+              <div className="text-[11px] font-bold tracking-wide text-amber-400">
+                {t('map.kicker')}
               </div>
               <div className="flex flex-wrap items-center gap-2 mt-0.5">
-                <h3 className="text-lg font-black text-white">布袋海港 × 嘉義縣 16 鄉鎮 × 阿里山 860m</h3>
+                <h3 className="text-lg font-black text-white font-display">{t('map.title')}</h3>
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-[10px] font-mono-num font-bold text-amber-300">
+                  {t('map.scale1to1')} · {t('map.spanLabel')} {viewportSpanText}
+                </span>
                 {worldClock && (
                   <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[11px] font-mono-num text-slate-300">
                     {worldClock}
@@ -1026,45 +1064,43 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               <button
                 type="button"
                 onClick={() => applyZoomAtClientPoint(zoom / 1.4)}
-                title="縮小地圖"
-                className="h-8 w-8 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
+                title={t('map.zoomOut')}
+                className="h-8 w-8 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <Minus className="w-4 h-4" />
               </button>
-              <span className="px-2 py-1 rounded-lg bg-[#080c14] border border-white/12 text-xs font-mono-num font-bold text-amber-300 min-w-[54px] text-center">
+              <span className="px-2 py-1 rounded-lg bg-[#070b13] border border-white/12 text-xs font-mono-num font-bold text-amber-300 min-w-[54px] text-center">
                 {Math.round(zoom * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => applyZoomAtClientPoint(zoom * 1.4)}
-                title="放大地圖"
-                className="h-8 w-8 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
+                title={t('map.zoomIn')}
+                className="h-8 w-8 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setZoom(9);
-                  setCenterWorld(clampCenter(playerX, playerZ, 9));
+                  setZoom(14);
+                  setCenterWorld(clampCenter(playerX, playerZ, 14));
                 }}
-                title="將地圖置中到玩家位置"
                 className="h-8 px-2.5 rounded-lg bg-sky-900/60 hover:bg-sky-800 border border-sky-400/45 text-sky-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <Crosshair className="w-3.5 h-3.5" />
-                <span>玩家</span>
+                <span>{t('map.focusPlayer')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setZoom(14);
-                  setCenterWorld(clampCenter(180, 120, 14));
+                  setZoom(16);
+                  setCenterWorld(clampCenter(180, 120, 16));
                 }}
-                title="縮放聚焦布袋市區與魚市"
                 className="h-8 px-2.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <MapIcon className="w-3.5 h-3.5" />
-                <span>布袋</span>
+                <span>{t('map.focusBudai')}</span>
               </button>
               <button
                 type="button"
@@ -1072,17 +1108,16 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
                   setZoom(1);
                   setCenterWorld({ x: DEFAULT_CENTER_X, z: DEFAULT_CENTER_Z });
                 }}
-                title="檢視 1:1 嘉義縣全境"
-                className="h-8 px-2.5 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>全縣</span>
+                <span>{t('map.focusCounty')}</span>
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="關閉地圖"
-                className="h-8 w-8 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                aria-label={t('map.closeAria')}
+                className="h-8 w-8 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1090,14 +1125,16 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
           </div>
 
           {activeGuidanceTarget && navRoute && (
-            <div className="w-full mb-2 px-3 py-2 rounded-lg bg-[#080c14] border border-sky-400/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="w-full mb-2 px-3 py-2 rounded-lg bg-[#070b13] border border-sky-400/35 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <Navigation className="w-4 h-4 shrink-0" style={{ color: activeGuidanceTarget.color }} />
-                <span className="font-bold text-slate-300">{activeGuidanceTarget.kind}：</span>
+                <span className="font-bold text-slate-300">{activeGuidanceTarget.kind}:</span>
                 <span className="font-black text-white truncate">{activeGuidanceTarget.name}</span>
               </div>
               <div className="text-sky-300 font-bold font-mono-num">
-                {navRoute.instruction}
+                {lang === 'zh-TW'
+                  ? navRoute.instruction
+                  : `${(navRoute.distanceMeters / 1000).toFixed(2)} km (${navRoute.distanceMeters} m)`}
               </div>
             </div>
           )}
@@ -1112,33 +1149,38 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
                 onWheel={handleWheel}
-                title="按住拖曳平移、滾輪縮放、單擊設定 GPS"
                 className="w-full h-auto block cursor-grab active:cursor-grabbing touch-none"
               />
               {hoverWorld && (
-                <div className="pointer-events-none absolute top-2 left-2 px-2 py-1 rounded bg-[#080c14]/90 border border-white/12 text-[10px] font-mono-num text-slate-300 flex items-center gap-1.5">
+                <div className="pointer-events-none absolute top-2 left-2 px-2 py-1 rounded bg-[#070b13]/92 border border-white/12 text-[10px] font-mono-num text-slate-300 flex items-center gap-1.5">
                   <MapPin className="w-3 h-3 text-amber-400" />
                   <span>
-                    X: {hoverWorld.x}m · Z: {hoverWorld.z}m · 海拔 {hoverWorld.elevM}m
+                    X: {hoverWorld.x}m · Z: {hoverWorld.z}m · {t('map.elev')} {hoverWorld.elevM}m
                   </span>
                 </div>
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300 px-1">
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#fde047] inline-block" />玩家</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#f43f5e] inline-block" />主線任務點</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#10b981] inline-block" />台61 / 台82 快道</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#f59e0b] inline-block" />台18阿里山公路</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#22c55e] inline-block" />改裝廠</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#f97316] inline-block" />槍店</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-[#38bdf8] inline-block" />快艇/台3線/GPS</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#fde047] inline-block" />{t('map.legend.player')}</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#f43f5e] inline-block" />{t('map.legend.story')}</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#10b981] inline-block" />{t('map.legend.expwy')}</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#f59e0b] inline-block" />{t('map.legend.alishan')}</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#22c55e] inline-block" />{t('map.legend.workshop')}</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#f97316] inline-block" />{t('map.legend.gunshop')}</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-[#38bdf8] inline-block" />{t('map.legend.water')}</span>
             </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* Right Sidebar */}
-        <div className="w-full lg:w-88 flex flex-col gap-2.5">
+        <motion.div
+          initial={{ opacity: 0, x: 26 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 16 }}
+          transition={{ ...mapSpring, delay: 0.06 }}
+          className="w-full lg:w-88 flex flex-col gap-2.5"
+        >
           {story && !story.completed && (
             <button
               type="button"
@@ -1148,9 +1190,9 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black text-rose-300 flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
-                  <span>主線任務 · 第 {story.chapter}/{story.totalChapters} 章</span>
+                  <span>{t('map.storyProgress')} {story.chapter}/{story.totalChapters}</span>
                 </span>
-                <span className="text-[10px] font-bold text-rose-200 underline">定位前往</span>
+                <span className="text-[10px] font-bold text-rose-200 underline">{t('map.locateGo')}</span>
               </div>
               <div className="text-xs font-bold text-white mt-1">{story.chapterTitle}</div>
               <div className="text-[11px] text-slate-300 mt-0.5 leading-snug">{story.objective}</div>
@@ -1162,38 +1204,38 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                setCenterWorld(clampCenter(525, 120, 14));
-                setZoom(14);
+                setCenterWorld(clampCenter(525, 120, 16));
+                setZoom(16);
                 onSetGps(525, 120, '布袋塗裝修車廠 (改裝廠)');
               }}
-              className="px-2 py-2 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-emerald-400/35 text-emerald-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              className="px-2 py-2 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-emerald-400/35 text-emerald-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
             >
               <Wrench className="w-3.5 h-3.5 shrink-0" />
-              <span>改裝廠</span>
+              <span>{t('map.quickWorkshop')}</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setCenterWorld(clampCenter(306, 118, 14));
-                setZoom(14);
+                setCenterWorld(clampCenter(306, 118, 16));
+                setZoom(16);
                 onSetGps(306, 118, '布袋戰術軍械行 (槍店)');
               }}
-              className="px-2 py-2 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-orange-400/40 text-orange-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              className="px-2 py-2 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-orange-400/40 text-orange-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
             >
               <Crosshair className="w-3.5 h-3.5 shrink-0" />
-              <span>戰術槍店</span>
+              <span>{t('map.quickGunshop')}</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setCenterWorld(clampCenter(-45, 22, 14));
-                setZoom(14);
+                setCenterWorld(clampCenter(-45, 22, 16));
+                setZoom(16);
                 onSetGps(-45, 22, '阿海鮮蚵餐廳 (補血)');
               }}
-              className="px-2 py-2 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-amber-400/35 text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              className="px-2 py-2 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-amber-400/35 text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
             >
               <Utensils className="w-3.5 h-3.5 shrink-0" />
-              <span>餐廳補血</span>
+              <span>{t('map.quickDiner')}</span>
             </button>
           </div>
 
@@ -1204,11 +1246,11 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                 landmarkFilter === 'county'
                   ? 'bg-emerald-900/75 border-emerald-400 text-emerald-100'
-                  : 'bg-[#080c14] border-white/10 text-slate-400 hover:text-white'
+                  : 'bg-[#070b13] border-white/10 text-slate-400 hover:text-white'
               }`}
             >
               <Mountain className="w-3.5 h-3.5" />
-              <span>16鄉鎮</span>
+              <span>{t('map.tabCounty')}</span>
             </button>
             <button
               type="button"
@@ -1216,11 +1258,11 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                 landmarkFilter === 'budai'
                   ? 'bg-sky-900/75 border-sky-400 text-sky-100'
-                  : 'bg-[#080c14] border-white/10 text-slate-400 hover:text-white'
+                  : 'bg-[#070b13] border-white/10 text-slate-400 hover:text-white'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>布袋 ({BUDAI_LANDMARKS.length})</span>
+              <span>{t('map.tabBudai')} ({BUDAI_LANDMARKS.length})</span>
             </button>
             <button
               type="button"
@@ -1228,24 +1270,24 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                 landmarkFilter === 'schools'
                   ? 'bg-amber-600/80 border-amber-300 text-white'
-                  : 'bg-[#080c14] border-white/10 text-slate-400 hover:text-white'
+                  : 'bg-[#070b13] border-white/10 text-slate-400 hover:text-white'
               }`}
             >
               <GraduationCap className="w-3.5 h-3.5" />
-              <span>11學校</span>
+              <span>{t('map.tabSchools')}</span>
             </button>
           </div>
 
           <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
             <Navigation className="w-3.5 h-3.5 text-sky-400" />
-            <span>點選定位設為 GPS 或按「傳送」立即飛往</span>
+            <span>{t('map.listHint')}</span>
           </div>
 
           <div className="grid grid-cols-1 gap-1.5 max-h-[380px] overflow-y-auto pr-1">
             {activeList.map((lm) => (
               <div
                 key={lm.id}
-                className="px-2.5 py-2 rounded-lg bg-[#080c14] border border-white/10 hover:border-sky-400/50 transition-colors flex items-center gap-2"
+                className="px-2.5 py-2 rounded-lg bg-[#070b13] border border-white/10 hover:border-sky-400/50 transition-colors flex items-center gap-2"
               >
                 <button
                   type="button"
@@ -1253,7 +1295,7 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
                   className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
                 >
                   <span
-                    className="w-2.5 h-2.5 rounded-sm shrink-0"
+                    className="w-2.5 h-2.5 rounded-xs shrink-0"
                     style={{ backgroundColor: lm.color }}
                   />
                   <div className="min-w-0 flex-1">
@@ -1274,11 +1316,10 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
                     onFastTravel(lm.x, lm.z, lm.name);
                     onClose();
                   }}
-                  title="快速傳送至此處"
                   className="shrink-0 px-2 py-1 rounded bg-sky-950/70 hover:bg-sky-800/80 border border-sky-400/40 text-sky-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Compass className="w-3 h-3" />
-                  <span>傳送</span>
+                  <span>{t('common.teleport')}</span>
                 </button>
               </div>
             ))}
@@ -1290,11 +1331,11 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               onClick={onClearGps}
               className="mt-1 py-2 px-3 rounded-lg bg-rose-950/60 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer"
             >
-              清除導航：{gpsTarget.name}
+              {t('map.clearGps')}: {gpsTarget.name}
             </button>
           )}
-        </div>
-      </div>
-    </div>
+        </motion.div>
+      </motion.div>
+    </motion.div>
   );
 };

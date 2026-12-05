@@ -58,6 +58,211 @@ export function getEngineGearCount(profileId: EngineSoundProfileId): number {
   return ENGINE_PROFILES[profileId]?.gears ?? 4;
 }
 
+export interface SurfaceAudioMix {
+  tarmacGain: number;
+  tarmacHz: number;
+  rumbleGain: number;
+  rumbleHz: number;
+  gritGain: number;
+  gritHz: number;
+  waterGain: number;
+  waterHz: number;
+}
+
+/**
+ * Computes road texture ambient gains & filter frequencies so asphalt yields crisp
+ * high-frequency tire sizzle/roll while off-road gravel/sand cross-fades into
+ * low-frequency chassis rumble and gritty pebble/sand texture.
+ */
+export function computeSurfaceAudioMix(
+  surface: string | undefined,
+  speedRatio: number,
+  isBoat = false
+): SurfaceAudioMix {
+  const r = Math.max(0, Math.min(1.25, speedRatio));
+  if (r <= 0.04) {
+    return {
+      tarmacGain: 0,
+      tarmacHz: 1050,
+      rumbleGain: 0,
+      rumbleHz: 110,
+      gritGain: 0,
+      gritHz: 480,
+      waterGain: 0,
+      waterHz: 380,
+    };
+  }
+
+  const speedCurve = Math.pow(Math.min(1.2, r), 0.85);
+  const surf = isBoat || surface === 'water' ? 'water' : surface === 'sand' ? 'sand' : surface === 'gravel' ? 'gravel' : 'asphalt';
+
+  if (surf === 'water') {
+    return {
+      tarmacGain: 0,
+      tarmacHz: 1050,
+      rumbleGain: speedCurve * 0.012,
+      rumbleHz: 95 + r * 70,
+      gritGain: 0,
+      gritHz: 420,
+      waterGain: speedCurve * 0.042,
+      waterHz: 380 + r * 440,
+    };
+  }
+
+  if (surf === 'gravel') {
+    return {
+      tarmacGain: speedCurve * 0.005,
+      tarmacHz: 1120 + r * 900,
+      rumbleGain: speedCurve * 0.046,
+      rumbleHz: 112 + r * 92,
+      gritGain: speedCurve * 0.042,
+      gritHz: 580 + r * 460,
+      waterGain: 0,
+      waterHz: 380,
+    };
+  }
+
+  if (surf === 'sand') {
+    return {
+      tarmacGain: speedCurve * 0.003,
+      tarmacHz: 980 + r * 760,
+      rumbleGain: speedCurve * 0.056,
+      rumbleHz: 86 + r * 82,
+      gritGain: speedCurve * 0.031,
+      gritHz: 410 + r * 280,
+      waterGain: 0,
+      waterHz: 380,
+    };
+  }
+
+  // Smooth tarmac / asphalt: high-frequency tire contact sizzle + very subtle cabin roll
+  return {
+    tarmacGain: speedCurve * 0.034,
+    tarmacHz: 1180 + r * 1450,
+    rumbleGain: speedCurve * 0.008,
+    rumbleHz: 135 + r * 90,
+    gritGain: 0,
+    gritHz: 520,
+    waterGain: 0,
+    waterHz: 380,
+  };
+}
+
+export interface MultiSampleEngineState {
+  lowRate: number;
+  midRate: number;
+  highRate: number;
+  lowWeight: number;
+  midWeight: number;
+  highWeight: number;
+  limiterGate: number;
+  limiterPitchBump: number;
+  limiterFilterBoostHz: number;
+  gearLoadFactor: number;
+}
+
+/**
+ * Computes pitch-shifting playback rates and cross-fade weights across three engine sample bands
+ * (low crank/thump, mid intake/exhaust bark, high upper-RPM scream) plus a distinct ~16 Hz
+ * cyclic rev-limiter ignition-cut oscillation when revLimiterActive is true.
+ */
+export function computeMultiSampleEngineState(params: {
+  rpm: number;
+  currentGear: number;
+  gears: number;
+  speedRatio: number;
+  baseHz: number;
+  maxHz: number;
+  throttleActive: boolean;
+  revLimiterActive: boolean;
+  stalled: boolean;
+  nowSec: number;
+}): MultiSampleEngineState {
+  const rpm = Math.max(0.04, Math.min(1.4, params.rpm));
+  const gears = Math.max(1, params.gears);
+  const effectiveGear = Math.max(0, Math.min(gears, params.currentGear));
+  // Higher gear adds load depth; 1st/2nd gear spins brighter and sharper
+  const gearRatioNorm = gears > 1 ? Math.max(0, (effectiveGear - 1) / (gears - 1)) : 0;
+  const gearLoadFactor = params.stalled ? 0.65 : 1.0 - gearRatioNorm * 0.14 + (params.throttleActive ? 0.06 : 0);
+
+  // Cyclic ~16.2 Hz ignition/fuel-cut pulse when bouncing on the rev limiter
+  let limiterGate = 1.0;
+  let limiterPitchBump = 0;
+  let limiterFilterBoostHz = 0;
+  if (params.revLimiterActive && !params.stalled) {
+    const phase = (params.nowSec * 16.2) % 1;
+    const isCut = phase > 0.52;
+    limiterGate = isCut ? 0.24 : 1.18;
+    limiterPitchBump = isCut ? -0.11 : 0.14;
+    limiterFilterBoostHz = isCut ? -160 : 540;
+  }
+
+  const targetHz = Math.max(
+    24,
+    params.baseHz + rpm * (params.maxHz - params.baseHz) * gearLoadFactor + limiterPitchBump * 36
+  );
+
+  // Sample buffers are synthesized at fundamental frequencies 55 Hz (low), 92 Hz (mid), 138 Hz (high)
+  const clampRate = (v: number) => Math.max(0.42, Math.min(2.85, v));
+  const lowRate = clampRate(targetHz / 55);
+  const midRate = clampRate(targetHz / 92);
+  const highRate = clampRate(targetHz / 138);
+
+  // Smooth triangular crossfade weights across RPM bands
+  const rpmNorm = Math.max(0, Math.min(1.15, (rpm - 0.08) / 0.92));
+  const lowWeight = Math.max(0.08, 1 - Math.min(1, rpmNorm * 1.45));
+  const midWeight = Math.max(0.12, 1 - Math.abs(rpmNorm - 0.48) * 1.75);
+  const highWeight = Math.max(0, Math.min(1, (rpmNorm - 0.42) * 1.72)) * (params.throttleActive || params.revLimiterActive ? 1.12 : 0.78);
+
+  return {
+    lowRate,
+    midRate,
+    highRate,
+    lowWeight,
+    midWeight,
+    highWeight,
+    limiterGate,
+    limiterPitchBump,
+    limiterFilterBoostHz,
+    gearLoadFactor,
+  };
+}
+
+function createLoopingHarmonicBuffer(
+  ctx: AudioContext,
+  fundamentalHz: number,
+  harmonics: number[],
+  durationSec = 1.0
+): AudioBuffer {
+  const sampleRate = ctx.sampleRate;
+  // Quantize frame count to an exact integer number of cycles for click-free looping
+  const cycles = Math.max(1, Math.round(fundamentalHz * durationSec));
+  const frameCount = Math.max(128, Math.round((cycles / fundamentalHz) * sampleRate));
+  const exactFundamental = (cycles * sampleRate) / frameCount;
+  const buf = ctx.createBuffer(1, frameCount, sampleRate);
+  const data = buf.getChannelData(0);
+
+  let peak = 0;
+  for (let i = 0; i < frameCount; i++) {
+    const t = i / sampleRate;
+    let sum = 0;
+    for (let h = 0; h < harmonics.length; h++) {
+      const amp = harmonics[h];
+      if (amp !== 0) {
+        sum += amp * Math.sin(2 * Math.PI * exactFundamental * (h + 1) * t);
+      }
+    }
+    data[i] = sum;
+    const abs = Math.abs(sum);
+    if (abs > peak) peak = abs;
+  }
+  const norm = peak > 0 ? 0.88 / peak : 1;
+  for (let i = 0; i < frameCount; i++) {
+    data[i] *= norm;
+  }
+  return buf;
+}
+
 export type BgmZone = 'harbor' | 'scenic' | 'temple' | 'campus' | 'highway' | 'town' | 'pursuit';
 
 interface BgmThemeSpec {
@@ -185,14 +390,31 @@ export class GameAudio {
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineWarmth: BiquadFilterNode | null = null;
+  private engineSampleLowSource: AudioBufferSourceNode | null = null;
+  private engineSampleLowGain: GainNode | null = null;
+  private engineSampleMidSource: AudioBufferSourceNode | null = null;
+  private engineSampleMidGain: GainNode | null = null;
+  private engineSampleHighSource: AudioBufferSourceNode | null = null;
+  private engineSampleHighGain: GainNode | null = null;
   private exhaustSource: AudioBufferSourceNode | null = null;
   private exhaustFilter: BiquadFilterNode | null = null;
   private exhaustGain: GainNode | null = null;
-  private roadNoiseSource: AudioBufferSourceNode | null = null;
-  private roadNoiseFilter: BiquadFilterNode | null = null;
-  private roadNoiseGain: GainNode | null = null;
+  private roadTarmacSource: AudioBufferSourceNode | null = null;
+  private roadTarmacFilter: BiquadFilterNode | null = null;
+  private roadTarmacGain: GainNode | null = null;
+  private roadRumbleSource: AudioBufferSourceNode | null = null;
+  private roadRumbleFilter: BiquadFilterNode | null = null;
+  private roadRumbleGain: GainNode | null = null;
+  private roadGritSource: AudioBufferSourceNode | null = null;
+  private roadGritFilter: BiquadFilterNode | null = null;
+  private roadGritGain: GainNode | null = null;
+  private roadWaterSource: AudioBufferSourceNode | null = null;
+  private roadWaterFilter: BiquadFilterNode | null = null;
+  private roadWaterGain: GainNode | null = null;
   private activeProfileId: EngineSoundProfileId | null = null;
   private smoothedRpmDrive = 0;
+  private ignitionNoiseBuffer: AudioBuffer | null = null;
+  private lastIgnitionCatchTime = -10;
 
   private nitroSource: AudioBufferSourceNode | null = null;
   private nitroFilter: BiquadFilterNode | null = null;
@@ -378,6 +600,38 @@ export class GameAudio {
       warmth.connect(engGain);
       engGain.connect(master);
 
+      // Multi-sampled harmonic cylinder loops (low / mid / high RPM bands) routed through engine filter
+      const lowBuf = createLoopingHarmonicBuffer(ctx, 55, [0.95, 0.68, 0.35, 0.16, 0.08], 0.8);
+      const midBuf = createLoopingHarmonicBuffer(ctx, 92, [0.72, 0.86, 0.56, 0.34, 0.22, 0.12], 0.8);
+      const highBuf = createLoopingHarmonicBuffer(ctx, 138, [0.48, 0.78, 0.82, 0.54, 0.38, 0.24, 0.14], 0.8);
+
+      const sLow = ctx.createBufferSource();
+      sLow.buffer = lowBuf;
+      sLow.loop = true;
+      const gLow = ctx.createGain();
+      gLow.gain.value = 0;
+      sLow.connect(gLow);
+      gLow.connect(filter);
+      sLow.start();
+
+      const sMid = ctx.createBufferSource();
+      sMid.buffer = midBuf;
+      sMid.loop = true;
+      const gMid = ctx.createGain();
+      gMid.gain.value = 0;
+      sMid.connect(gMid);
+      gMid.connect(filter);
+      sMid.start();
+
+      const sHigh = ctx.createBufferSource();
+      sHigh.buffer = highBuf;
+      sHigh.loop = true;
+      const gHigh = ctx.createGain();
+      gHigh.gain.value = 0;
+      sHigh.connect(gHigh);
+      gHigh.connect(filter);
+      sHigh.start();
+
       osc1.start();
       osc2.start();
       intakeOsc.start();
@@ -389,11 +643,17 @@ export class GameAudio {
       this.engineIntakeGain = intakeGain;
       this.engineBassOsc = bassOsc;
       this.engineBassGain = bassGain;
+      this.engineSampleLowSource = sLow;
+      this.engineSampleLowGain = gLow;
+      this.engineSampleMidSource = sMid;
+      this.engineSampleMidGain = gMid;
+      this.engineSampleHighSource = sHigh;
+      this.engineSampleHighGain = gHigh;
       this.engineFilter = filter;
       this.engineWarmth = warmth;
       this.engineGain = engGain;
 
-      // Shared warm pink-tinted noise buffer for exhaust breath, tire drift & nitro
+      // Shared warm pink-tinted noise buffer for exhaust breath, road surfaces, tire drift & nitro
       const bufferSize = ctx.sampleRate * 1.5;
       const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const output = noiseBuffer.getChannelData(0);
@@ -408,6 +668,7 @@ export class GameAudio {
         output[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.45));
       }
 
+      this.ignitionNoiseBuffer = noiseBuffer;
       const exSrc = ctx.createBufferSource();
       exSrc.buffer = noiseBuffer;
       exSrc.loop = true;
@@ -425,22 +686,78 @@ export class GameAudio {
       this.exhaustFilter = exLp;
       this.exhaustGain = exGain;
 
-      const roadSrc = ctx.createBufferSource();
-      roadSrc.buffer = noiseBuffer;
-      roadSrc.loop = true;
-      const roadFilter = ctx.createBiquadFilter();
-      roadFilter.type = 'lowpass';
-      roadFilter.frequency.value = 260;
-      roadFilter.Q.value = 0.7;
-      const roadGain = ctx.createGain();
-      roadGain.gain.value = 0;
-      roadSrc.connect(roadFilter);
-      roadFilter.connect(roadGain);
-      roadGain.connect(master);
-      roadSrc.start();
-      this.roadNoiseSource = roadSrc;
-      this.roadNoiseFilter = roadFilter;
-      this.roadNoiseGain = roadGain;
+      // 4-channel road-surface ambient cross-fade layers:
+      // 1) High-frequency asphalt tire roll/sizzle
+      const tarmacSrc = ctx.createBufferSource();
+      tarmacSrc.buffer = noiseBuffer;
+      tarmacSrc.loop = true;
+      const tarmacFilter = ctx.createBiquadFilter();
+      tarmacFilter.type = 'bandpass';
+      tarmacFilter.frequency.value = 1350;
+      tarmacFilter.Q.value = 0.75;
+      const tarmacGain = ctx.createGain();
+      tarmacGain.gain.value = 0;
+      tarmacSrc.connect(tarmacFilter);
+      tarmacFilter.connect(tarmacGain);
+      tarmacGain.connect(master);
+      tarmacSrc.start();
+      this.roadTarmacSource = tarmacSrc;
+      this.roadTarmacFilter = tarmacFilter;
+      this.roadTarmacGain = tarmacGain;
+
+      // 2) Low-frequency off-road chassis/suspension rumble
+      const rumbleSrc = ctx.createBufferSource();
+      rumbleSrc.buffer = noiseBuffer;
+      rumbleSrc.loop = true;
+      const rumbleFilter = ctx.createBiquadFilter();
+      rumbleFilter.type = 'lowpass';
+      rumbleFilter.frequency.value = 115;
+      rumbleFilter.Q.value = 1.25;
+      const rumbleGain = ctx.createGain();
+      rumbleGain.gain.value = 0;
+      rumbleSrc.connect(rumbleFilter);
+      rumbleFilter.connect(rumbleGain);
+      rumbleGain.connect(master);
+      rumbleSrc.start();
+      this.roadRumbleSource = rumbleSrc;
+      this.roadRumbleFilter = rumbleFilter;
+      this.roadRumbleGain = rumbleGain;
+
+      // 3) Gravel pebble / coastal sand granular texture
+      const gritSrc = ctx.createBufferSource();
+      gritSrc.buffer = noiseBuffer;
+      gritSrc.loop = true;
+      const gritFilter = ctx.createBiquadFilter();
+      gritFilter.type = 'bandpass';
+      gritFilter.frequency.value = 540;
+      gritFilter.Q.value = 1.4;
+      const gritGain = ctx.createGain();
+      gritGain.gain.value = 0;
+      gritSrc.connect(gritFilter);
+      gritFilter.connect(gritGain);
+      gritGain.connect(master);
+      gritSrc.start();
+      this.roadGritSource = gritSrc;
+      this.roadGritFilter = gritFilter;
+      this.roadGritGain = gritGain;
+
+      // 4) Shallow water splash / vessel wake
+      const waterSrc = ctx.createBufferSource();
+      waterSrc.buffer = noiseBuffer;
+      waterSrc.loop = true;
+      const waterFilter = ctx.createBiquadFilter();
+      waterFilter.type = 'bandpass';
+      waterFilter.frequency.value = 460;
+      waterFilter.Q.value = 0.85;
+      const waterGain = ctx.createGain();
+      waterGain.gain.value = 0;
+      waterSrc.connect(waterFilter);
+      waterFilter.connect(waterGain);
+      waterGain.connect(master);
+      waterSrc.start();
+      this.roadWaterSource = waterSrc;
+      this.roadWaterFilter = waterFilter;
+      this.roadWaterGain = waterGain;
 
       const driftSrc = ctx.createBufferSource();
       driftSrc.buffer = noiseBuffer;
@@ -645,6 +962,7 @@ export class GameAudio {
     nitroActive = false,
     syncState?: {
       gearRpm?: number;
+      currentGear?: number;
       engineStalled?: boolean;
       damage?: number;
       engineBrakeLoad?: number;
@@ -660,8 +978,14 @@ export class GameAudio {
 
     if (!isPlaying) {
       this.engineGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.engineSampleLowGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.engineSampleMidGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.engineSampleHighGain?.gain.setTargetAtTime(0, now, 0.06);
       this.exhaustGain?.gain.setTargetAtTime(0, now, 0.08);
-      this.roadNoiseGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.roadTarmacGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.roadRumbleGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.roadGritGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.roadWaterGain?.gain.setTargetAtTime(0, now, 0.08);
       this.driftGain?.gain.setTargetAtTime(0, now, 0.08);
       this.sirenGain?.gain.setTargetAtTime(0, now, 0.08);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.08);
@@ -693,6 +1017,7 @@ export class GameAudio {
       const startupRpm = syncState?.startupRpm;
       const isShifting = !stalled && Boolean(syncState?.isShifting);
       const revLimiterActive = !stalled && Boolean(syncState?.revLimiterActive);
+      const resolvedGear = syncState?.currentGear ?? Math.max(1, Math.min(spec.gears, Math.ceil(clamped * spec.gears)));
 
       let gearRpm = clamped * 0.92;
       if (startupRpm !== undefined) {
@@ -707,141 +1032,208 @@ export class GameAudio {
         const gearBandFloor = Math.min(0.65, gearIdx * 0.11);
         gearRpm = gearBandFloor + shiftSoftKnee * (0.48 + clamped * 0.28);
       }
+
+      const multiSample = computeMultiSampleEngineState({
+        rpm: gearRpm,
+        currentGear: resolvedGear,
+        gears: spec.gears,
+        speedRatio: clamped,
+        baseHz: spec.baseHz,
+        maxHz: spec.maxHz,
+        throttleActive: throttleActive && !isShifting,
+        revLimiterActive,
+        stalled,
+        nowSec: now,
+      });
+
       const throttleLift = !stalled && !startupCranking && throttleActive && !isShifting ? 0.13 : 0;
       const nitroLift = !stalled && !startupCranking && nitroActive ? 0.22 : 0;
       const overrunLift = !throttleActive && engineBrakeLoad > 0.1 ? engineBrakeLoad * 0.075 : 0;
-      const limiterBounce = revLimiterActive ? Math.sin(now * 92) * 0.065 : 0;
+      const limiterBounce = revLimiterActive ? multiSample.limiterPitchBump * 0.65 : 0;
       const targetDrive = stalled
         ? 0.04
         : Math.min(1.45, gearRpm + throttleLift + nitroLift + overrunLift + limiterBounce);
-      // 換檔降轉與加速爬轉採用非對稱阻尼，讓每次進退檔轉速起伏分明
+
       const smoothRate = stalled
         ? 0.35
         : startupRpm !== undefined
           ? 0.48
           : isShifting
             ? 0.56
-            : targetDrive > this.smoothedRpmDrive
-              ? 0.42
-              : 0.32;
+            : revLimiterActive
+              ? 0.72
+              : targetDrive > this.smoothedRpmDrive
+                ? 0.42
+                : 0.32;
       this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * smoothRate;
 
       const isV8 = profileId === 'gltf_gt_v8';
       const isV10 = profileId === 'gltf_apex_v10';
+      const isHeavyTruck = profileId === 'pickup' || profileId === 'suv';
+      const postIgnitionElapsed = Math.max(0, now - this.lastIgnitionCatchTime);
+      const postIgnitionWarmth =
+        !stalled && !startupCranking && postIgnitionElapsed < 2.8
+          ? Math.max(0, 1 - postIgnitionElapsed / 2.8)
+          : 0;
+
+      // Real multi-cylinder firing order pulse & cam lope (V8 rumble, V10 scream, heavy torque, smooth 4-cyl)
+      const camCycleHz = (spec.baseHz + this.smoothedRpmDrive * 55) * 0.42;
       const firingFlutter =
         isV8
-          ? Math.sin(now * 58) * 1.65 + Math.cos(now * 29) * 1.15
+          ? Math.sin(now * 58) * 1.85 + Math.cos(now * 29) * 1.28 + Math.sin(now * camCycleHz) * 0.85
           : isV10
-            ? Math.sin(now * 78) * 1.2
-            : 0;
+            ? Math.sin(now * 82) * 1.35 + Math.cos(now * 41) * 0.72
+            : isHeavyTruck
+              ? Math.sin(now * 44) * 1.7 + Math.cos(now * 22) * 1.15
+              : Math.sin(now * 48) * 0.65;
+      const postIgnitionLope = postIgnitionWarmth * (Math.sin(now * 34) * 1.35 + Math.cos(now * 17) * 0.9);
       const idlePulse =
         stalled
           ? Math.sin(now * 38) * 3.8
           : startupCranking
-            ? Math.sin(now * 34) * 5.2
+            ? Math.sin(now * 31) * 5.6 + Math.cos(now * 15.5) * 2.4
             : revLimiterActive
-              ? Math.sin(now * 96) * 4.4
+              ? multiSample.limiterPitchBump * 54
               : engineBrakeLoad > 0.2
-                ? Math.sin(now * 44) * (1.2 + engineBrakeLoad * 1.4) + firingFlutter * 0.6
+                ? Math.sin(now * 44) * (1.2 + engineBrakeLoad * 1.4) + firingFlutter * 0.65
                 : clamped < 0.08
-                  ? Math.sin(now * 26) * 0.9 + firingFlutter * 0.75
+                  ? Math.sin(now * 24) * (0.95 + postIgnitionWarmth * 0.85) + firingFlutter * 0.82 + postIgnitionLope
                   : dmg > 0.45
                     ? Math.sin(now * 31) * (dmg * 1.9)
-                    : firingFlutter * 0.45;
-      const crankHzScale = startupCranking ? 0.62 : stalled ? 0.65 : 1;
+                    : firingFlutter * 0.5 + postIgnitionLope * 0.4;
+      const crankHzScale = startupCranking ? 0.60 : stalled ? 0.65 : multiSample.gearLoadFactor;
       const baseHz = Math.max(
         22,
         spec.baseHz * crankHzScale +
           this.smoothedRpmDrive * (spec.maxHz - spec.baseHz) +
           idlePulse
       );
-      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.024);
-      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.024);
+      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.018);
+      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.018);
       this.engineIntakeOsc?.frequency.setTargetAtTime(
         baseHz * (isV10 ? 2.5 : spec.harmRatio * 2.0),
         now,
-        0.026
+        0.02
       );
-      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.026);
+      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.022);
+      const dynamicBassGain = stalled
+        ? 0.28
+        : 0.42 +
+          (throttleActive ? 0.24 : 0) +
+          postIgnitionWarmth * 0.22 +
+          (isV8 || isHeavyTruck ? 0.14 : 0);
+      this.engineBassGain?.gain.setTargetAtTime(Math.min(0.86, dynamicBassGain), now, 0.03);
+
+      // Multi-sampled pitch-shifting cylinder bands synchronized to gearRpm + currentGear
+      this.engineSampleLowSource?.playbackRate.setTargetAtTime(multiSample.lowRate, now, 0.016);
+      this.engineSampleMidSource?.playbackRate.setTargetAtTime(multiSample.midRate, now, 0.016);
+      this.engineSampleHighSource?.playbackRate.setTargetAtTime(multiSample.highRate, now, 0.016);
+      const sampleScale = stalled ? 0.14 : isShifting ? 0.42 : 0.76 + postIgnitionWarmth * 0.12;
+      this.engineSampleLowGain?.gain.setTargetAtTime(multiSample.lowWeight * sampleScale, now, 0.02);
+      this.engineSampleMidGain?.gain.setTargetAtTime(multiSample.midWeight * sampleScale, now, 0.02);
+      this.engineSampleHighGain?.gain.setTargetAtTime(multiSample.highWeight * sampleScale, now, 0.02);
 
       const intakeLevel =
         stalled || startupCranking
           ? 0.02
-          : (throttleActive ? 0.19 : 0.05) + Math.max(0, this.smoothedRpmDrive - 0.35) * (isV10 ? 0.24 : 0.18);
+          : (throttleActive ? 0.22 : 0.065) +
+            postIgnitionWarmth * 0.08 +
+            Math.max(0, this.smoothedRpmDrive - 0.32) * (isV10 ? 0.25 : 0.19);
       this.engineIntakeGain?.gain.setTargetAtTime(
-        Math.min(0.36, isShifting ? intakeLevel * 0.45 : intakeLevel),
+        Math.min(0.38, (isShifting ? intakeLevel * 0.45 : intakeLevel) * multiSample.limiterGate),
         now,
-        0.032
+        0.022
       );
 
-      const cutoff =
+      const cutoff = Math.max(
+        110,
         (stalled ? spec.filterBase * 0.6 : spec.filterBase) +
-        this.smoothedRpmDrive * (spec.filterGain * 1.15) +
-        (!stalled && throttleActive && !isShifting ? (isV10 ? 460 : 350) : 0) +
-        (!stalled && nitroActive ? 480 : 0) +
-        engineBrakeLoad * 220;
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.032);
+          this.smoothedRpmDrive * (spec.filterGain * 1.18) +
+          postIgnitionWarmth * 165 +
+          (!stalled && throttleActive && !isShifting ? (isV10 ? 480 : 370) : 0) +
+          (!stalled && nitroActive ? 480 : 0) +
+          engineBrakeLoad * 220 +
+          multiSample.limiterFilterBoostHz
+      );
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.02);
       this.engineFilter.Q.setTargetAtTime(
-        spec.q + engineBrakeLoad * 1.35 + (throttleActive ? 0.45 : 0),
+        spec.q + engineBrakeLoad * 1.35 + (throttleActive ? 0.5 : 0) + (revLimiterActive ? 0.75 : 0),
         now,
-        0.05
+        0.038
       );
       this.engineWarmth?.gain.setTargetAtTime(
-        throttleActive && !stalled ? (isV8 ? 9.4 : 8.2) : engineBrakeLoad > 0.2 ? 7.4 : 5.6,
+        throttleActive && !stalled
+          ? isV8
+            ? 9.8
+            : 8.5
+          : postIgnitionWarmth > 0.1
+            ? 8.4
+            : engineBrakeLoad > 0.2
+              ? 7.4
+              : 5.8,
         now,
-        0.07
+        0.06
       );
 
-      const shiftClutchDip = isShifting ? 0.65 : revLimiterActive ? 0.88 + 0.12 * Math.sin(now * 92) : 1.0;
+      const shiftClutchDip = isShifting ? 0.65 : revLimiterActive ? multiSample.limiterGate : 1.0;
       const targetVol = stalled
         ? spec.vol * 0.28
         : spec.vol *
           shiftClutchDip *
-          (0.64 +
+          (0.66 +
             this.smoothedRpmDrive * 0.48 +
+            postIgnitionWarmth * 0.22 +
             clamped * 0.2 +
-            (throttleActive ? 0.32 : 0) +
+            (throttleActive ? 0.34 : 0) +
             (nitroActive ? 0.18 : 0) +
             engineBrakeLoad * 0.2);
-      this.engineGain.gain.setTargetAtTime(Math.min(0.27, targetVol), now, 0.035);
+      this.engineGain.gain.setTargetAtTime(Math.min(0.31, targetVol), now, 0.018);
 
       if (this.exhaustGain && this.exhaustFilter) {
+        const strokeBreath = 0.9 + 0.1 * Math.sin(now * Math.max(18, baseHz * 0.42));
         const overrunBurble =
           engineBrakeLoad > 0.18 || revLimiterActive
-            ? Math.max(engineBrakeLoad, revLimiterActive ? 0.9 : 0) *
-              (0.52 + 0.26 * Math.sin(now * 34) + 0.14 * Math.cos(now * 57))
+            ? Math.max(engineBrakeLoad, revLimiterActive ? 1.05 : 0) *
+              (revLimiterActive
+                ? multiSample.limiterGate * 0.78
+                : 0.52 + 0.26 * Math.sin(now * 34) + 0.14 * Math.cos(now * 57))
             : 0;
         const exVol = stalled
           ? 0.008
           : spec.rumbleVol *
-            (0.34 +
-              this.smoothedRpmDrive * 0.6 +
+            strokeBreath *
+            (0.36 +
+              this.smoothedRpmDrive * 0.62 +
+              postIgnitionWarmth * 0.35 +
               clamped * 0.34 +
-              (throttleActive && !isShifting ? 0.48 : 0) +
+              (throttleActive && !isShifting ? 0.5 : 0) +
               overrunBurble);
-        this.exhaustGain.gain.setTargetAtTime(Math.min(0.155, exVol), now, 0.045);
+        this.exhaustGain.gain.setTargetAtTime(Math.min(0.185, exVol), now, 0.022);
         this.exhaustFilter.frequency.setTargetAtTime(
-          (isV8 ? 130 : isV10 ? 205 : 145) + this.smoothedRpmDrive * 480 + engineBrakeLoad * 145,
+          (isV8 ? 128 : isV10 ? 205 : 145) +
+            this.smoothedRpmDrive * 485 +
+            postIgnitionWarmth * 95 +
+            engineBrakeLoad * 145 +
+            (revLimiterActive ? Math.max(0, multiSample.limiterFilterBoostHz) * 0.65 : 0),
           now,
-          0.05
+          0.028
         );
       }
 
-      if (this.roadNoiseGain && this.roadNoiseFilter) {
-        const isSand = syncState?.surface === 'sand';
-        const isWater = syncState?.surface === 'water' || profileId === 'boat';
-        const rollSpeed = Math.max(0, Math.min(1.2, clamped));
-        const roadVol =
-          rollSpeed > 0.06
-            ? rollSpeed * (isWater ? 0.032 : isSand ? 0.052 : 0.026)
-            : 0;
-        this.roadNoiseGain.gain.setTargetAtTime(roadVol, now, 0.07);
-        this.roadNoiseFilter.frequency.setTargetAtTime(
-          isWater ? 420 + rollSpeed * 380 : isSand ? 560 + rollSpeed * 520 : 210 + rollSpeed * 340,
-          now,
-          0.08
-        );
-      }
+      // Dynamic cross-fade across surface texture noise buses (tarmac / off-road rumble / grit / water)
+      const surfaceMix = computeSurfaceAudioMix(
+        syncState?.surface,
+        clamped,
+        profileId === 'boat'
+      );
+      this.roadTarmacGain?.gain.setTargetAtTime(surfaceMix.tarmacGain, now, 0.065);
+      this.roadTarmacFilter?.frequency.setTargetAtTime(surfaceMix.tarmacHz, now, 0.07);
+      this.roadRumbleGain?.gain.setTargetAtTime(surfaceMix.rumbleGain, now, 0.065);
+      this.roadRumbleFilter?.frequency.setTargetAtTime(surfaceMix.rumbleHz, now, 0.07);
+      this.roadGritGain?.gain.setTargetAtTime(surfaceMix.gritGain, now, 0.065);
+      this.roadGritFilter?.frequency.setTargetAtTime(surfaceMix.gritHz, now, 0.07);
+      this.roadWaterGain?.gain.setTargetAtTime(surfaceMix.waterGain, now, 0.065);
+      this.roadWaterFilter?.frequency.setTargetAtTime(surfaceMix.waterHz, now, 0.07);
 
       if (this.nitroGain && this.nitroFilter && this.nitroWhineOsc && this.nitroWhineGain) {
         const activeBoost = !stalled && nitroActive && throttleActive;
@@ -853,8 +1245,14 @@ export class GameAudio {
     } else {
       this.smoothedRpmDrive = 0;
       this.engineGain?.gain.setTargetAtTime(0, now, 0.07);
+      this.engineSampleLowGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.engineSampleMidGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.engineSampleHighGain?.gain.setTargetAtTime(0, now, 0.06);
       this.exhaustGain?.gain.setTargetAtTime(0, now, 0.07);
-      this.roadNoiseGain?.gain.setTargetAtTime(0, now, 0.07);
+      this.roadTarmacGain?.gain.setTargetAtTime(0, now, 0.07);
+      this.roadRumbleGain?.gain.setTargetAtTime(0, now, 0.07);
+      this.roadGritGain?.gain.setTargetAtTime(0, now, 0.07);
+      this.roadWaterGain?.gain.setTargetAtTime(0, now, 0.07);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.06);
       this.nitroWhineGain?.gain.setTargetAtTime(0, now, 0.06);
     }
@@ -991,7 +1389,7 @@ export class GameAudio {
     }
   }
 
-  /** 引擎點火啟動音效：鑰匙繼電器卡嗒聲 → 啟動馬達壓縮拖轉 → 燃燒爆發拉轉怠速 */
+  /** 寫實引擎點火啟動聲學程序：油泵預壓/繼電器卡嗒 → 啟動馬達齒輪嚙合與不對稱氣缸壓縮拖轉 → 多缸點火爆發＋Bendix 脫齒 → 快怠速回穩 */
   public playEngineStartup(profileOrScooter: boolean | EngineSoundProfileId = 'sedan'): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
@@ -1003,80 +1401,190 @@ export class GameAudio {
         : profileOrScooter;
     const spec = ENGINE_PROFILES[profileId] ?? ENGINE_PROFILES.sedan;
     const isScooter = profileId === 'scooter';
+    const isSports = profileId === 'gltf_gt_v8' || profileId === 'gltf_apex_v10' || profileId === 'sports';
 
-    // 1. 點火繼電器清脆接通聲
+    // 1. 點火繼電器機械卡嗒 + 高壓燃油幫浦預壓蜂鳴
     const relayOsc = this.ctx.createOscillator();
     const relayGain = this.ctx.createGain();
     relayOsc.type = 'square';
-    relayOsc.frequency.setValueAtTime(1180, now);
-    relayOsc.frequency.exponentialRampToValueAtTime(340, now + 0.03);
-    relayGain.gain.setValueAtTime(0.065, now);
-    relayGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    relayOsc.frequency.setValueAtTime(1260, now);
+    relayOsc.frequency.exponentialRampToValueAtTime(310, now + 0.028);
+    relayGain.gain.setValueAtTime(0.068, now);
+    relayGain.gain.exponentialRampToValueAtTime(0.001, now + 0.034);
     relayOsc.connect(relayGain);
     relayGain.connect(this.masterGain);
     relayOsc.start(now);
-    relayOsc.stop(now + 0.04);
+    relayOsc.stop(now + 0.038);
 
-    // 2. 啟動馬達齒輪壓縮脈衝 (Chug-chug-chug)
-    const cranks = isScooter ? 2 : 3;
-    const crankSpacing = isScooter ? 0.11 : 0.13;
+    if (!isScooter) {
+      const pumpOsc = this.ctx.createOscillator();
+      const pumpGain = this.ctx.createGain();
+      pumpOsc.type = 'sine';
+      pumpOsc.frequency.setValueAtTime(1820, now);
+      pumpOsc.frequency.linearRampToValueAtTime(2060, now + 0.08);
+      pumpGain.gain.setValueAtTime(0.001, now);
+      pumpGain.gain.linearRampToValueAtTime(0.015, now + 0.015);
+      pumpGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+      pumpOsc.connect(pumpGain);
+      pumpGain.connect(this.masterGain);
+      pumpOsc.start(now);
+      pumpOsc.stop(now + 0.095);
+    }
+
+    // 2. 行星減速啟動馬達齒輪嚙合高頻微嗚 (Starter Pinion Whine)
+    const cranks = isScooter ? 2 : isSports ? 4 : 3;
+    const crankOffsets = isScooter
+      ? [0.038, 0.145]
+      : isSports
+        ? [0.042, 0.155, 0.278, 0.392]
+        : [0.042, 0.168, 0.305];
+    const crankDurations = isScooter ? [0.10, 0.095] : [0.11, 0.118, 0.105, 0.095];
+    const catchAt = now + (isScooter ? 0.24 : isSports ? 0.485 : 0.415);
+
+    const starterWhine = this.ctx.createOscillator();
+    const starterWhineGain = this.ctx.createGain();
+    starterWhine.type = 'triangle';
+    starterWhine.frequency.setValueAtTime(isScooter ? 1120 : 880, now + 0.035);
+    starterWhine.frequency.linearRampToValueAtTime(isScooter ? 1280 : 990, catchAt);
+    starterWhineGain.gain.setValueAtTime(0.0008, now + 0.035);
+    starterWhineGain.gain.linearRampToValueAtTime(isScooter ? 0.022 : 0.028, now + 0.065);
+    starterWhineGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.035);
+    starterWhine.connect(starterWhineGain);
+    starterWhineGain.connect(this.masterGain);
+    starterWhine.start(now + 0.035);
+    starterWhine.stop(catchAt + 0.04);
+
+    // 3. 不對稱氣缸壓縮拖轉脈衝（過上死點重拖壓縮 → 排氣脈動放氣）
     for (let i = 0; i < cranks; i++) {
-      const t0 = now + 0.04 + i * crankSpacing;
+      const t0 = now + crankOffsets[i];
+      const dur = crankDurations[i] ?? 0.11;
       const crankOsc = this.ctx.createOscillator();
       const crankGain = this.ctx.createGain();
       crankOsc.type = 'sawtooth';
-      crankOsc.frequency.setValueAtTime(isScooter ? 165 : 118, t0);
-      crankOsc.frequency.exponentialRampToValueAtTime(isScooter ? 210 : 155, t0 + 0.065);
-      crankOsc.frequency.exponentialRampToValueAtTime(isScooter ? 140 : 96, t0 + crankSpacing * 0.9);
+      const baseCrankHz = isScooter ? 160 : isSports ? 116 : 104;
+      crankOsc.frequency.setValueAtTime(baseCrankHz * 0.85, t0);
+      crankOsc.frequency.exponentialRampToValueAtTime(baseCrankHz * 1.38, t0 + dur * 0.48);
+      crankOsc.frequency.exponentialRampToValueAtTime(baseCrankHz * 0.72, t0 + dur * 0.94);
 
       const crankFilter = this.ctx.createBiquadFilter();
       crankFilter.type = 'lowpass';
-      crankFilter.frequency.setValueAtTime(480, t0);
+      crankFilter.frequency.setValueAtTime(isSports ? 520 : 410, t0);
 
       crankGain.gain.setValueAtTime(0.001, t0);
-      crankGain.gain.linearRampToValueAtTime(isScooter ? 0.075 : 0.11, t0 + 0.025);
-      crankGain.gain.exponentialRampToValueAtTime(0.015, t0 + crankSpacing * 0.92);
+      crankGain.gain.linearRampToValueAtTime(isScooter ? 0.072 : 0.105, t0 + dur * 0.34);
+      crankGain.gain.exponentialRampToValueAtTime(0.012, t0 + dur * 0.95);
       crankOsc.connect(crankFilter);
       crankFilter.connect(crankGain);
       crankGain.connect(this.masterGain);
       crankOsc.start(t0);
-      crankOsc.stop(t0 + crankSpacing);
+      crankOsc.stop(t0 + dur);
     }
 
-    // 3. 引擎點燃拉轉 (Combustion Catch Flare)
-    const catchAt = now + 0.04 + cranks * crankSpacing;
+    // 4. 多缸壓縮點火爆發 (Combustion Catch Bark + Sub-Bass Chest Thump + 排氣初瞬氣浪)
+    this.lastIgnitionCatchTime = catchAt;
+    const peakHz = spec.baseHz * (isScooter ? 2.15 : isSports ? 2.75 : 2.35);
+    const fastIdleHz = spec.baseHz * (isSports ? 1.48 : 1.32);
+    const settleHz = spec.baseHz * 1.08;
+
     const flareOsc = this.ctx.createOscillator();
     const flareSub = this.ctx.createOscillator();
+    const flareFifth = this.ctx.createOscillator();
     const flareFilter = this.ctx.createBiquadFilter();
     const flareGain = this.ctx.createGain();
+
     flareOsc.type = spec.wave1;
     flareSub.type = spec.wave2;
-    const peakHz = spec.baseHz * (isScooter ? 2.1 : 2.45);
-    const settleHz = spec.baseHz * 1.18;
-    flareOsc.frequency.setValueAtTime(spec.baseHz * 0.72, catchAt);
-    flareOsc.frequency.exponentialRampToValueAtTime(peakHz, catchAt + 0.16);
-    flareOsc.frequency.exponentialRampToValueAtTime(settleHz, catchAt + 0.5);
-    flareSub.frequency.setValueAtTime(spec.baseHz * 0.72 * spec.harmRatio, catchAt);
-    flareSub.frequency.exponentialRampToValueAtTime(peakHz * spec.harmRatio, catchAt + 0.16);
-    flareSub.frequency.exponentialRampToValueAtTime(settleHz * spec.harmRatio, catchAt + 0.5);
+    flareFifth.type = 'triangle';
+
+    flareOsc.frequency.setValueAtTime(spec.baseHz * 0.74, catchAt);
+    flareOsc.frequency.exponentialRampToValueAtTime(peakHz, catchAt + 0.13);
+    flareOsc.frequency.exponentialRampToValueAtTime(fastIdleHz, catchAt + 0.36);
+    flareOsc.frequency.exponentialRampToValueAtTime(settleHz, catchAt + 0.78);
+
+    flareSub.frequency.setValueAtTime(spec.baseHz * 0.74 * spec.harmRatio, catchAt);
+    flareSub.frequency.exponentialRampToValueAtTime(peakHz * spec.harmRatio, catchAt + 0.13);
+    flareSub.frequency.exponentialRampToValueAtTime(fastIdleHz * spec.harmRatio, catchAt + 0.36);
+    flareSub.frequency.exponentialRampToValueAtTime(settleHz * spec.harmRatio, catchAt + 0.78);
+
+    flareFifth.frequency.setValueAtTime(spec.baseHz * 1.15, catchAt);
+    flareFifth.frequency.exponentialRampToValueAtTime(peakHz * 1.5, catchAt + 0.14);
+    flareFifth.frequency.exponentialRampToValueAtTime(settleHz * 1.5, catchAt + 0.72);
+
+    const fifthGain = this.ctx.createGain();
+    fifthGain.gain.value = isSports ? 0.36 : 0.22;
 
     flareFilter.type = 'lowpass';
-    flareFilter.frequency.setValueAtTime(spec.filterBase * 1.4, catchAt);
-    flareFilter.frequency.exponentialRampToValueAtTime(spec.filterBase + spec.filterGain * 0.85, catchAt + 0.16);
-    flareFilter.frequency.exponentialRampToValueAtTime(spec.filterBase + 120, catchAt + 0.5);
+    flareFilter.Q.value = isSports ? 1.85 : 1.25;
+    flareFilter.frequency.setValueAtTime(spec.filterBase * 1.5, catchAt);
+    flareFilter.frequency.exponentialRampToValueAtTime(spec.filterBase + spec.filterGain * 0.96, catchAt + 0.14);
+    flareFilter.frequency.exponentialRampToValueAtTime(spec.filterBase + 160, catchAt + 0.76);
 
     flareGain.gain.setValueAtTime(0.001, catchAt);
-    flareGain.gain.linearRampToValueAtTime(Math.min(0.22, spec.vol * 1.35), catchAt + 0.09);
-    flareGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.54);
+    flareGain.gain.linearRampToValueAtTime(Math.min(0.24, spec.vol * 1.52), catchAt + 0.065);
+    flareGain.gain.exponentialRampToValueAtTime(Math.min(0.11, spec.vol * 0.7), catchAt + 0.34);
+    flareGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.82);
 
     flareOsc.connect(flareFilter);
     flareSub.connect(flareFilter);
+    flareFifth.connect(fifthGain);
+    fifthGain.connect(flareFilter);
     flareFilter.connect(flareGain);
     flareGain.connect(this.masterGain);
     flareOsc.start(catchAt);
     flareSub.start(catchAt);
-    flareOsc.stop(catchAt + 0.56);
-    flareSub.stop(catchAt + 0.56);
+    flareFifth.start(catchAt);
+    flareOsc.stop(catchAt + 0.84);
+    flareSub.stop(catchAt + 0.84);
+    flareFifth.stop(catchAt + 0.84);
+
+    // 點火重低音胸腔震動衝擊
+    const punchOsc = this.ctx.createOscillator();
+    const punchGain = this.ctx.createGain();
+    punchOsc.type = 'sine';
+    punchOsc.frequency.setValueAtTime(isSports ? 132 : 106, catchAt);
+    punchOsc.frequency.exponentialRampToValueAtTime(42, catchAt + 0.26);
+    punchGain.gain.setValueAtTime(0.001, catchAt);
+    punchGain.gain.linearRampToValueAtTime(isSports ? 0.21 : 0.14, catchAt + 0.025);
+    punchGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.28);
+    punchOsc.connect(punchGain);
+    punchGain.connect(this.masterGain);
+    punchOsc.start(catchAt);
+    punchOsc.stop(catchAt + 0.30);
+
+    // 點火排氣初始爆氣浪 (Exhaust Bark Puff)
+    if (this.ignitionNoiseBuffer) {
+      const puffSrc = this.ctx.createBufferSource();
+      puffSrc.buffer = this.ignitionNoiseBuffer;
+      const puffFilter = this.ctx.createBiquadFilter();
+      puffFilter.type = 'bandpass';
+      puffFilter.frequency.setValueAtTime(isSports ? 260 : 190, catchAt);
+      puffFilter.frequency.exponentialRampToValueAtTime(isSports ? 520 : 340, catchAt + 0.11);
+      puffFilter.frequency.exponentialRampToValueAtTime(160, catchAt + 0.36);
+      puffFilter.Q.value = 1.1;
+      const puffGain = this.ctx.createGain();
+      puffGain.gain.setValueAtTime(0.001, catchAt);
+      puffGain.gain.linearRampToValueAtTime(isSports ? 0.14 : 0.085, catchAt + 0.045);
+      puffGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.38);
+      puffSrc.connect(puffFilter);
+      puffFilter.connect(puffGain);
+      puffGain.connect(this.masterGain);
+      puffSrc.start(catchAt);
+      puffSrc.stop(catchAt + 0.40);
+    }
+
+    // 5. Bendix 單向離合器退齒清脆金屬彈回聲
+    const bendixAt = catchAt + 0.075;
+    const bendixOsc = this.ctx.createOscillator();
+    const bendixGain = this.ctx.createGain();
+    bendixOsc.type = 'triangle';
+    bendixOsc.frequency.setValueAtTime(1580, bendixAt);
+    bendixOsc.frequency.exponentialRampToValueAtTime(590, bendixAt + 0.032);
+    bendixGain.gain.setValueAtTime(0.032, bendixAt);
+    bendixGain.gain.exponentialRampToValueAtTime(0.001, bendixAt + 0.035);
+    bendixOsc.connect(bendixGain);
+    bendixGain.connect(this.masterGain);
+    bendixOsc.start(bendixAt);
+    bendixOsc.stop(bendixAt + 0.04);
   }
 
   public playImpact(strength = 0.6): void {
@@ -1690,8 +2198,16 @@ export class GameAudio {
     try {
       this.engineOsc?.stop();
       this.engineSubOsc?.stop();
+      this.engineIntakeOsc?.stop();
       this.engineBassOsc?.stop();
+      this.engineSampleLowSource?.stop();
+      this.engineSampleMidSource?.stop();
+      this.engineSampleHighSource?.stop();
       this.exhaustSource?.stop();
+      this.roadTarmacSource?.stop();
+      this.roadRumbleSource?.stop();
+      this.roadGritSource?.stop();
+      this.roadWaterSource?.stop();
       this.nitroSource?.stop();
       this.nitroWhineOsc?.stop();
       this.driftSource?.stop();

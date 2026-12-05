@@ -1,4 +1,5 @@
-import { Component, ErrorInfo, ReactNode, useEffect, useRef, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig } from 'motion/react';
 import { AaaShowcaseDock } from './components/AaaShowcaseDock';
 import { ActionWheelModal } from './components/ActionWheelModal';
 import { BudaiFullMapModal } from './components/BudaiFullMapModal';
@@ -18,10 +19,14 @@ import { signInWithGooglePopup, signOutFirebase, subscribeFirebaseAuth } from '.
 import { BudaiEngine } from './game/BudaiEngine';
 import {
   LATEST_UPDATE_LOG_VERSION,
+  detectUpdateLogVersionChange,
+  generateAutoUpdateLogPanel,
   hasSeenUpdateLog,
   markUpdateLogSeen,
 } from './game/changelogData';
 import { DEFAULT_GTA_FLAGS, RepeatableJobId, createEmptyPerfMetrics } from './game/gtaSystems';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
+import { AppLanguage, TRANSLATIONS } from './i18n/translations';
 import { GtaFeatureFlags, HudSnapshot, PlatformMode, SaveSlotId, TimeOfDay, WeaponId } from './types/game';
 
 interface ErrorBoundaryProps {
@@ -47,17 +52,25 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
 
   render() {
     if (this.state.hasError) {
+      let lang: AppLanguage = 'zh-TW';
+      try {
+        const stored = window.localStorage.getItem('budai_lang');
+        if (stored === 'en' || stored === 'ja' || stored === 'zh-TW') lang = stored;
+      } catch {
+        // ignore storage errors
+      }
+      const dict = TRANSLATIONS[lang];
       return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060911] p-6 text-slate-100">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0f172a] p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#0c1424] p-6 shadow-2xl">
             <div className="text-xs font-black tracking-widest text-rose-400 uppercase">
-              SYSTEM NOTICE · 雲端或系統異常
+              {dict['app.errorNotice']}
             </div>
-            <h2 className="mt-1 text-xl font-black text-white">雲端存檔連線發生問題</h2>
+            <h2 className="mt-1 text-xl font-black text-white">{dict['app.errorTitle']}</h2>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
-              本機存檔仍安全保留於瀏覽器內。您可先返回遊戲繼續以本機存檔遊玩，或重新載入頁面再試一次。
+              {dict['app.errorDesc']}
             </p>
-            <div className="mt-3 max-h-28 overflow-auto rounded-lg border border-white/10 bg-[#080c14] p-2.5 text-[11px] font-mono-num text-rose-300">
+            <div className="mt-3 max-h-28 overflow-auto rounded-lg border border-white/10 bg-[#070b13] p-2.5 text-[11px] font-mono-num text-rose-300">
               {this.state.message}
             </div>
             <div className="mt-4 flex gap-2">
@@ -69,14 +82,14 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
                 }}
                 className="flex-1 h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer"
               >
-                返回遊戲（本機模式）
+                {dict['app.errorBack']}
               </button>
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="h-10 px-4 rounded-xl bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold cursor-pointer"
               >
-                重新整理
+                {dict['app.errorReload']}
               </button>
             </div>
           </div>
@@ -237,7 +250,7 @@ const INITIAL_HUD: HudSnapshot = {
   },
   workshop: {
     vehicleId: 1,
-    vehicleName: 'Toyota Corolla Altis 60th 特仕版',
+    vehicleName: 'Obsidian GT 碳纖特仕版 (V8)',
     vehicleKind: 'sports',
     paintHex: 0x1f2226,
     paintFinish: 'matte',
@@ -420,13 +433,14 @@ function CollisionShakeVisualManager({
         className="absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-red-600/45 via-rose-500/16 to-transparent"
       />
       <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded bg-red-950/90 border border-red-400/70 text-[10px] font-black tracking-widest text-red-200 uppercase shadow-[0_0_14px_rgba(239,68,68,0.55)] font-mono-num">
-        CHASSIS IMPACT · 車體劇烈撞擊損傷 {pct}%
+        CHASSIS IMPACT · {pct}%
       </div>
     </div>
   );
 }
 
 function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void }) {
+  const { t, formatWeather } = useI18n();
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const viewportShakeRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BudaiEngine | null>(null);
@@ -442,8 +456,13 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
   const [hasSeenUpdate, setHasSeenUpdate] = useState<boolean>(() =>
     hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION)
   );
-  const autoOpenedUpdateLogRef = useRef(false);
+  const autoCheckedVersionRef = useRef<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  const autoUpdateLogPanel = useMemo(
+    () => generateAutoUpdateLogPanel(LATEST_UPDATE_LOG_VERSION),
+    [showUpdateLog, hasSeenUpdate]
+  );
 
   useEffect(() => {
     const anyModal =
@@ -458,14 +477,19 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
   }, [showWorkshop, showGunShop, showFullMap, showActionWheel, showMultiplayer, showLivePartner, showUpdateLog]);
 
   useEffect(() => {
-    if (!hud.loading?.ready || hud.phase !== 'title' || autoOpenedUpdateLogRef.current) {
+    if (!hud.loading?.ready) {
       return;
     }
-    autoOpenedUpdateLogRef.current = true;
+    if (autoCheckedVersionRef.current === LATEST_UPDATE_LOG_VERSION) {
+      return;
+    }
+    autoCheckedVersionRef.current = LATEST_UPDATE_LOG_VERSION;
     const isAutostart =
       typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('autostart') === '1';
-    if (!isAutostart && !hasSeenUpdateLog(LATEST_UPDATE_LOG_VERSION)) {
+    const versionCheck = detectUpdateLogVersionChange(LATEST_UPDATE_LOG_VERSION);
+    setHasSeenUpdate(!versionCheck.shouldShow);
+    if (!isAutostart && versionCheck.shouldShow) {
       setShowUpdateLog(true);
     }
   }, [hud.loading?.ready, hud.phase]);
@@ -528,6 +552,7 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
         setShowMultiplayer(false);
         setShowLivePartner(false);
         setShowAaaShowcase(false);
+        setShowUpdateLog(false);
         return;
       }
       if (e.code === 'KeyM') {
@@ -602,6 +627,10 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
     void engineRef.current?.deleteSlotProgress(slotId);
   };
 
+  const handleCloseUpdateLogTemporarily = () => {
+    setShowUpdateLog(false);
+  };
+
   const handleConfirmUpdateLogSeen = () => {
     markUpdateLogSeen(LATEST_UPDATE_LOG_VERSION);
     setHasSeenUpdate(true);
@@ -628,20 +657,20 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
           aria-live="polite"
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060911] px-6 text-slate-100"
         >
-          <div className="w-full max-w-md rounded-2xl border border-white/12 bg-[#0b1220] p-6 sm:p-7 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-white/14 bg-[#0b1220] p-6 sm:p-7 shadow-2xl">
             <div className="text-[11px] font-bold tracking-[0.24em] text-amber-400 uppercase">
-              BUDAI COAST · 3D OPEN WORLD
+              {t('app.subtitle')}
             </div>
             <h1 className="mt-1.5 text-2xl sm:text-3xl font-black tracking-tight text-white font-display">
-              布袋風雲：鹽海大盜
+              {t('app.title')}
             </h1>
             <p className="mt-1 text-xs text-slate-400">
-              正在預載海岸紋理、建築幾何與即時著色器，避免遊戲啟動白屏與卡頓
+              {t('app.loadingDesc')}
             </p>
 
             <div className="mt-6 flex items-baseline justify-between gap-3">
               <span className="text-xs font-medium text-sky-300 truncate">
-                {hud.loading?.stage || '正在初始化世界...'}
+                {hud.loading?.stage || t('app.loadingDefaultStage')}
               </span>
               <span className="text-xl font-black text-amber-300 font-mono-num shrink-0">
                 {loadingPct}%
@@ -656,7 +685,7 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
             </div>
 
             <div className="mt-4 flex items-center justify-between text-[11px] text-slate-400 font-mono-num">
-              <span>離線資源垃圾回收排程待命</span>
+              <span>{t('app.loadingGcReady')}</span>
               <span>WEBGL2 PBR STREAM</span>
             </div>
           </div>
@@ -684,13 +713,17 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
         />
       )}
 
-      {showUpdateLog && hud.loading?.ready && hud.phase === 'title' && (
-        <UpdateLogModal
-          hasSeen={hasSeenUpdate}
-          onConfirmSeen={handleConfirmUpdateLogSeen}
-          onClose={handleConfirmUpdateLogSeen}
-        />
-      )}
+      <AnimatePresence>
+        {showUpdateLog && hud.loading?.ready && (
+          <UpdateLogModal
+            key="update-log-modal"
+            hasSeen={hasSeenUpdate}
+            autoPanel={autoUpdateLogPanel}
+            onConfirmSeen={handleConfirmUpdateLogSeen}
+            onClose={handleCloseUpdateLogTemporarily}
+          />
+        )}
+      </AnimatePresence>
 
       {hud.loading?.ready && hud.phase === 'intro' && (
         <IntroCutsceneOverlay
@@ -810,23 +843,26 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
         />
       )}
 
-      {showFullMap && hud.phase === 'playing' && (
-        <BudaiFullMapModal
-          playerX={hud.playerX}
-          playerZ={hud.playerZ}
-          playerYaw={hud.playerYaw}
-          gpsTarget={hud.gpsTarget}
-          blips={hud.blips}
-          mission={hud.mission}
-          story={hud.story}
-          onSetGps={(x, z, name) => engineRef.current?.setGpsTarget(x, z, name)}
-          onFastTravel={(x, z, name) => engineRef.current?.teleportTo(x, z, name)}
-          onClearGps={() => engineRef.current?.clearGpsTarget()}
-          onClose={() => setShowFullMap(false)}
-          worldClock={formatWorldClock(hud.worldHour)}
-          weatherLabel={hud.weatherLabel}
-        />
-      )}
+      <AnimatePresence>
+        {showFullMap && hud.phase === 'playing' && (
+          <BudaiFullMapModal
+            key="budai-full-map-modal"
+            playerX={hud.playerX}
+            playerZ={hud.playerZ}
+            playerYaw={hud.playerYaw}
+            gpsTarget={hud.gpsTarget}
+            blips={hud.blips}
+            mission={hud.mission}
+            story={hud.story}
+            onSetGps={(x, z, name) => engineRef.current?.setGpsTarget(x, z, name)}
+            onFastTravel={(x, z, name) => engineRef.current?.teleportTo(x, z, name)}
+            onClearGps={() => engineRef.current?.clearGpsTarget()}
+            onClose={() => setShowFullMap(false)}
+            worldClock={formatWorldClock(hud.worldHour)}
+            weatherLabel={formatWeather(hud.weather, hud.weatherLabel)}
+          />
+        )}
+      </AnimatePresence>
 
       {showActionWheel && hud.phase === 'playing' && (
         <ActionWheelModal
@@ -874,7 +910,7 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
         <VehicleWorkshopModal
           cash={hud.cash}
           tireGrip={hud.tireGrip}
-          weatherLabel={hud.weatherLabel}
+          weatherLabel={formatWeather(hud.weather, hud.weatherLabel)}
           workshop={hud.workshop}
           onBuyPaint={(hex) =>
             engineRef.current?.purchaseVehiclePaint(hex) ?? { ok: false, message: '引擎未就緒' }
@@ -979,9 +1015,13 @@ export default function App() {
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   return (
-    <AppErrorBoundary onReset={() => setFatalError(null)}>
-      <FatalErrorTrigger error={fatalError} />
-      <BudaiAppContent onFatalError={setFatalError} />
-    </AppErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <I18nProvider>
+        <AppErrorBoundary onReset={() => setFatalError(null)}>
+          <FatalErrorTrigger error={fatalError} />
+          <BudaiAppContent onFatalError={setFatalError} />
+        </AppErrorBoundary>
+      </I18nProvider>
+    </MotionConfig>
   );
 }

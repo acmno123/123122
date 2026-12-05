@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Globe,
   HardDrive,
   History,
   Monitor,
@@ -14,6 +15,8 @@ import {
   Tablet,
 } from 'lucide-react';
 import { BUDAI_LANDMARKS } from '../game/budaiWorld';
+import { useI18n } from '../i18n/I18nContext';
+import { LANGUAGE_OPTIONS } from '../i18n/translations';
 import { GtaFeatureFlags, HudSnapshot, PlatformMode, SaveSlotId } from '../types/game';
 import { ChangelogModal } from './ChangelogModal';
 import { SaveSlotsPanel } from './SaveSlotsPanel';
@@ -59,15 +62,16 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onSignInGoogle,
   onSignOutGoogle,
 }) => {
+  const { lang, setLang, t } = useI18n();
   const [subPanel, setSubPanel] = useState<'main' | 'saves' | 'systems'>('main');
   const [showChangelog, setShowChangelog] = useState(false);
   const isWasted = hud.phase === 'wasted';
   const isBusted = isWasted && hud.wastedReason === 'busted';
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060911]/86 p-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060911]/88 p-4">
       <div
-        className={`w-full ${subPanel === 'main' ? 'max-w-md' : 'max-w-lg'} bg-[#0f172a] border rounded-2xl p-6 shadow-2xl max-h-[92vh] overflow-y-auto ${
+        className={`w-full ${subPanel === 'main' ? 'max-w-lg' : 'max-w-xl'} bg-[#0b1220] border rounded-2xl p-6 shadow-2xl max-h-[92vh] overflow-y-auto ${
           isBusted
             ? 'border-sky-400/60'
             : isWasted
@@ -83,33 +87,33 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               }`}
             >
               {isBusted
-                ? 'BUSTED · 警方拘捕'
+                ? t('pause.bustedKicker')
                 : isWasted
-                  ? 'WASTED · 生命值歸零'
-                  : 'PAUSED · 遊戲暫停'}
+                  ? t('pause.wastedKicker')
+                  : t('pause.pausedKicker')}
             </div>
             <h2 className="text-xl sm:text-2xl font-black text-white mt-1 font-display">
               {subPanel === 'saves'
-                ? '存檔紀錄與雲端同步'
+                ? t('pause.titleSaves')
                 : subPanel === 'systems'
-                  ? 'GTA 世界系統開關'
+                  ? t('pause.titleSystems')
                   : isBusted
-                    ? '你在布袋街頭被警方壓制了'
+                    ? t('pause.titleBusted')
                     : isWasted
-                      ? '你倒在布袋海港街頭了'
-                      : '嘉義布袋鎮自由探索'}
+                      ? t('pause.titleWasted')
+                      : t('pause.titleMain')}
             </h2>
           </div>
 
           {!isWasted && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
               <button
                 type="button"
                 onClick={() => setShowChangelog(true)}
-                className="h-9 px-2.5 rounded-lg border bg-[#080c14] hover:bg-slate-800 border-amber-400/45 text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                className="h-9 px-2.5 rounded-lg border bg-[#070b13] hover:bg-slate-800 border-amber-400/45 text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <History className="w-3.5 h-3.5" />
-                <span>更新日誌</span>
+                <span>{t('pause.updateLog')}</span>
               </button>
               <button
                 type="button"
@@ -117,11 +121,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 className={`h-9 px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer ${
                   subPanel === 'systems'
                     ? 'bg-sky-500 border-sky-300 text-slate-950'
-                    : 'bg-[#080c14] hover:bg-slate-800 border-sky-400/45 text-sky-300'
+                    : 'bg-[#070b13] hover:bg-slate-800 border-sky-400/45 text-sky-300'
                 }`}
               >
                 {subPanel === 'systems' ? <ArrowLeft className="w-3.5 h-3.5" /> : <Sliders className="w-3.5 h-3.5" />}
-                <span>{subPanel === 'systems' ? '返回' : 'GTA 系統'}</span>
+                <span>{subPanel === 'systems' ? t('common.back') : t('pause.gtaSystems')}</span>
               </button>
               <button
                 type="button"
@@ -129,11 +133,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 className={`h-9 px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer ${
                   subPanel === 'saves'
                     ? 'bg-slate-800 border-white/20 text-white'
-                    : 'bg-[#080c14] hover:bg-slate-800 border-emerald-400/45 text-emerald-300'
+                    : 'bg-[#070b13] hover:bg-slate-800 border-emerald-400/45 text-emerald-300'
                 }`}
               >
                 {subPanel === 'saves' ? <ArrowLeft className="w-3.5 h-3.5" /> : <HardDrive className="w-3.5 h-3.5" />}
-                <span>{subPanel === 'saves' ? '返回' : `存檔 (${hud.saveSlots.length})`}</span>
+                <span>{subPanel === 'saves' ? t('common.back') : `${t('pause.saves')} (${hud.saveSlots.length})`}</span>
               </button>
             </div>
           )}
@@ -160,7 +164,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         ) : subPanel === 'systems' && !isWasted ? (
           <div className="mt-4 space-y-4">
             <div className="space-y-1.5">
-              <div className="text-xs font-bold text-slate-300">GTA 世界模擬系統開關</div>
+              <div className="text-xs font-bold text-slate-300">{t('pause.systemsHeading')}</div>
               {GTA_TOGGLE_ITEMS.map((item) => {
                 const enabled = hud.gtaFlags[item.key];
                 return (
@@ -170,8 +174,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                     onClick={() => onToggleGtaFlag(item.key, !enabled)}
                     className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
                       enabled
-                        ? 'bg-[#080c14] border-emerald-400/40 text-white'
-                        : 'bg-[#080c14]/60 border-white/10 text-slate-400'
+                        ? 'bg-[#070b13] border-emerald-400/40 text-white'
+                        : 'bg-[#070b13]/60 border-white/10 text-slate-400'
                     }`}
                   >
                     <div className="min-w-0">
@@ -185,7 +189,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                           : 'bg-slate-800 text-slate-400 border border-white/10'
                       }`}
                     >
-                      {enabled ? '開啟' : '關閉'}
+                      {enabled ? t('common.on') : t('common.off')}
                     </span>
                   </button>
                 );
@@ -194,34 +198,58 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           </div>
         ) : (
           <>
-            <div className="mt-4 grid grid-cols-3 gap-2 bg-[#080c14] border border-white/10 rounded-xl p-3 text-center font-mono-num">
+            <div className="mt-4 grid grid-cols-3 gap-2 bg-[#070b13] border border-white/10 rounded-xl p-3 text-center font-mono-num">
               <div>
-                <div className="text-[11px] text-slate-400">持有現金</div>
+                <div className="text-[11px] text-slate-400">{t('pause.cash')}</div>
                 <div className="text-sm font-bold text-emerald-400 mt-0.5">${hud.cash.toLocaleString()}</div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-400">主線進度</div>
+                <div className="text-[11px] text-slate-400">{t('pause.storyProgress')}</div>
                 <div className="text-sm font-bold text-rose-400 mt-0.5">
-                  第 {hud.story.chapter}/{hud.story.totalChapters} 章
+                  {hud.story.chapter}/{hud.story.totalChapters}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-400">目前區域</div>
+                <div className="text-[11px] text-slate-400">{t('pause.district')}</div>
                 <div className="text-xs font-bold text-white mt-1 truncate">{hud.district}</div>
+              </div>
+            </div>
+
+            {/* Language Switcher */}
+            <div className="mt-3 flex items-center justify-between gap-2 bg-[#070b13] border border-white/10 rounded-xl px-3 py-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                <Globe className="w-3.5 h-3.5 text-sky-400" />
+                <span>{t('common.language')}</span>
+              </span>
+              <div className="flex items-center gap-1">
+                {LANGUAGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLang(opt.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                      lang === opt.id
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-[#0c1424] text-slate-300 hover:text-white border border-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
             {/* Landmarks quick guide */}
             <div className="mt-4">
-              <div className="text-xs font-medium text-slate-400 mb-2">布袋鎮與北門地標指南</div>
+              <div className="text-xs font-medium text-slate-400 mb-2">{t('pause.landmarksTitle')}</div>
               <div className="grid grid-cols-2 gap-1.5 text-xs">
                 {BUDAI_LANDMARKS.slice(0, 8).map((lm) => (
                   <div
                     key={lm.id}
-                    className="flex items-center gap-2 bg-[#080c14] px-2.5 py-1.5 rounded-lg border border-white/8"
+                    className="flex items-center gap-2 bg-[#070b13] px-2.5 py-1.5 rounded-lg border border-white/8"
                   >
                     <span
-                      className="w-2 h-2 rounded-sm shrink-0"
+                      className="w-2 h-2 rounded-xs shrink-0"
                       style={{ backgroundColor: lm.color }}
                     />
                     <span className="text-slate-200 truncate">{lm.name}</span>
@@ -233,47 +261,51 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             {/* 3-Tier Platform Switcher */}
             <div className="mt-4 grid grid-cols-3 gap-2">
               <button
+                type="button"
                 onClick={() => onSwitchPlatform('desktop')}
                 className={`py-2.5 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
                   hud.platform === 'desktop'
                     ? 'bg-amber-400 text-slate-950 border-amber-300'
-                    : 'bg-[#080c14] text-slate-300 border-white/15'
+                    : 'bg-[#070b13] text-slate-300 border-white/15'
                 }`}
               >
                 <Monitor className="w-3.5 h-3.5" />
-                <span>電腦 60FPS</span>
+                <span>{t('pause.desktopFps')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => onSwitchPlatform('tablet')}
                 className={`py-2.5 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
                   hud.platform === 'tablet'
                     ? 'bg-sky-400 text-slate-950 border-sky-300'
-                    : 'bg-[#080c14] text-slate-300 border-white/15'
+                    : 'bg-[#070b13] text-slate-300 border-white/15'
                 }`}
               >
                 <Tablet className="w-3.5 h-3.5" />
-                <span>平板高畫質</span>
+                <span>{t('pause.tabletHd')}</span>
               </button>
               <button
+                type="button"
                 onClick={() => onSwitchPlatform('mobile')}
                 className={`py-2.5 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
                   hud.platform === 'mobile'
                     ? 'bg-emerald-400 text-slate-950 border-emerald-300'
-                    : 'bg-[#080c14] text-slate-300 border-white/15'
+                    : 'bg-[#070b13] text-slate-300 border-white/15'
                 }`}
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                <span>手機流暢</span>
+                <span>{t('pause.mobileSmooth')}</span>
               </button>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={isWasted ? onRespawn : onResume}
                 className="flex-1 min-w-[140px] h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isWasted ? <RotateCcw className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
-                <span>{isWasted ? '於布袋漁市重生' : '繼續遊戲'}</span>
+                <span>{isWasted ? t('pause.respawn') : t('pause.resume')}</span>
               </button>
 
               {!isWasted && (
@@ -283,26 +315,28 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   className="h-11 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>保存進度</span>
+                  <span>{t('pause.saveProgress')}</span>
                 </button>
               )}
 
               {hud.platform === 'desktop' && (
                 <button
+                  type="button"
                   onClick={onToggleBloom}
-                  className="h-11 px-3 rounded-xl bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  className="h-11 px-3 rounded-xl bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{hud.bloomEnabled ? '光暈開' : '直連60FPS'}</span>
+                  <span>{hud.bloomEnabled ? t('pause.bloomOn') : t('pause.bloomDirect')}</span>
                 </button>
               )}
 
               <button
+                type="button"
                 onClick={onCycleTime}
-                className="h-11 px-3 rounded-xl bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                className="h-11 px-3 rounded-xl bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
                 <Sun className="w-4 h-4 text-amber-400" />
-                <span>天色</span>
+                <span>{t('pause.timeOfDay')}</span>
               </button>
             </div>
           </>

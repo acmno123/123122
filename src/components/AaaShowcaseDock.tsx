@@ -26,6 +26,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useI18n } from '../i18n/I18nContext';
 import {
   AaaPrefabCatalogItem,
   AaaQualityPreset,
@@ -97,6 +98,7 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
   onRemoveCustom,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [tab, setTab] = useState<DockTab>('render');
   const [loadingFile, setLoadingFile] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -156,21 +158,20 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
 
   return (
     <div
-      className="fixed bottom-20 right-4 z-40 w-[400px] max-w-[94vw] rounded-2xl border border-cyan-400/35 shadow-2xl overflow-hidden text-slate-100 pointer-events-auto"
-      style={{ backgroundColor: 'rgba(8, 13, 22, 0.94)' }}
+      className="fixed bottom-20 right-4 z-40 w-[400px] max-w-[94vw] rounded-2xl border border-cyan-400/35 bg-[#070b13] shadow-2xl overflow-hidden text-slate-100 pointer-events-auto"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 bg-[#090f1b]">
         <div className="flex items-center gap-2">
           <Box className="w-4 h-4 text-cyan-400" />
-          <span className="text-xs font-black tracking-wide text-white">
-            3A Three.js 資產串流與效能監控
+          <span className="text-xs font-black tracking-wide text-white font-display">
+            {t('aaa.title')}
           </span>
         </div>
         <button
           type="button"
           onClick={onClose}
-          title="關閉面板 (U / Esc)"
+          title={`${t('common.close')} (U / Esc)`}
           className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 flex items-center justify-center cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
@@ -189,31 +190,31 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
           }`}
         >
           <Layers className="w-3.5 h-3.5" />
-          <span>效能 / 晝夜</span>
+          <span>{t('aaa.tabRender')}</span>
         </button>
         <button
           type="button"
           onClick={() => setTab('landmarks')}
-          className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+          className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors tabular-nums ${
             tab === 'landmarks'
               ? 'bg-cyan-500 text-slate-950'
               : 'text-slate-300 hover:bg-white/5'
           }`}
         >
           <Compass className="w-3.5 h-3.5" />
-          <span>3A 地標 ({catalog.length})</span>
+          <span>{t('aaa.tabLandmarks')} ({catalog.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setTab('import')}
-          className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+          className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors tabular-nums ${
             tab === 'import'
               ? 'bg-amber-400 text-slate-950'
               : 'text-slate-300 hover:bg-white/5'
           }`}
         >
           <FileUp className="w-3.5 h-3.5" />
-          <span>匯入 GLB ({customModels.length})</span>
+          <span>{t('aaa.tabImport')} ({customModels.length})</span>
         </button>
       </div>
 
@@ -227,7 +228,7 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Activity className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                   <span className="text-[11px] font-black text-white truncate">
-                    即時幀時間剖析 (Frame Time ms)
+                    {t('aaa.frameGraph')}
                   </span>
                 </div>
                 <button
@@ -240,7 +241,7 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                   }`}
                 >
                   {chartFrozen ? <Play className="w-2.5 h-2.5" /> : <Pause className="w-2.5 h-2.5" />}
-                  <span>{chartFrozen ? '恢復監控' : '凍結波形'}</span>
+                  <span>{chartFrozen ? t('aaa.resumeGraph') : t('aaa.freezeGraph')}</span>
                 </button>
               </div>
 
@@ -386,10 +387,10 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span className="text-[11px] font-black text-white truncate">
-                    24 分鐘自動日夜光影循環
+                    {t('aaa.dayNightTitle')}
                   </span>
                 </div>
-                <span className="text-[10px] font-mono-num font-bold text-amber-300 shrink-0">
+                <span className="text-[10px] font-mono-num tabular-nums font-bold text-amber-300 shrink-0">
                   {formatHourClock(worldHour)} · {timePhaseLabel}
                 </span>
               </div>
@@ -405,7 +406,7 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                   }`}
                 >
                   {autoTimeCycle ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  <span>{autoTimeCycle ? '循環運行中' : '已定格'}</span>
+                  <span>{autoTimeCycle ? t('aaa.running') : t('aaa.paused')}</span>
                 </button>
                 {[
                   { speed: 1, label: '1x (24分)' },
@@ -485,7 +486,7 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>ACES Bloom</span>
                 </span>
-                <span>{bloomEnabled ? '開啟' : '關閉'}</span>
+                <span>{bloomEnabled ? t('common.on') : t('common.off')}</span>
               </button>
 
               <button
@@ -574,14 +575,14 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
 
         {tab === 'landmarks' && (
           <>
-            <div className="flex items-center justify-between text-[11px] text-slate-300 px-0.5">
-              <span>分塊串流已掛載 {stats.mountedProps} 座多部件 LOD 地標</span>
+            <div className="flex items-center justify-between text-[11px] text-slate-300 px-0.5 tabular-nums">
+              <span>{t('aaa.tabLandmarks')}: {stats.mountedProps}</span>
               <button
                 type="button"
                 onClick={onClearSpawned}
                 className="text-[11px] text-rose-300 hover:text-rose-200 underline cursor-pointer"
               >
-                清除生成物件
+                {t('aaa.clearSpawned')}
               </button>
             </div>
             <div className="space-y-1.5">
@@ -600,16 +601,15 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                       onClick={() => onTeleportShowcase(item.id)}
                       className="h-7 px-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-[11px] font-bold cursor-pointer"
                     >
-                      傳送
+                      {t('common.teleport')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onSpawnNear(item.id)}
-                      title="於玩家前方地面立即生成"
                       className="h-7 px-2 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/40 text-amber-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <PlusCircle className="w-3 h-3" />
-                      <span>生成</span>
+                      <span>{t('common.spawn')}</span>
                     </button>
                   </div>
                 </div>
@@ -647,11 +647,9 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
             >
               <FileUp className="w-6 h-6 text-amber-400 mx-auto mb-1.5" />
               <div className="text-xs font-bold text-white">
-                {loadingFile ? '正在解析 PBR 網格與骨骼動畫...' : '點擊或拖放 .glb / .gltf 3A 模型'}
+                {loadingFile ? t('aaa.parsingGlb') : t('aaa.dropGlb')}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
-                自動正規化尺度、貼齊地面並套用 IBL 環境反射與陰影
-              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">{t('aaa.glbHint')}</div>
             </div>
 
             {loadError && (
@@ -662,7 +660,7 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
 
             {customModels.length === 0 ? (
               <div className="text-[11px] text-slate-400 text-center py-2">
-                尚未匯入外部模型；支援離線 Meshopt 與標準 glTF 動畫播放
+                {t('aaa.noCustomModels')}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -673,9 +671,9 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">{m.name}</div>
-                      <div className="text-[10px] text-slate-400 font-mono-num">
-                        {m.triangleCount.toLocaleString()} 三角面
-                        {m.animationCount > 0 ? ` · 動畫 ${m.activeClipName ?? ''}` : ''}
+                      <div className="text-[10px] text-slate-400 font-mono-num tabular-nums">
+                        {m.triangleCount.toLocaleString()} tris
+                        {m.animationCount > 0 ? ` · ${m.activeClipName ?? ''}` : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -683,11 +681,10 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                         <button
                           type="button"
                           onClick={() => onCycleCustomAnim(m.id)}
-                          title="切換動畫軌道"
                           className="h-7 px-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold flex items-center gap-0.5 cursor-pointer"
                         >
                           <Play className="w-3 h-3" />
-                          <span>動作</span>
+                          <span>{t('aaa.animBtn')}</span>
                         </button>
                       )}
                       <button
@@ -695,12 +692,11 @@ export const AaaShowcaseDock: React.FC<AaaShowcaseDockProps> = ({
                         onClick={() => onTeleportCustom(m.id)}
                         className="h-7 px-2 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-bold cursor-pointer"
                       >
-                        前往
+                        {t('common.go')}
                       </button>
                       <button
                         type="button"
                         onClick={() => onRemoveCustom(m.id)}
-                        title="移除並釋放 GPU 記憶體"
                         className="h-7 w-7 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 flex items-center justify-center cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

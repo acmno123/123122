@@ -1,5 +1,6 @@
 import React from 'react';
 import { FastForward } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import { IntroState } from '../types/game';
 
 interface IntroCutsceneOverlayProps {
@@ -11,6 +12,7 @@ export const IntroCutsceneOverlay: React.FC<IntroCutsceneOverlayProps> = ({
   intro,
   onSkip,
 }) => {
+  const { t } = useI18n();
   const pct = Math.round(intro.progress * 100);
 
   return (
@@ -19,9 +21,9 @@ export const IntroCutsceneOverlay: React.FC<IntroCutsceneOverlayProps> = ({
       <div className="h-[11vh] min-h-[64px] bg-[#04070d] border-b border-white/10 px-6 sm:px-10 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span className="text-[11px] font-bold tracking-[0.25em] text-amber-400 uppercase">
-            BUDAI COAST · OPENING SEQUENCE
+            {t('intro.kicker')}
           </span>
-          <span className="text-xs text-slate-400 font-mono-num hidden sm:inline">
+          <span className="text-xs text-slate-400 font-mono-num tabular-nums hidden sm:inline">
             SHOT 0{intro.shotIndex + 1} / 03
           </span>
         </div>
@@ -29,10 +31,10 @@ export const IntroCutsceneOverlay: React.FC<IntroCutsceneOverlayProps> = ({
         <button
           type="button"
           onClick={onSkip}
-          className="pointer-events-auto h-9 px-4 rounded-lg bg-[#111827] hover:bg-amber-400 hover:text-slate-950 border border-white/20 text-slate-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+          className="pointer-events-auto h-9 px-4 rounded-lg bg-[#090f1b] hover:bg-amber-400 hover:text-slate-950 border border-white/20 text-slate-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
         >
           <FastForward className="w-3.5 h-3.5" />
-          <span>跳過動畫 (Space)</span>
+          <span>{t('intro.skip')}</span>
         </button>
       </div>
 

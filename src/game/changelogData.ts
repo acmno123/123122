@@ -15,7 +15,7 @@ export interface UpdateLogTechnicalSection {
   points: string[];
 }
 
-export const LATEST_UPDATE_LOG_VERSION = 'v5.0';
+export const LATEST_UPDATE_LOG_VERSION = 'v6.1';
 export const UPDATE_LOG_SEEN_STORAGE_KEY = 'budai_coast_update_log_seen_version';
 
 export interface UpdateLogMetric {
@@ -25,55 +25,55 @@ export interface UpdateLogMetric {
 }
 
 export const UPDATE_LOG_METRICS: UpdateLogMetric[] = [
-  { label: '1:1 嘉義縣版圖', value: '77.2 × 42.5 km', accent: 'text-amber-300' },
-  { label: '鄉鎮／山地最高海拔', value: '16 鄉鎮 · 860m', accent: 'text-emerald-300' },
-  { label: 'GTA6 主線／多階段任務', value: '24 章 + 3 大搶劫', accent: 'text-rose-300' },
-  { label: 'GLTF 雙超跑音浪', value: 'V8 6速 / V10 7速', accent: 'text-sky-300' },
+  { label: '版本偵測／更新面板', value: 'Auto v6.1 · 可永久隱藏', accent: 'text-amber-300' },
+  { label: '反饋轉向輔助系統', value: 'Counter-Steer 動態補償', accent: 'text-sky-300' },
+  { label: '真實角度質量車損', value: 'OBB 法線＋動量分區', accent: 'text-emerald-300' },
+  { label: '點火聲浪／電腦優化', value: '多段啟動＋空間雜湊', accent: 'text-violet-300' },
 ];
 
 export const LATEST_UPDATE_LOG_HIGHLIGHTS: UpdateLogTechnicalSection[] = [
   {
     id: 'physics',
-    badge: 'GEAR CAPS · SLIP · IMPACT',
-    title: '進退檔檔位極速 · 實感打滑與撞擊震動視覺',
+    badge: 'COUNTER-STEER · IMPACT ANGLE & MASS',
+    title: '反饋轉向輔助（Counter-Steer）與真實撞擊損壞判定',
     accentClass: 'text-amber-400',
     points: [
-      '各檔位獨立極速上限（gearMaxSpeedKmh）與斷油保護（Rev-Limiter）：手自排每一檔均受齒比速度上限鎖定，未進檔即撞上斷油保護並發出排氣回火節奏；退檔即時觸發強勁引擎壓縮煞車與車頭俯仰。',
-      '濕滑柏油／沙地真實打滑體感：雨積水路面與漁港沙灘大幅拉低側向抓地力（tireGrip），過彎即時產生車尾外甩角度、胎噪刮擦與車身側滑偏移，讓減速入彎成為必須。',
-      '碰撞震動視覺管理器（CollisionShakeVisualManager）：車體損傷（vehicleDamage）超過 0.5 時，畫面四邊即時觸發隨機高頻閃爍紅光邊框與視窗震顫，呈現劇烈撞擊警訊。',
+      '反饋轉向輔助系統（evaluateCounterSteerAssist）：當輪胎側滑角與失控趨勢上升時，自動計算穩定補償轉向角、橫擺角速度阻尼與車尾回正力矩，大幅提升高速救車容錯率並兼顧手煞車自主甩尾樂趣。',
+      '真實角度與質量撞擊判定（computeRealisticCrashDamage）：以碰撞法線餘弦（impactNormalCos）、相對閉合速度與雙方車重比（機車 145kg vs 房車 1380kg vs 貨卡 2380kg）計算實際動能傳遞，10° 輕微擦牆不再承受正面撞牆的致命重損。',
+      '分區機械與人員後果：依撞擊部位（front / side / rear）觸發前車頭熄火與碎窗、側撞 G 力致傷、以及 100 km/h 放油門自然滑降與 1:1 人車房比例。',
     ],
   },
   {
     id: 'cockpit',
-    badge: 'GLTF SUPERCARS · ENGINE AUDIO',
-    title: '雙 GLTF 旗艦超跑與 V8 / V10 多諧波引擎聲浪',
+    badge: 'MULTI-STAGE IGNITION · GLTF HERO GT',
+    title: '寫實引擎點火聲學程序與 GLTF 旗艦超跑',
     accentClass: 'text-sky-400',
     points: [
-      '匯入 /public/model 3D 模型實裝雙台可駕駛超跑：「Obsidian GT 碳纖特仕版（V8 6速）」與「Apex RS 賽道版（V10 7速）」，完整保留可轉向前輪、輪胎旋轉與烤漆改裝支援。',
-      '客製化引擎物理聲學模型：針對 V8 肌肉低沉轟鳴與 V10 高轉賽道尖嘯分別調校多階諧波、燃燒脈衝與收油排氣放炮回壓聲。',
-      '數位儀表升級：同步顯示當前檔位最高速（KM/H 上限）、斷油紅線保護（CUT-OFF）、即時抓地力滑動條與手排退進檔按鈕。',
+      '寫實電門啟動與點火聲浪（playEngineStartup）：完整重現汽油幫浦預壓蜂鳴、啟動馬達齒輪高頻嚙合、不對稱氣缸壓縮拖轉脈衝、多缸點火爆發低頻胸腔震動＋Bendix 單向離合器退齒聲，以及快怠速降回暖機怠速的氣流收斂。',
+      '點燃後持續引擎脈衝（updateContinuous）：強化點火後氣缸點火順序低頻脈動、進氣濾網嘶響、多採樣轉速變調與斷油振盪，並即時混合 ashpalt / gravel / sand 路面滾動音效。',
+      '主角開局 GLTF 座駕：「Obsidian GT 碳纖特仕版 (V8)」搭載動態轉向前輪、第一人稱雙指針儀表與方向盤反打回饋。',
     ],
   },
   {
     id: 'traffic',
-    badge: '1:1 CHIAYI COUNTY · GTA6',
-    title: '1:1 嘉義縣全境擴張 · 24 章劇情與鄉村聚落',
+    badge: 'SPATIAL HASH · SSAO DYNAMIC CULL · 60FPS',
+    title: '電腦端 3D 效能深度優化與空間雜湊加速',
     accentClass: 'text-emerald-400',
     points: [
-      '地圖擴展至 1:1 嘉義縣全境（77.2km × 42.5km）：貫穿東石漁人碼頭、朴子配天宮、太保高鐵站、故宮南院、嘉義中央噴水圓環、曾文水庫至海拔 860m 阿里山森林遊樂區，共 16 鄉鎮與 10 條縣省道。',
-      '台灣鄉村聚落與農漁地景：空曠郊區配置稀疏台灣鄉下透天宅（前院圍牆＋電動鐵門路口），草原周邊鋪設養殖魚塭與水稻農田；偏遠路段配置 5 車高（7.5m）附設機車長（1.85m）燈臂之電線桿路燈。',
-      'GTA6 電影級 24 章主線與跨縣大型任務：新增第 19–24 章及「東石漁港加密金庫」、「高鐵嘉義攔截戰」、「阿里山神木押運」多階段任務。',
+      'O(1) 空間雜湊防撞判定（knockTargetGrid）：將路燈、電線桿與街邊物件改為 64m 網格空間雜湊查詢，取代全圖線性掃描，玩家與 96 輛 NPC 車流每幀碰撞偵測時間大幅縮減。',
+      '桌面端渲染與遠距剔除：Adaptive SSAO 取樣縮減至 12 核並在高速行駛（> 72 km/h）動態旁路以穩住高幀率；遠景（> 110m）AI 車流採雙幀交錯前瞻、> 240m 收集物／漁船螺旋槳自動跳過旋轉更新。',
+      '鄉村宅邸靜態合批與矩陣凍結：嘉義三合院與街屋建築盒子全面納入 staticBoxEntries 批次實例化並凍結靜態物件 matrixAutoUpdate，消除無效 CPU 矩陣重算。',
     ],
   },
   {
     id: 'graphics',
-    badge: 'WEATHER · WATER · SPATIAL AUDIO',
-    title: '動態天氣轉場 · 真實水體波浪與港口空間音場',
+    badge: 'AUTO UPDATE PANEL · SPRING PARALLAX HUD',
+    title: '版本變更自動偵測更新面板 · 「不再顯示」與動態 HUD',
     accentClass: 'text-violet-400',
     points: [
-      '動態多階段天氣過場系統：支援晴朗 → 多雲時陰 → 雷陣雨 → 霧霾平滑漸變轉場，並即時驅動路面濕滑積水 Clearcoat 鏡面反射強度、霧氣濃度與車輛抓地係數。',
-      '水面風暴著色器（uStormLevel）與立體天空穹頂：降雨與暴風時海面與曾文水庫即時捲起高湧浪與白沫浪花，搭配雲層遮蔽、暮色漸層與水岸寫實反射。',
-      '實時 3D 空間化環境音場：布袋魚市人聲喧鬧、防波堤海浪拍打、靠港漁船柴油引擎與文化路夜市隨玩家距離與方位即時動態衰減並自動調節左右聲道（StereoPan）。',
+      '自動版本異動偵測（detectUpdateLogVersionChange / generateAutoUpdateLogPanel）：當 LATEST_UPDATE_LOG_VERSION 與玩家已確認版本不同時，於遊戲就緒後自動生成本次「最近修改項目」摘要並彈出更新面板。',
+      '雙軌關閉設計：提供「暫時關閉」（僅關閉本次視窗）與獨立「不再顯示」選項（寫入當前版本識別碼，直到下次版本號變更前不再自動打擾）。',
+      '彈簧物理與視差介面：DesktopHud、MobileHud、1:1 全域戰術地圖與變速模式切換均具備彈簧物理阻尼、視差滑入與三語系即時切換。',
     ],
   },
 ];
@@ -95,16 +95,22 @@ function resolveBrowserStorage(): MinimalStorageLike | null {
   return null;
 }
 
+export function getDismissedUpdateLogVersion(
+  storage: MinimalStorageLike | null = resolveBrowserStorage()
+): string | null {
+  if (!storage) return null;
+  try {
+    return storage.getItem(UPDATE_LOG_SEEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function hasSeenUpdateLog(
   version: string = LATEST_UPDATE_LOG_VERSION,
   storage: MinimalStorageLike | null = resolveBrowserStorage()
 ): boolean {
-  if (!storage) return false;
-  try {
-    return storage.getItem(UPDATE_LOG_SEEN_STORAGE_KEY) === version;
-  } catch {
-    return false;
-  }
+  return getDismissedUpdateLogVersion(storage) === version;
 }
 
 export function markUpdateLogSeen(
@@ -131,7 +137,100 @@ export function clearUpdateLogSeen(
   }
 }
 
+export interface UpdateLogVersionChangeInfo {
+  changed: boolean;
+  previousVersion: string | null;
+  currentVersion: string;
+  shouldShow: boolean;
+}
+
+export function detectUpdateLogVersionChange(
+  currentVersion: string = LATEST_UPDATE_LOG_VERSION,
+  storage: MinimalStorageLike | null = resolveBrowserStorage()
+): UpdateLogVersionChangeInfo {
+  const previousVersion = getDismissedUpdateLogVersion(storage);
+  const changed = previousVersion !== currentVersion;
+  return {
+    changed,
+    previousVersion,
+    currentVersion,
+    shouldShow: changed,
+  };
+}
+
+export interface AutoGeneratedUpdateLogPanel {
+  version: string;
+  previousVersion: string | null;
+  versionChanged: boolean;
+  shouldAutoShow: boolean;
+  releaseDate: string;
+  releaseTitle: string;
+  recentChanges: string[];
+  metrics: UpdateLogMetric[];
+  highlights: UpdateLogTechnicalSection[];
+}
+
+export function generateAutoUpdateLogPanel(
+  currentVersion: string = LATEST_UPDATE_LOG_VERSION,
+  storage: MinimalStorageLike | null = resolveBrowserStorage(),
+  entries: ChangelogEntry[] = CHANGELOG_ENTRIES
+): AutoGeneratedUpdateLogPanel {
+  const detection = detectUpdateLogVersionChange(currentVersion, storage);
+  const matchedEntry =
+    entries.find(
+      (entry) =>
+        entry.version === currentVersion || entry.version.startsWith(`${currentVersion} `)
+    ) ?? entries[0];
+
+  const recentChanges = matchedEntry ? [...matchedEntry.items] : [];
+  if (recentChanges.length < 3 && entries.length > 1) {
+    const fallbackEntry = entries.find((e) => e !== matchedEntry);
+    if (fallbackEntry) {
+      for (const item of fallbackEntry.items) {
+        if (recentChanges.length >= 4) break;
+        recentChanges.push(item);
+      }
+    }
+  }
+
+  return {
+    version: currentVersion,
+    previousVersion: detection.previousVersion,
+    versionChanged: detection.changed,
+    shouldAutoShow: detection.shouldShow,
+    releaseDate: matchedEntry?.date ?? '2026-12-04',
+    releaseTitle: matchedEntry?.version ?? currentVersion,
+    recentChanges,
+    metrics: UPDATE_LOG_METRICS,
+    highlights: LATEST_UPDATE_LOG_HIGHLIGHTS,
+  };
+}
+
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v6.1 版本自動偵測日誌 · 反饋轉向輔助 · 真實撞擊車損 · 寫實點火引擎聲與電腦加速',
+    date: '2026-12-04',
+    category: 'engine',
+    items: [
+      '版本變更自動生成更新面板與「不再顯示」：遊戲偵測到 LATEST_UPDATE_LOG_VERSION 與玩家先前確認版本不符時，自動生成包含最近修改項目的更新日誌面板並彈出提示，並區分「暫時關閉」與永久「不再顯示」。',
+      '反饋轉向（Counter-Steer）輔助系統：輪胎出現顯著橫向打滑時自動計算補償反打轉向角、方向盤視覺反饋、車身橫擺阻尼與車尾回正力矩，在保留手煞車甩尾樂趣的同時提供更貼近賽車物理的操作容錯。',
+      '真實角度／質量撞擊損壞判定：以碰撞法線角度（impactNormalCos）、相對閉合速度與車種實車質量比（機車／跑車／房車／休旅／貨卡）計算實際衝量，區分車頭／車側／車尾損壞、擦牆減損、擋風玻璃裂痕爆碎與撞擊 G 力傷害。',
+      '更寫實的點火啟動與點燃後引擎聲學：重塑電門啟動五階段（汽油幫浦預壓 → 馬達齒輪嚙合 → 不規則壓縮拖轉 → 多缸點火爆發＋Bendix 脫齒 → 快怠速回穩），並強化點火後持續運轉的氣缸點火順序脈動與進氣機械聲紋。',
+      '電腦版 3D 渲染與 CPU 空間優化：街邊撞擊物導入 64m 空間雜湊網格（O(1) 查詢）、鄉村住宅建築改採靜態批次合批與矩陣凍結、Adaptive SSAO 調優並在高速行駛智慧旁路、遠距 AI 前瞻分幀與遠景動畫剔除。',
+    ],
+  },
+  {
+    version: 'v6.0 全面進化大改版 · 寫實滑行物理 · GLTF 主角超跑 · 彈簧視差 HUD 與電腦效能優化',
+    date: '2026-12-04',
+    category: 'engine',
+    items: [
+      '寫實放油滑行減速物理：放開油門不再像急踩煞車瞬間停止，而是依車速平方空氣阻力、柏油／碎石／沙灘滾動阻力與柔和引擎壓縮阻尼呈現接近實車的平順滑降（100 km/h 柏油約 0.7–1.0 m/s²），同時保留主動退檔的強烈引擎煞車手感。',
+      '主角旗艦載具換乘 /public/model 3D 超跑：開場魚市木棧道與第一章過場正式改由「Obsidian GT 碳纖特仕版 (V8)」領銜登場，原有街道車款繼續保留於鄰近停車位供自由切換駕駛。',
+      '路面聲學層與多採樣轉速聲浪：偵測 asphalt / gravel / sand 路面即時交叉淡入高頻胎噪與低頻碎石砂礫共鳴；引擎音效支援依 RPM 與檔位動態變調及高轉斷油（revLimiterActive）振盪節奏。',
+      'DesktopHud 與 MobileHud 彈簧物理＋視差介面重塑：卡片、抽屜、提示與戰術地圖全面升級彈簧物理動態進出、雙層視差滑入與半透明淡入效果，切換手自排變速模式亦有流暢滑動回饋，並完整支援繁中／英文／日文與 1:1 人車房比例校準。',
+      '電腦版 3D 效能深度優化：調優像素比、陰影解析度與 HalfFloat MSAA 取樣，節流天空材質批次更新、裁切遠距船隻／風機與行人運算、將視距外 NPC 車流改為 4 幀分桶更新，並凍結靜態世界 InstancedMesh 矩陣大幅提升桌面 FPS 穩定度。',
+    ],
+  },
   {
     version: 'v5.0 嘉義縣 1:1 全境版圖 · GLTF 雙超跑 · 檔位極速打滑與動態空間音場',
     date: '2026-12-04',

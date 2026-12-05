@@ -11,8 +11,9 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { SAVE_SLOTS } from '../game/saveSystem';
+import { useI18n } from '../i18n/I18nContext';
 import { CloudUserSummary, SaveSlotId, SaveSlotSummary } from '../types/game';
-import { SAVE_SLOTS, SAVE_SLOT_LABELS } from '../game/saveSystem';
 
 interface SaveSlotsPanelProps {
   mode: 'title' | 'pause';
@@ -36,7 +37,7 @@ function formatSavedTime(ms: number): string {
     const mm = String(d.getMinutes()).padStart(2, '0');
     return `${m}/${day} ${hh}:${mm}`;
   } catch {
-    return '剛剛';
+    return '--:--';
   }
 }
 
@@ -52,6 +53,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
   onSignInGoogle,
   onSignOutGoogle,
 }) => {
+  const { t, formatSaveSlot, formatHero } = useI18n();
   const [confirmDeleteId, setConfirmDeleteId] = useState<SaveSlotId | null>(null);
 
   const slotMap = new Map<SaveSlotId, SaveSlotSummary>();
@@ -62,7 +64,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
   return (
     <div className="space-y-3">
       {/* Cloud Account Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#080c14] border border-white/12 rounded-xl px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#070b13] border border-white/12 rounded-xl px-3.5 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           {cloudUser ? (
             <Cloud className="w-4 h-4 text-sky-400 shrink-0" />
@@ -71,13 +73,11 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
           )}
           <div className="min-w-0">
             <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
-              <span>{cloudUser ? `${cloudUser.displayName} · 雲端同步已啟用` : '本機瀏覽器自動存檔'}</span>
+              <span>{cloudUser ? `${cloudUser.displayName} · ${t('save.cloudActive')}` : t('save.localAuto')}</span>
               {cloudSyncing && <RefreshCw className="w-3 h-3 text-sky-400 animate-spin shrink-0" />}
             </div>
             <div className="text-[11px] text-slate-400">
-              {cloudUser
-                ? '本機與 Google Firestore 帳號雙端備份'
-                : '無需登入即可本機保存；登入 Google 可跨裝置同步'}
+              {cloudUser ? t('save.cloudDesc') : t('save.localDesc')}
             </div>
           </div>
         </div>
@@ -89,7 +89,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
             className="h-8 px-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/12 text-slate-200 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 text-rose-400" />
-            <span>登出</span>
+            <span>{t('save.logout')}</span>
           </button>
         ) : (
           <button
@@ -98,7 +98,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
             className="h-8 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <LogIn className="w-3.5 h-3.5" />
-            <span>Google 雲端登入</span>
+            <span>{t('save.googleLogin')}</span>
           </button>
         )}
       </div>
@@ -113,13 +113,13 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
       <div className="space-y-2">
         {SAVE_SLOTS.map((slotId) => {
           const entry = slotMap.get(slotId);
-          const label = SAVE_SLOT_LABELS[slotId];
+          const label = formatSaveSlot(slotId);
           const isConfirmingDelete = confirmDeleteId === slotId;
 
           return (
             <div
               key={slotId}
-              className="bg-[#080c14] border border-white/12 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+              className="bg-[#070b13] border border-white/12 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -136,29 +136,31 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
                         }`}
                       >
                         {entry.source === 'synced'
-                          ? '雙端同步'
+                          ? t('save.synced')
                           : entry.source === 'cloud'
-                            ? '僅雲端'
-                            : '本機'}
+                            ? t('save.cloudOnly')
+                            : t('save.localOnly')}
                       </span>
                       <span className="text-[11px] font-mono-num text-slate-400">
                         {formatSavedTime(entry.savedAtMs)}
                       </span>
                     </>
                   ) : (
-                    <span className="text-[11px] text-slate-500">尚無存檔紀錄</span>
+                    <span className="text-[11px] text-slate-500">{t('save.empty')}</span>
                   )}
                 </div>
 
                 {entry && (
                   <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] text-slate-300">
-                    <span className="text-rose-300 font-bold">第 {entry.storyChapter} 章</span>
+                    <span className="text-rose-300 font-bold">
+                      {t('title.cta.chapter')} {entry.storyChapter}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span className="text-emerald-400 font-bold font-mono-num">
                       ${entry.cash.toLocaleString()}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>{entry.protagonist === 'ahhai' ? '阿海' : '小嵐'}</span>
+                    <span>{formatHero(entry.protagonist)}</span>
                     <span aria-hidden="true">·</span>
                     <span className="text-slate-400 truncate max-w-[160px]">{entry.district}</span>
                   </div>
@@ -176,7 +178,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
                     className="h-8 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>{entry ? '覆寫' : '保存'}</span>
+                    <span>{entry ? t('save.overwrite') : t('save.save')}</span>
                   </button>
                 )}
 
@@ -190,7 +192,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
                     className="h-8 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>讀取</span>
+                    <span>{t('save.load')}</span>
                   </button>
                 )}
 
@@ -202,17 +204,15 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
                         setConfirmDeleteId(null);
                         onDeleteSlot(slotId);
                       }}
-                      title="再次點擊確認刪除存檔"
                       className="h-8 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>確認刪除</span>
+                      <span>{t('save.confirmDelete')}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(slotId)}
-                      title="刪除此存檔"
                       className="h-8 w-8 rounded-lg bg-slate-900 hover:bg-rose-950 border border-white/10 hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -228,7 +228,7 @@ export const SaveSlotsPanel: React.FC<SaveSlotsPanelProps> = ({
       {!cloudUser && (
         <div className="flex items-center gap-1.5 text-[11px] text-slate-400 px-1">
           <CloudOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          <span>進行主線、撿取包裹、改裝車輛或每 12 秒皆會自動保存至自動存檔。</span>
+          <span>{t('save.autosaveHint')}</span>
         </div>
       )}
     </div>

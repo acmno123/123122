@@ -14,6 +14,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import {
   getUpgradeCost,
   HORN_OPTIONS,
@@ -61,6 +62,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
   onUpgradeStat,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const accelCost = getUpgradeCost('accel', workshop.accelLevel);
@@ -75,12 +77,12 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-5"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#050810]/88 p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="workshop-title"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-[#090f1a] border border-amber-400/35 rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-100">
+      <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-[#070b13] border border-amber-400/35 rounded-2xl shadow-2xl p-4 sm:p-6 text-slate-100">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
@@ -89,10 +91,10 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
             </div>
             <div>
               <div className="text-[11px] font-bold tracking-widest text-amber-400 uppercase">
-                BUDAI CUSTOM GARAGE · 布袋實體塗裝改裝廠
+                {t('workshop.kicker')}
               </div>
               <h2 id="workshop-title" className="text-xl sm:text-2xl font-black text-white">
-                車輛全方位改裝工坊
+                {t('workshop.title')}
               </h2>
               <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-300">
                 <span className="inline-flex items-center gap-1 font-semibold text-sky-300">
@@ -101,27 +103,27 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                 </span>
                 <span aria-hidden="true" className="text-slate-600">·</span>
                 <span>
-                  目前路況：<strong className="text-white">{weatherLabel}</strong>（輪胎抓地力{' '}
-                  <strong className="font-mono-num text-amber-300">{Math.round(tireGrip * 100)}%</strong>）
+                  {t('workshop.roadCondition')}: <strong className="text-white">{weatherLabel}</strong> ({t('workshop.tireGrip')}{' '}
+                  <strong className="font-mono-num tabular-nums text-amber-300">{Math.round(tireGrip * 100)}%</strong>)
                 </span>
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="bg-[#0e1726] border border-emerald-400/35 rounded-xl px-3.5 py-2 text-right">
-              <div className="text-[10px] text-slate-400">可用遊戲幣</div>
+            <div className="bg-[#0b111c] border border-emerald-400/35 rounded-xl px-3.5 py-2 text-right">
+              <div className="text-[10px] text-slate-400">{t('workshop.cash')}</div>
               <div
                 data-workshop-cash="true"
-                className="text-lg sm:text-xl font-black text-emerald-400 font-mono-num"
+                className="text-lg sm:text-xl font-black text-emerald-400 font-mono-num tabular-nums"
               >
                 ${cash.toLocaleString()}
               </div>
             </div>
             <button
               onClick={onClose}
-              aria-label="關閉車輛改裝工作坊"
-              className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 flex items-center justify-center text-slate-200 cursor-pointer transition-colors"
+              aria-label={t('common.close')}
+              className="w-10 h-10 rounded-xl bg-[#0b111c] hover:bg-slate-800 border border-white/15 flex items-center justify-center text-slate-200 cursor-pointer transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -138,19 +140,19 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
         <section className="mt-5">
           <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-300 uppercase mb-2.5">
             <Zap className="w-4 h-4 text-amber-400" />
-            <span>動力、懸吊與氮氣全面調校</span>
+            <span>{t('workshop.perfTitle')}</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Acceleration */}
-            <div className="bg-[#0e1624] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div className="bg-[#090f1b] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-white flex items-center gap-1.5">
                     <Zap className="w-4 h-4 text-amber-400" />
-                    <span>渦輪加速性能</span>
+                    <span>{t('workshop.accel')}</span>
                   </span>
-                  <span className="text-xs font-mono-num font-bold text-amber-300">
+                  <span className="text-xs font-mono-num tabular-nums font-bold text-amber-300">
                     Lv.{workshop.accelLevel}/{workshop.maxUpgradeLevel}
                   </span>
                 </div>
@@ -159,9 +161,9 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     <div key={idx} className={`h-2 rounded-full ${idx < workshop.accelLevel ? 'bg-amber-400' : 'bg-slate-800'}`} />
                   ))}
                 </div>
-                <div className="mt-2 text-xs text-slate-300 font-mono-num">
-                  目前加速推力：<strong className="text-white">{workshop.effectiveAccel}</strong> m/s²
-                  <span className="text-slate-400 ml-1">(原廠 {workshop.baseAccel})</span>
+                <div className="mt-2 text-xs text-slate-300 font-mono-num tabular-nums">
+                  {t('workshop.accelForce')}: <strong className="text-white">{workshop.effectiveAccel}</strong> m/s²
+                  <span className="text-slate-400 ml-1">({t('workshop.stock')} {workshop.baseAccel})</span>
                 </div>
               </div>
               <button
@@ -177,20 +179,20 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                 }`}
               >
                 {accelCost === null
-                  ? '已達頂級渦輪調校 (MAX)'
-                  : `升級加速 Lv.${workshop.accelLevel + 1} · $${accelCost.toLocaleString()}`}
+                  ? t('workshop.accelMax')
+                  : `${t('workshop.accelUp')} Lv.${workshop.accelLevel + 1} · $${accelCost.toLocaleString()}`}
               </button>
             </div>
 
             {/* Top Speed */}
-            <div className="bg-[#0e1624] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div className="bg-[#090f1b] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-white flex items-center gap-1.5">
                     <Gauge className="w-4 h-4 text-sky-400" />
-                    <span>極速齒比調校</span>
+                    <span>{t('workshop.topSpeed')}</span>
                   </span>
-                  <span className="text-xs font-mono-num font-bold text-sky-300">
+                  <span className="text-xs font-mono-num tabular-nums font-bold text-sky-300">
                     Lv.{workshop.topSpeedLevel}/{workshop.maxUpgradeLevel}
                   </span>
                 </div>
@@ -199,9 +201,9 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     <div key={idx} className={`h-2 rounded-full ${idx < workshop.topSpeedLevel ? 'bg-sky-400' : 'bg-slate-800'}`} />
                   ))}
                 </div>
-                <div className="mt-2 text-xs text-slate-300 font-mono-num">
-                  目前極速上限：<strong className="text-white">{workshop.effectiveMaxSpeedKmh}</strong> KM/H
-                  <span className="text-slate-400 ml-1">(原廠 {workshop.baseMaxSpeedKmh})</span>
+                <div className="mt-2 text-xs text-slate-300 font-mono-num tabular-nums">
+                  {t('workshop.topSpeedCap')}: <strong className="text-white">{workshop.effectiveMaxSpeedKmh}</strong> KM/H
+                  <span className="text-slate-400 ml-1">({t('workshop.stock')} {workshop.baseMaxSpeedKmh})</span>
                 </div>
               </div>
               <button
@@ -217,20 +219,20 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                 }`}
               >
                 {topSpeedCost === null
-                  ? '已達頂級極速齒比 (MAX)'
-                  : `升級極速 Lv.${workshop.topSpeedLevel + 1} · $${topSpeedCost.toLocaleString()}`}
+                  ? t('workshop.topSpeedMax')
+                  : `${t('workshop.topSpeedUp')} Lv.${workshop.topSpeedLevel + 1} · $${topSpeedCost.toLocaleString()}`}
               </button>
             </div>
 
             {/* Handling / Suspension */}
-            <div className="bg-[#0e1624] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div className="bg-[#090f1b] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-white flex items-center gap-1.5">
                     <Compass className="w-4 h-4 text-emerald-400" />
-                    <span>競技懸吊與操控</span>
+                    <span>{t('workshop.handling')}</span>
                   </span>
-                  <span className="text-xs font-mono-num font-bold text-emerald-300">
+                  <span className="text-xs font-mono-num tabular-nums font-bold text-emerald-300">
                     Lv.{workshop.handlingLevel}/{workshop.maxUpgradeLevel}
                   </span>
                 </div>
@@ -239,8 +241,8 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     <div key={idx} className={`h-2 rounded-full ${idx < workshop.handlingLevel ? 'bg-emerald-400' : 'bg-slate-800'}`} />
                   ))}
                 </div>
-                <div className="mt-2 text-xs text-slate-300 font-mono-num">
-                  過彎轉向靈敏度：<strong className="text-white">{workshop.effectiveTurnSpeed}</strong> rad/s
+                <div className="mt-2 text-xs text-slate-300 font-mono-num tabular-nums">
+                  {t('workshop.turnRate')}: <strong className="text-white">{workshop.effectiveTurnSpeed}</strong> rad/s
                 </div>
               </div>
               <button
@@ -256,20 +258,20 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                 }`}
               >
                 {handlingCost === null
-                  ? '已達賽道級懸吊 (MAX)'
-                  : `升級操控懸吊 Lv.${workshop.handlingLevel + 1} · $${handlingCost.toLocaleString()}`}
+                  ? t('workshop.handlingMax')
+                  : `${t('workshop.handlingUp')} Lv.${workshop.handlingLevel + 1} · $${handlingCost.toLocaleString()}`}
               </button>
             </div>
 
             {/* Nitro System */}
-            <div className="bg-[#0e1624] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div className="bg-[#090f1b] border border-white/12 rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-white flex items-center gap-1.5">
                     <Flame className="w-4 h-4 text-rose-400" />
-                    <span>高壓氮氣增壓系統</span>
+                    <span>{t('workshop.nitro')}</span>
                   </span>
-                  <span className="text-xs font-mono-num font-bold text-rose-300">
+                  <span className="text-xs font-mono-num tabular-nums font-bold text-rose-300">
                     Lv.{workshop.nitroLevel}/{workshop.maxUpgradeLevel}
                   </span>
                 </div>
@@ -278,8 +280,8 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     <div key={idx} className={`h-2 rounded-full ${idx < workshop.nitroLevel ? 'bg-rose-400' : 'bg-slate-800'}`} />
                   ))}
                 </div>
-                <div className="mt-2 text-xs text-slate-300 font-mono-num">
-                  爆發推力倍率：<strong className="text-white">{(1.38 + workshop.nitroLevel * 0.045).toFixed(2)}x</strong>（更省氣＋回充更快）
+                <div className="mt-2 text-xs text-slate-300 font-mono-num tabular-nums">
+                  {t('workshop.nitroBoost')}: <strong className="text-white">{(1.38 + workshop.nitroLevel * 0.045).toFixed(2)}x</strong> {t('workshop.nitroDesc')}
                 </div>
               </div>
               <button
@@ -295,8 +297,8 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                 }`}
               >
                 {nitroCost === null
-                  ? '已達頂級雙氮氣瓶 (MAX)'
-                  : `升級氮氣系統 Lv.${workshop.nitroLevel + 1} · $${nitroCost.toLocaleString()}`}
+                  ? t('workshop.nitroMax')
+                  : `${t('workshop.nitroUp')} Lv.${workshop.nitroLevel + 1} · $${nitroCost.toLocaleString()}`}
               </button>
             </div>
           </div>
@@ -306,7 +308,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
         <section className="mt-5">
           <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-300 uppercase mb-2.5">
             <PaintBucket className="w-4 h-4 text-rose-400" />
-            <span>車身烤漆塗裝與漆面質感</span>
+            <span>{t('workshop.paintTitle')}</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {PAINT_OPTIONS.map((opt) => {
@@ -334,7 +336,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     {active ? (
                       <span className="text-[10px] font-bold text-amber-300 inline-flex items-center gap-0.5">
                         <Check className="w-3 h-3" />
-                        <span>裝備中</span>
+                        <span>{t('gunshop.equipped')}</span>
                       </span>
                     ) : (
                       <span className="text-[11px] font-mono-num font-bold text-emerald-400">
@@ -361,7 +363,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     active
                       ? 'bg-rose-500/15 border-rose-400 text-white'
                       : affordable
-                        ? 'bg-[#0e1624] hover:bg-slate-800 border-white/12 text-slate-200'
+                        ? 'bg-[#090f1b] hover:bg-slate-800 border-white/12 text-slate-200'
                         : 'bg-[#0b111c] border-white/8 text-slate-500'
                   }`}
                 >
@@ -372,7 +374,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                   {active ? (
                     <span className="text-[11px] font-bold text-rose-300 inline-flex items-center gap-1 shrink-0">
                       <Check className="w-3.5 h-3.5" />
-                      <span>已套用</span>
+                      <span>{t('workshop.applied')}</span>
                     </span>
                   ) : (
                     <span className="text-xs font-mono-num font-bold text-emerald-400 shrink-0">${fin.cost}</span>
@@ -388,7 +390,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
           <div>
             <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-300 uppercase mb-2">
               <Wind className="w-4 h-4 text-sky-400" />
-              <span>空力尾翼套件</span>
+              <span>{t('workshop.spoilerTitle')}</span>
             </div>
             <div className="flex flex-col gap-2">
               {SPOILER_OPTIONS.map((sp) => {
@@ -403,7 +405,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                       active
                         ? 'bg-sky-500/15 border-sky-400 text-white'
                         : affordable
-                          ? 'bg-[#0e1624] hover:bg-slate-800 border-white/12 text-slate-200'
+                          ? 'bg-[#090f1b] hover:bg-slate-800 border-white/12 text-slate-200'
                           : 'bg-[#0b111c] border-white/8 text-slate-500'
                     }`}
                   >
@@ -414,11 +416,11 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     {active ? (
                       <span className="text-[11px] font-bold text-sky-300 inline-flex items-center gap-1 shrink-0">
                         <Check className="w-3.5 h-3.5" />
-                        <span>已安裝</span>
+                        <span>{t('workshop.installed')}</span>
                       </span>
                     ) : (
                       <span className="text-xs font-mono-num font-bold text-emerald-400 shrink-0">
-                        {sp.cost === 0 ? '免費' : `$${sp.cost}`}
+                        {sp.cost === 0 ? t('common.free') : `$${sp.cost}`}
                       </span>
                     )}
                   </button>
@@ -430,7 +432,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
           <div>
             <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-300 uppercase mb-2">
               <Sparkles className="w-4 h-4 text-violet-400" />
-              <span>底盤霓虹燈條（夜間行駛更炫目）</span>
+              <span>{t('workshop.neonTitle')}</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {NEON_OPTIONS.map((ne) => {
@@ -445,7 +447,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                       active
                         ? 'bg-violet-500/15 border-violet-400 text-white'
                         : affordable
-                          ? 'bg-[#0e1624] hover:bg-slate-800 border-white/12 text-slate-200'
+                          ? 'bg-[#090f1b] hover:bg-slate-800 border-white/12 text-slate-200'
                           : 'bg-[#0b111c] border-white/8 text-slate-500'
                     }`}
                   >
@@ -460,7 +462,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                       <Check className="w-3.5 h-3.5 text-violet-300 shrink-0" />
                     ) : (
                       <span className="text-[11px] font-mono-num font-bold text-emerald-400 shrink-0">
-                        {ne.cost === 0 ? '免費' : `$${ne.cost}`}
+                        {ne.cost === 0 ? t('common.free') : `$${ne.cost}`}
                       </span>
                     )}
                   </button>
@@ -474,7 +476,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
         <section className="mt-5">
           <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-300 uppercase mb-2.5">
             <Disc className="w-4 h-4 text-sky-400" />
-            <span>輪框樣式與塗裝</span>
+            <span>{t('workshop.rimTitle')}</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -491,7 +493,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     active
                       ? 'bg-sky-500/15 border-sky-400 text-white'
                       : affordable
-                        ? 'bg-[#0e1624] hover:bg-slate-800 border-white/12 text-slate-200'
+                        ? 'bg-[#090f1b] hover:bg-slate-800 border-white/12 text-slate-200'
                         : 'bg-[#0b111c] border-white/8 text-slate-500'
                   }`}
                 >
@@ -504,7 +506,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                   {active ? (
                     <span className="text-xs font-bold text-sky-300 inline-flex items-center gap-1 shrink-0">
                       <Check className="w-3.5 h-3.5" />
-                      <span>已安裝</span>
+                      <span>{t('workshop.installed')}</span>
                     </span>
                   ) : (
                     <span className="text-xs font-mono-num font-bold text-emerald-400 shrink-0">
@@ -517,7 +519,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400 mr-1">輪框烤漆：</span>
+            <span className="text-xs text-slate-400 mr-1">{t('workshop.rimColor')}</span>
             {RIM_COLOR_OPTIONS.map((rc) => {
               const active = workshop.rimColorHex === rc.hex;
               const affordable = cash >= rc.cost;
@@ -531,7 +533,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     active
                       ? 'bg-amber-500/15 border-amber-400 text-amber-200'
                       : affordable
-                        ? 'bg-[#0e1624] hover:bg-slate-800 border-white/12 text-slate-200'
+                        ? 'bg-[#090f1b] hover:bg-slate-800 border-white/12 text-slate-200'
                         : 'bg-[#0b111c] border-white/8 text-slate-500'
                   }`}
                 >
@@ -551,7 +553,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
         <section className="mt-5">
           <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-300 uppercase mb-2">
             <Volume2 className="w-4 h-4 text-amber-300" />
-            <span>專屬競技喇叭聲（點擊即時試聽與改裝）</span>
+            <span>{t('workshop.hornTitle')}</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             {HORN_OPTIONS.map((h) => {
@@ -566,7 +568,7 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                     active
                       ? 'bg-amber-500/15 border-amber-400 text-white'
                       : affordable
-                        ? 'bg-[#0e1624] hover:bg-slate-800 border-white/12 text-slate-200'
+                        ? 'bg-[#090f1b] hover:bg-slate-800 border-white/12 text-slate-200'
                         : 'bg-[#0b111c] border-white/8 text-slate-500'
                   }`}
                 >
@@ -574,10 +576,10 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-mono-num text-slate-400">{h.subtitle}</span>
                     {active ? (
-                      <span className="text-[10px] font-bold text-amber-300">試聽中</span>
+                      <span className="text-[10px] font-bold text-amber-300">{t('workshop.audition')}</span>
                     ) : (
                       <span className="text-[11px] font-mono-num font-bold text-emerald-400">
-                        {h.cost === 0 ? '免費' : `$${h.cost}`}
+                        {h.cost === 0 ? t('common.free') : `$${h.cost}`}
                       </span>
                     )}
                   </div>
@@ -590,13 +592,13 @@ export const VehicleWorkshopModal: React.FC<VehicleWorkshopModalProps> = ({
         {/* Footer */}
         <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between gap-3">
           <span className="text-xs text-slate-400">
-            將車輛駛入「布袋塗裝修車廠」實體維修區或按 <strong className="text-amber-300">B</strong> 皆可開啟改裝
+            {t('workshop.footerHint')}
           </span>
           <button
             onClick={onClose}
             className="h-10 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-sm font-bold text-white cursor-pointer transition-colors"
           >
-            完成改裝駛出修車廠
+            {t('workshop.done')}
           </button>
         </div>
       </div>

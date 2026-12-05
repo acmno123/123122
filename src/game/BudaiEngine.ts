@@ -198,12 +198,18 @@ import {
   checkVehicleObbVsAabb,
   TrafficObstacleProbe,
   TrafficSpawnOccupiedVehicle,
+  CrashImpactZone,
+  RealisticCrashInput,
+  RealisticCrashResult,
   computeCrashDamageAndExplosion,
+  computeRealisticCrashDamage,
   computeExplosionBlastFactor,
   computePedestrianEnvironmentFactor,
+  computeRealisticCoastingSpeed,
   computeSirenDopplerShift,
   computeTrafficDensityMultiplier,
   computeWantedResponsePlan,
+  evaluateCounterSteerAssist,
   evaluateEngineStartupEnvelope,
   evaluateGovernorStep,
   evaluateMissionHoldTask,
@@ -217,6 +223,7 @@ import {
   generateRepeatableJob,
   getHornReactionRangeMeters,
   getVehicleHalfExtents,
+  getVehicleMassKg,
   getVehiclePhysicsProfile,
   pickChiayiHornReactionLine,
   resolveMissionTaskConfig,
@@ -315,7 +322,7 @@ class BudaiAdaptiveSSAOPass extends SSAOPass {
     height: number,
     excludedObjects: THREE.Object3D[]
   ) {
-    super(scene, camera, width, height, 16);
+    super(scene, camera, width, height, 12);
     this.excludedObjects = excludedObjects;
   }
 
@@ -1163,6 +1170,8 @@ export class BudaiEngine {
   private signalTime = 0;
   private signalIntersections: RoadIntersection[] = getAllSignalIntersections();
   private highFpsWindows = 0;
+  private aiFrameCounter = 0;
+  private lastSkyMaterialSyncStamp = -10;
   private cameraMode: CameraMode = 'chase';
   private activeTool: PlayerToolId = 'unarmed';
   private flashlightOn = false;
@@ -1521,8 +1530,9 @@ export class BudaiEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.setSize(width, height);
+    const aaaInitCfg = getAaaQualityConfig(this.aaaPreset, this.isSoftwareGl);
     const pxRatio =
-      this.platform === 'desktop' ? 1.85 : this.platform === 'tablet' ? 1.4 : 1.2;
+      this.platform === 'desktop' ? aaaInitCfg.pixelRatioCap : this.platform === 'tablet' ? 1.4 : 1.2;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, pxRatio)
     );
@@ -1909,7 +1919,7 @@ export class BudaiEngine {
     }
 
     const renderTarget = new THREE.WebGLRenderTarget(width, height, {
-      samples: cfg.preset === 'ultra' ? 4 : cfg.preset === 'high' ? 2 : 0,
+      samples: cfg.preset === 'ultra' ? 2 : 0,
       type: THREE.HalfFloatType,
     });
     const composer = new EffectComposer(this.renderer, renderTarget);
@@ -2000,12 +2010,13 @@ export class BudaiEngine {
     }> = [
       {
         kind: 'sports',
-        name: PROTAGONIST_ALTIS_VARIANT.name,
-        color: PROTAGONIST_ALTIS_VARIANT.defaultColors[0],
+        name: 'Obsidian GT 碳纖特仕版 (V8)',
+        color: 0x1e293b,
         x: -96,
         z: 12,
         yaw: Math.PI,
-        variant: PROTAGONIST_ALTIS_VARIANT,
+        gltfVariant: 'obsidian_gt',
+        customEngineProfile: 'gltf_gt_v8',
       },
       { kind: 'pickup', name: '鮮蚵海港貨卡', color: 0x0284c7, x: -84, z: 22, yaw: 0 },
       {
@@ -2020,13 +2031,12 @@ export class BudaiEngine {
       { kind: 'scooter', name: '台式白牌 125 機車', color: 0xdc2626, x: -80, z: 12, yaw: Math.PI / 2 },
       {
         kind: 'sports',
-        name: 'Obsidian GT 碳纖特仕版 (V8)',
-        color: 0x1e293b,
+        name: PROTAGONIST_ALTIS_VARIANT.name,
+        color: PROTAGONIST_ALTIS_VARIANT.defaultColors[0],
         x: -66,
         z: 24,
         yaw: Math.PI / 2,
-        gltfVariant: 'obsidian_gt',
-        customEngineProfile: 'gltf_gt_v8',
+        variant: PROTAGONIST_ALTIS_VARIANT,
       },
       {
         kind: 'sports',
@@ -2439,7 +2449,7 @@ export class BudaiEngine {
           headgear: idx % 3 === 1 ? 'ponytail' : 'swept',
           lipstick: idx % 3 === 1,
           shades: idx % 4 === 0,
-          scale: idx % 3 === 1 ? 0.94 : 1.0,
+          scale: idx % 3 === 1 ? 0.66 : 0.69,
         },
         this.contactShadowTex
       );
@@ -2507,7 +2517,7 @@ export class BudaiEngine {
           backpack: !sp.isRunning,
           backpackHex: bagPalette[sIdx % bagPalette.length],
           tieColorHex: isPe ? undefined : tiePalette[sIdx % tiePalette.length],
-          scale: sp.kind === 'elementary' ? 0.78 : 0.9,
+          scale: sp.kind === 'elementary' ? 0.56 : 0.62,
           withShadow: false,
         },
         this.contactShadowTex
@@ -2774,7 +2784,7 @@ export class BudaiEngine {
 
     const aimPitch = (this.camPitchOffset - 0.14) * -0.55;
     const muzzleX = this.playerX + Math.sin(this.playerYaw) * 0.72;
-    const muzzleY = this.playerY + 1.38;
+    const muzzleY = this.playerY + 0.96;
     const muzzleZ = this.playerZ + Math.cos(this.playerYaw) * 0.72;
     const horiz = Math.cos(aimPitch);
 
@@ -3251,7 +3261,7 @@ export class BudaiEngine {
       this.playerY + camH,
       this.playerZ - Math.cos(this.playerYaw) * camDist
     );
-    this.camLook.set(this.playerX, this.playerY + 1.4, this.playerZ);
+    this.camLook.set(this.playerX, this.playerY + 0.98, this.playerZ);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
 
@@ -3925,9 +3935,9 @@ export class BudaiEngine {
     if (!this.isSoftwareGl) {
       this.renderScale = 1;
       this.applyPixelRatio();
-      const maxCapShadow = Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
+      const maxCapShadow = Math.min(2048, this.renderer.capabilities.maxTextureSize || 2048);
       const desktopShadow =
-        aaaCfg.preset === 'ultra' ? maxCapShadow : aaaCfg.preset === 'high' ? 2048 : 1024;
+        aaaCfg.preset === 'ultra' ? maxCapShadow : aaaCfg.preset === 'high' ? 1024 : 512;
       const shadowRes =
         mode === 'desktop'
           ? desktopShadow
@@ -4124,7 +4134,7 @@ export class BudaiEngine {
 
     const aaaCfg = getAaaQualityConfig(this.aaaPreset, this.isSoftwareGl);
     const baseExposure = this.platform === 'desktop' ? aaaCfg.toneMappingExposure : 1.08;
-    this.renderer.toneMappingExposure = Number((baseExposure * f.exposureScale).toFixed(3));
+    this.renderer.toneMappingExposure = Math.round(baseExposure * f.exposureScale * 1000) / 1000;
 
     if (!(this.scene.background instanceof THREE.Color)) {
       this.scene.background = new THREE.Color();
@@ -4157,39 +4167,42 @@ export class BudaiEngine {
     this.world.waterUniforms.uShallowColor.value.copy(f.waterShallow);
     this.world.waterUniforms.uStormLevel.value = this.weather.levels.storm;
 
-    const visualAtmo = this.gtaFlags.visualAtmosphere;
-    const lampsLit = f.lampEmissive > 0.08;
-    for (const m of this.world.streetLampGlowMats) m.emissiveIntensity = lampsLit ? f.lampEmissive : 0;
-    this.world.lampConesInst.visible = lampsLit && visualAtmo;
-    this.world.lampGroundGlowMat.opacity =
-      lampsLit && visualAtmo ? Math.min(0.62, f.lampEmissive * 0.25) : 0;
-    for (const m of this.world.signEmissiveMats) {
-      m.emissiveIntensity = visualAtmo ? f.signEmissive : Math.min(0.35, f.signEmissive);
-    }
-    for (const m of this.world.facadeMaterials) {
-      m.emissiveIntensity = visualAtmo ? f.facadeEmissive : Math.min(0.25, f.facadeEmissive);
-    }
-    if (this.bloomPass) {
-      const cfg = getAaaQualityConfig(this.aaaPreset, this.isSoftwareGl);
-      const wantBloom = visualAtmo && f.bloom > 0.06;
-      this.bloomPass.enabled = wantBloom;
-      this.bloomPass.strength = wantBloom ? f.bloom * cfg.bloomStrengthScale : 0;
-    }
+    // 節流整場景材質陣列掃描（約每 0.14 秒同步一次即可平滑反映日夜與路面濕度）
+    if (Math.abs(this.engineElapsedSec - this.lastSkyMaterialSyncStamp) >= 0.14) {
+      this.lastSkyMaterialSyncStamp = this.engineElapsedSec;
+      const visualAtmo = this.gtaFlags.visualAtmosphere;
+      const lampsLit = f.lampEmissive > 0.08;
+      for (const m of this.world.streetLampGlowMats) m.emissiveIntensity = lampsLit ? f.lampEmissive : 0;
+      this.world.lampConesInst.visible = lampsLit && visualAtmo;
+      this.world.lampGroundGlowMat.opacity =
+        lampsLit && visualAtmo ? Math.min(0.62, f.lampEmissive * 0.25) : 0;
+      for (const m of this.world.signEmissiveMats) {
+        m.emissiveIntensity = visualAtmo ? f.signEmissive : Math.min(0.35, f.signEmissive);
+      }
+      for (const m of this.world.facadeMaterials) {
+        m.emissiveIntensity = visualAtmo ? f.facadeEmissive : Math.min(0.25, f.facadeEmissive);
+      }
+      if (this.bloomPass) {
+        const wantBloom = visualAtmo && f.bloom > 0.06;
+        this.bloomPass.enabled = wantBloom;
+        this.bloomPass.strength = wantBloom ? f.bloom * aaaCfg.bloomStrengthScale : 0;
+      }
 
-    // 動態更新路面反光參數：晴天乾燥消光 ↔ 多雲轉陰 ↔ 雷陣雨濕滑積水強反光
-    const roadSurface = interpolateRoadSurface(
-      visualAtmo ? this.weather.levels.wetness : 0,
-      this.isSoftwareGl,
-      visualAtmo ? this.weather.levels.cloud : 0
-    );
-    for (const rm of this.world.roadMaterials) {
-      rm.roughness = roadSurface.roughness;
-      rm.metalness = roadSurface.metalness;
-      rm.envMapIntensity = roadSurface.envMapIntensity;
-      rm.clearcoat = visualAtmo ? roadSurface.clearcoat : 0;
-      rm.clearcoatRoughness = roadSurface.clearcoatRoughness;
-      if (rm.normalMap) {
-        rm.normalScale.set(roadSurface.normalScale, roadSurface.normalScale);
+      // 動態更新路面反光參數：晴天乾燥消光 ↔ 多雲轉陰 ↔ 雷陣雨濕滑積水強反光
+      const roadSurface = interpolateRoadSurface(
+        visualAtmo ? this.weather.levels.wetness : 0,
+        this.isSoftwareGl,
+        visualAtmo ? this.weather.levels.cloud : 0
+      );
+      for (const rm of this.world.roadMaterials) {
+        rm.roughness = roadSurface.roughness;
+        rm.metalness = roadSurface.metalness;
+        rm.envMapIntensity = roadSurface.envMapIntensity;
+        rm.clearcoat = visualAtmo ? roadSurface.clearcoat : 0;
+        rm.clearcoatRoughness = roadSurface.clearcoatRoughness;
+        if (rm.normalMap) {
+          rm.normalScale.set(roadSurface.normalScale, roadSurface.normalScale);
+        }
       }
     }
   }
@@ -4202,8 +4215,7 @@ export class BudaiEngine {
 
   private applyPixelRatio(): void {
     if (this.isSoftwareGl) return;
-    const desktopCap =
-      this.aaaPreset === 'ultra' ? 2.0 : this.aaaPreset === 'high' ? 1.75 : 1.35;
+    const desktopCap = getAaaQualityConfig(this.aaaPreset, this.isSoftwareGl).pixelRatioCap;
     const cap = this.platform === 'desktop' ? desktopCap : this.platform === 'tablet' ? 1.4 : 1.2;
     const pr = Math.min(window.devicePixelRatio || 1, cap) * this.renderScale;
     this.renderer.setPixelRatio(pr);
@@ -4582,7 +4594,7 @@ export class BudaiEngine {
     const pz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
     const district = this.world.getDistrictAt(px, pz, this.playerY);
     this.cash += 350;
-    this.spawnParticles(px, this.playerY + 1.4, pz, 8, 0xfef08a, 4);
+    this.spawnParticles(px, this.playerY + 0.98, pz, 8, 0xfef08a, 4);
     this.showToast(`海岸打卡攝影「${district}」！社群按讚賞金 +$350`);
     this.pushHudSnapshot();
   }
@@ -5608,35 +5620,42 @@ export class BudaiEngine {
     this.world.waterNormalTex.offset.x = (this.world.waterNormalTex.offset.x + dt * 0.025) % 1;
     this.world.waterNormalTex.offset.y = (this.world.waterNormalTex.offset.y + dt * 0.018) % 1;
     const t = this.world.waterUniforms.uTime.value;
+    const curRefPx = this.currentVehicle ? this.currentVehicle.x : this.playerX;
+    const curRefPz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
 
     for (const b of this.world.boats) {
+      if (Math.abs(b.mesh.position.x - curRefPx) > 520 || Math.abs(b.mesh.position.z - curRefPz) > 520) {
+        continue;
+      }
       b.mesh.position.y = b.baseY + Math.sin(t * 1.5 + b.phase) * 0.14;
       b.mesh.rotation.z = Math.sin(t * 1.1 + b.phase) * 0.02;
       b.mesh.rotation.x = Math.cos(t * 1.0 + b.phase) * 0.012;
     }
 
     for (const rotor of this.world.windTurbineRotors) {
-      rotor.rotation.z -= dt * 1.15;
+      if (Math.abs(rotor.position.x - curRefPx) <= 850 && Math.abs(rotor.position.z - curRefPz) <= 850) {
+        rotor.rotation.z -= dt * 1.15;
+      }
     }
-    const curRefPx = this.currentVehicle ? this.currentVehicle.x : this.playerX;
-    const curRefPz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
     this.world.updatePaddleWheels(t, curRefPx, curRefPz);
 
     for (const pkg of this.world.collectibles) {
-      if (!pkg.collected) {
+      if (!pkg.collected && Math.abs(pkg.x - curRefPx) <= 240 && Math.abs(pkg.z - curRefPz) <= 240) {
         pkg.mesh.children[0].rotation.y += dt * 2.2;
         pkg.mesh.children[0].position.y = 1.4 + Math.sin(t * 3 + pkg.id) * 0.22;
       }
     }
     for (const sal of this.world.seaSalvageItems) {
-      if (!sal.collected) {
+      if (!sal.collected && Math.abs(sal.x - curRefPx) <= 240 && Math.abs(sal.z - curRefPz) <= 240) {
         sal.mesh.position.y = -0.95 + Math.sin(t * 2.2 + sal.id * 1.1) * 0.18;
         sal.mesh.rotation.y += dt * 0.9;
       }
     }
 
     for (const m of this.world.missionTriggers) {
-      m.ringMesh.rotation.y += dt * 1.4;
+      if (Math.abs(m.x - curRefPx) <= 280 && Math.abs(m.z - curRefPz) <= 280) {
+        m.ringMesh.rotation.y += dt * 1.4;
+      }
     }
     if (this.missionWaypointMesh.visible) {
       this.missionWaypointMesh.rotation.y += dt * 1.8;
@@ -5889,7 +5908,7 @@ export class BudaiEngine {
     // Update Attached Tactical Flashlight SpotLight
     if (this.flashlightOn && !this.currentVehicle) {
       const lx = this.playerX + Math.sin(this.playerYaw) * 0.45;
-      const ly = this.playerY + 1.35;
+      const ly = this.playerY + 0.94;
       const lz = this.playerZ + Math.cos(this.playerYaw) * 0.45;
       this.flashlight.position.set(lx, ly, lz);
       this.flashlightTarget.position.set(
@@ -6078,6 +6097,7 @@ export class BudaiEngine {
       this.currentVehicle
         ? {
             gearRpm: this.currentVehicleGearRpm,
+            currentGear: this.currentVehicleGear,
             engineStalled: this.currentVehicleStalled,
             damage: this.currentVehicle.damage ?? 0,
             engineBrakeLoad: this.currentVehicleEngineBrakeLoad,
@@ -6226,14 +6246,14 @@ export class BudaiEngine {
       const u = (p - 4.2) / 4.4;
       this.camera.position.set(
         ahhaiX - 2.6 + u * 2.2,
-        1.75 + u * 0.35,
+        1.25 + u * 0.25,
         walkZ - 4.2
       );
-      this.camera.lookAt(ahhaiX + 0.7, 1.35, walkZ + 0.4);
+      this.camera.lookAt(ahhaiX + 0.7, 0.95, walkZ + 0.4);
     } else {
       this.introShotIndex = 2;
       this.introCaptionTitle = '第一章：港灣暗流';
-      this.introCaptionSubtitle = 'Toyota Corolla Altis 60th 特仕版已經發動——準備跨過布新橋迎戰今夜第一筆單';
+      this.introCaptionSubtitle = 'Obsidian GT 碳纖特仕版 (V8) 已經發動——準備跨過布新橋迎戰今夜第一筆單';
       const u = (p - 8.6) / 3.4;
       const gt = this.vehicles[0];
       if (gt) {
@@ -6367,8 +6387,12 @@ export class BudaiEngine {
 
       const midX = (ped.x1 + ped.x2) * 0.5;
       const midZ = (ped.z1 + ped.z2) * 0.5;
-      const dist = Math.hypot(midX - refX, midZ - refZ);
-      if (this.phase === 'playing' && dist > visDist) {
+      const farPed =
+        this.phase === 'playing' &&
+        (Math.abs(midX - refX) > visDist + 14 ||
+          Math.abs(midZ - refZ) > visDist + 14 ||
+          Math.hypot(midX - refX, midZ - refZ) > visDist);
+      if (farPed) {
         if (
           ped.speechSprite ||
           ped.dodgeOffsetX ||
@@ -6682,7 +6706,7 @@ export class BudaiEngine {
       } else {
         // 靠路口停等紅燈
         let waitingAtSignal = false;
-        if (!ped.isStudent && dist < 85) {
+        if (!ped.isStudent && distToPlayer < 85) {
           for (let ii = 0; ii < this.signalIntersections.length; ii++) {
             const inter = this.signalIntersections[ii];
             const dxI = Math.abs(curX - inter.x);
@@ -6713,7 +6737,7 @@ export class BudaiEngine {
         if (
           !waitingAtSignal &&
           !ped.isStudent &&
-          dist < 135 &&
+          distToPlayer < 135 &&
           !inGeneralInteraction &&
           !pendingWaterfrontPickup &&
           (!ped.waterfrontActivity || ped.waterfrontActivity === 'none')
@@ -6747,7 +6771,7 @@ export class BudaiEngine {
           disposePedestrianPhoneProp(ped.visual);
         }
       } else if (
-        dist < 165 &&
+        distToPlayer < 165 &&
         (!ped.idleActivity || ped.idleActivity === 'none') &&
         (ped.idleTimer ?? 0) <= 0 &&
         (ped.idleCooldown ?? 0) <= 0
@@ -6798,7 +6822,7 @@ export class BudaiEngine {
             : Math.atan2(dx, dz);
       ped.visual.root.rotation.y = targetYaw;
 
-      if (dist < 175 || this.phase !== 'playing') {
+      if (distToPlayer < 175 || this.phase !== 'playing') {
         let pose: HumanPose = 'idle';
         if (activelyDodging) {
           ped.animTime += dt * 6.5;
@@ -7044,7 +7068,7 @@ export class BudaiEngine {
     v.prevThrottle = throttle;
     if ((rpmState.upshifted || rpmState.downshifted) && v.kind !== 'boat') {
       v.shiftTimer = rpmState.shiftDurationSec;
-      if (rpmState.downshifted) {
+      if (rpmState.downshifted && (this.transmissionMode === 'manual' || brake || handbrake)) {
         v.downshiftDragTimer = 0.45;
       }
       this.audio.playGearShift(
@@ -7180,7 +7204,10 @@ export class BudaiEngine {
       ? Math.min(overallTopSpeed, rpmState.gearTopSpeedMs)
       : overallTopSpeed;
     this.currentGearMaxSpeedKmh = Math.round(gearMaxSpeed * 3.8);
-    this.currentRevLimiterActive = useGearCap && rpmState.atGearSpeedCap;
+    this.currentRevLimiterActive =
+      useGearCap &&
+      (rpmState.atGearSpeedCap ||
+        (effectiveThrottle && !stalledNow && v.engineRpm >= 0.985));
 
     if (effectiveThrottle) {
       if (!useGearCap || v.speed < gearMaxSpeed) {
@@ -7207,21 +7234,19 @@ export class BudaiEngine {
         v.speed -= v.accel * 0.8 * accelMult * tireState.accelTraction * dt;
       }
     } else {
-      v.speed *= Math.exp(-(1.15 + tireState.effectiveGrip * 0.18 + tireState.rollingDrag * 0.65) * dt);
-      if (v.speed > 0.4 && v.kind !== 'boat') {
-        v.speed = Math.max(0, v.speed - rpmState.engineBrakeDecelMs2 * dt);
-      }
-      if (Math.abs(v.speed) < 0.15) v.speed = 0;
+      v.speed = computeRealisticCoastingSpeed({
+        speedMs: v.speed,
+        dt,
+        kind: v.kind,
+        engineBrakeDecelMs2: rpmState.engineBrakeDecelMs2,
+        rollingDrag: tireState.rollingDrag,
+      });
     }
 
     if (useGearCap && v.speed > gearMaxSpeed) {
       // 退檔超速或觸及該檔位極速：引擎壓縮煞車平滑把車速拉回檔位極速內
       const overspeedDecel = Math.max(rpmState.engineBrakeDecelMs2, 6.8);
       v.speed = Math.max(gearMaxSpeed, v.speed - overspeedDecel * dt);
-    }
-
-    if (!effectiveThrottle && tireState.rollingDrag > 0 && Math.abs(v.speed) > 1) {
-      v.speed *= Math.exp(-tireState.rollingDrag * 0.32 * dt);
     }
 
     if (handbrake) {
@@ -7236,11 +7261,29 @@ export class BudaiEngine {
 
     const longAccelGs = THREE.MathUtils.clamp((v.speed - prevSpeedForPitch) / Math.max(0.008, dt) / 18, -1.0, 1.0);
 
-    // 速度感應漸進式轉向曲線：低速靈活調頭、高速沉穩可控，兼顧過彎貼地手感與真實濕滑側滑反饋
+    // 速度感應漸進式轉向曲線 + 反饋轉向輔助（Counter-Steer Assist）：打滑嚴重時自動補償轉角並提升救車容錯率
     const absSpeedNow = Math.abs(v.speed);
+    const csAssist =
+      useHandling && v.kind !== 'boat'
+        ? evaluateCounterSteerAssist({
+            driftAngleRad: v.driftAngle,
+            steerInput,
+            speedMs: v.speed,
+            tireGrip: tireState.effectiveGrip,
+            handlingLevel: v.handlingLevel,
+            handbrake,
+            kind: v.kind,
+          })
+        : null;
+    const effectiveSteerInput = csAssist?.active
+      ? THREE.MathUtils.clamp(steerInput + csAssist.compensationSteer, -1.1, 1.1)
+      : steerInput;
     const highSpeedSteerDamp = v.kind === 'scooter' ? 0.52 + 0.48 * Math.exp(-absSpeedNow / 34) : 0.42 + 0.58 * Math.exp(-absSpeedNow / 42);
-    const progressiveSteer = steerInput * highSpeedSteerDamp;
-    v.steerAngle = THREE.MathUtils.damp(v.steerAngle, progressiveSteer * 0.48, 12 * steerResp, dt);
+    const progressiveSteer = effectiveSteerInput * highSpeedSteerDamp;
+    const frontWheelTarget = csAssist?.active
+      ? csAssist.targetFrontWheelAngleRad * 0.6 + effectiveSteerInput * 0.42
+      : progressiveSteer * 0.48;
+    v.steerAngle = THREE.MathUtils.damp(v.steerAngle, frontWheelTarget, 12 * steerResp, dt);
     const speedFactor = THREE.MathUtils.clamp(absSpeedNow / 8.5, 0.18, 1.0);
     const dirSign = v.speed >= -0.2 ? 1 : -1;
     const driftBoost = handbrake ? 1.54 : 1.0;
@@ -7253,6 +7296,7 @@ export class BudaiEngine {
         speedFactor *
         driftBoost *
         gripTurnScale *
+        (csAssist?.yawTurnAuthority ?? 1) *
         dirSign *
         dt;
     }
@@ -7271,7 +7315,7 @@ export class BudaiEngine {
     v.driftAngle = THREE.MathUtils.damp(
       v.driftAngle,
       THREE.MathUtils.clamp(targetDrift, -0.78, 0.78),
-      2.2 + tireState.lateralRecovery * gripMult * 6.8,
+      2.2 + tireState.lateralRecovery * gripMult * 6.8 + (csAssist?.driftRecoveryRate ?? 0),
       dt
     );
     const moveYaw = v.yaw - v.driftAngle;
@@ -7303,32 +7347,69 @@ export class BudaiEngine {
     } else {
       if (this.collidesVehicleObbWithBuildings(nextX, nextZ, moveYaw, v.kind, v.y)) {
         const impact = Math.abs(v.speed);
-        // 允許沿單軸貼牆滑行，避免輕微擦牆卡死
+        // 允許沿單軸貼牆滑行，避免輕微擦牆卡死，同時精算牆面法線垂直接觸速度
         const slideXFree = !this.collidesVehicleObbWithBuildings(nextX, v.z, moveYaw, v.kind, v.y) && !this.world.isWaterAt(nextX, v.z);
         const slideZFree = !this.collidesVehicleObbWithBuildings(v.x, nextZ, moveYaw, v.kind, v.y) && !this.world.isWaterAt(v.x, nextZ);
-        if (impact > 9) {
-          this.shakeIntensity = Math.min(1.2, impact / 24);
-          this.hitstopTimer = 0.04;
-          this.audio.playImpact(impact / 30);
-          this.spawnParticles(v.x, v.y + 0.7, v.z, 9, 0xfbbf24, 6);
-          if (impact > 21) {
-            this.damageVehicleGlass(v, 1, v.x, v.y + 1.25, v.z);
-          }
-          if (impact > 23) {
-            this.damagePlayer(Math.round((impact - 19) * 0.55), false);
-          }
-          if (useHandling && impact > 15.5) {
-            const impactFactor = v.kind === 'pickup' || v.kind === 'suv' ? 0.24 : 0.36;
-            this.applyVehicleCrashDamage(v, impact, v.x, v.y + 0.85, v.z, impactFactor);
+        const velX = Math.sin(moveYaw) * v.speed;
+        const velZ = Math.cos(moveYaw) * v.speed;
+        let wallNx = 0;
+        let wallNz = 0;
+        if (slideXFree && Math.abs(nextX - v.x) > 0.01) {
+          wallNz = nextZ > v.z ? -1 : 1;
+        } else if (slideZFree && Math.abs(nextZ - v.z) > 0.01) {
+          wallNx = nextX > v.x ? -1 : 1;
+        } else if (impact > 0.05) {
+          wallNx = -velX / impact;
+          wallNz = -velZ / impact;
+        } else {
+          wallNz = -1;
+        }
+        const closingNormal = impact > 0.05 ? Math.abs(velX * wallNx + velZ * wallNz) : 0;
+        const tangentialSpd = Math.sqrt(Math.max(0, impact * impact - closingNormal * closingNormal));
+        const normalCos = impact > 0.1 ? Math.min(1, closingNormal / impact) : 1;
+        const fwdDotWall = Math.sin(v.yaw) * -wallNx + Math.cos(v.yaw) * -wallNz;
+        const impactZone: CrashImpactZone =
+          fwdDotWall > 0.45 ? 'front' : fwdDotWall < -0.45 ? 'rear' : 'side';
+
+        if (impact > 4.2) {
+          if (useHandling) {
+            const crashRes = this.applyRealisticVehicleCrashDamage(
+              v,
+              {
+                closingSpeedNormalMs: closingNormal,
+                tangentialSpeedMs: tangentialSpd,
+                impactNormalCos: normalCos,
+                targetKind: 'wall',
+                impactZone,
+              },
+              v.x,
+              v.y + 0.85,
+              v.z
+            );
+            if (crashRes && crashRes.severity !== 'scrape') {
+              const eff = crashRes.effectiveImpulseMs;
+              this.shakeIntensity = Math.min(1.25, Math.max(this.shakeIntensity, eff / 24));
+              if (eff >= 12) this.hitstopTimer = Math.max(this.hitstopTimer, 0.036);
+              this.audio.playImpact(Math.min(1.15, eff / 28));
+              this.spawnParticles(v.x, v.y + 0.7, v.z, eff > 18 ? 10 : 6, 0xfbbf24, 5.5);
+            } else if (impact > 8.5) {
+              this.audio.playImpact(Math.min(0.45, impact / 45));
+              this.spawnParticles(v.x, v.y + 0.65, v.z, 3, 0xfde68a, 3.2);
+            }
             if (v.exploded) return 0;
+          } else if (impact > 9) {
+            this.shakeIntensity = Math.min(1.2, impact / 24);
+            this.hitstopTimer = 0.04;
+            this.audio.playImpact(impact / 30);
+            this.spawnParticles(v.x, v.y + 0.7, v.z, 9, 0xfbbf24, 6);
           }
         }
         if (slideXFree && Math.abs(nextX - v.x) > 0.01) {
           v.x = THREE.MathUtils.clamp(nextX, WORLD_BOUNDS.minX + 40, WORLD_BOUNDS.maxX - 40);
-          v.speed *= 0.72;
+          v.speed *= normalCos < 0.45 ? 0.84 : 0.68;
         } else if (slideZFree && Math.abs(nextZ - v.z) > 0.01) {
           v.z = THREE.MathUtils.clamp(nextZ, WORLD_BOUNDS.minZ + 40, WORLD_BOUNDS.maxZ - 40);
-          v.speed *= 0.72;
+          v.speed *= normalCos < 0.45 ? 0.84 : 0.68;
         } else {
           v.speed = -v.speed * 0.35;
         }
@@ -7403,9 +7484,21 @@ export class BudaiEngine {
             5.5
           );
           this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.55, impact / 34));
-          v.speed *= 0.84;
+          const propMassKg = kd.highSpeedSignalBreak ? 165 : 95;
+          const selfMassKg = getVehicleMassKg(v.kind);
+          const propSlowRatio = Math.max(0.76, 1 - (propMassKg / (selfMassKg + propMassKg)) * 0.55);
+          v.speed *= propSlowRatio;
           if (useHandling) {
-            v.damage = Math.min(1, (v.damage ?? 0) + 0.05);
+            const propCrash = computeRealisticCrashDamage({
+              currentDamage: v.damage ?? 0,
+              vehicleKind: v.kind,
+              closingSpeedNormalMs: impact,
+              impactNormalCos: 0.72,
+              targetKind: 'prop',
+              otherMassKg: propMassKg,
+              impactZone: v.speed >= 0 ? 'front' : 'rear',
+            });
+            v.damage = propCrash.nextDamage;
           }
           if (kd.extinguishedLamp) {
             this.streetLightAccum = 0.2;
@@ -7516,10 +7609,11 @@ export class BudaiEngine {
         (startupEnv.active ? startupEnv.vibrationIntensity * 0.032 : 0) +
         (!stalledNow && effectiveRpm > 0.68 ? (effectiveRpm - 0.68) * 0.02 : 0);
       const steerVib = steerVibAmp * Math.sin(this.engineElapsedSec * 58);
+      const csWheelFeedback = csAssist?.active ? csAssist.wheelVisualFeedbackRad : 0;
       if (v.kind === 'scooter') {
-        v.visual.steeringWheel.rotation.y = v.steerAngle * 0.88 + steerVib * 0.35;
+        v.visual.steeringWheel.rotation.y = v.steerAngle * 0.88 + csWheelFeedback * 0.35 + steerVib * 0.35;
       } else {
-        v.visual.steeringWheel.rotation.z = -v.steerAngle * 2.2 + steerVib;
+        v.visual.steeringWheel.rotation.z = -(v.steerAngle * 2.2 + csWheelFeedback * 0.85) + steerVib;
       }
     }
     if (v.visual.tachNeedleMesh) {
@@ -7862,6 +7956,10 @@ export class BudaiEngine {
     const activeTrafficCap = Math.max(16, Math.round(96 * densityMult));
     const playerSpeedAbs = this.currentVehicle ? Math.abs(this.currentVehicle.speed) : 0;
 
+    this.aiFrameCounter = (this.aiFrameCounter + 1) & 1023;
+    const nightCaution =
+      this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
+    const activeFrameBucket = this.aiFrameCounter & 3;
     this.closestPoliceDist = 999;
     let movingNpcCount = 0;
     let cruiserSearchIdx = 0;
@@ -8019,6 +8117,50 @@ export class BudaiEngine {
         const isHwy61 = v.aiAxis === 'z' && v.aiBaseRoute === HWY61_X;
         const cruiseSpeed = v.aiCruiseSpeed ?? (isHwy61 ? 26 : 14);
         const laneHalf = isHwy61 ? 7.0 : Math.abs(v.aiLaneCoord - v.aiBaseRoute);
+        const farOffscreenAi =
+          this.phase === 'playing' &&
+          !v.aiTurnArc &&
+          (Math.abs(v.x - px) > visDist + 48 || Math.abs(v.z - pz) > visDist + 48);
+        if (farOffscreenAi) {
+          if ((v.id & 3) !== activeFrameBucket) {
+            v.visual.root.visible = false;
+            continue;
+          }
+          const stepDt = dt * 4;
+          v.aiTurnCooldown = Math.max(0, (v.aiTurnCooldown ?? 0) - stepDt);
+          v.speed = THREE.MathUtils.damp(v.speed, cruiseSpeed, 2.2, stepDt);
+          if (v.speed > 0.05) {
+            if (v.aiAxis === 'z') {
+              v.z += v.aiDir * v.speed * stepDt;
+              if (v.z > v.aiRouteMax) {
+                v.aiDir = -1;
+                v.yaw = Math.PI;
+                v.x = v.aiBaseRoute + laneHalf;
+                v.aiLaneCoord = v.x;
+              } else if (v.z < v.aiRouteMin) {
+                v.aiDir = 1;
+                v.yaw = 0;
+                v.x = v.aiBaseRoute - laneHalf;
+                v.aiLaneCoord = v.x;
+              }
+            } else {
+              v.x += v.aiDir * v.speed * stepDt;
+              if (v.x > v.aiRouteMax) {
+                v.aiDir = -1;
+                v.yaw = -Math.PI / 2;
+                v.z = v.aiBaseRoute - laneHalf;
+                v.aiLaneCoord = v.z;
+              } else if (v.x < v.aiRouteMin) {
+                v.aiDir = 1;
+                v.yaw = Math.PI / 2;
+                v.z = v.aiBaseRoute + laneHalf;
+                v.aiLaneCoord = v.z;
+              }
+            }
+          }
+          v.visual.root.visible = false;
+          continue;
+        }
         v.aiTurnCooldown = Math.max(0, (v.aiTurnCooldown ?? 0) - dt);
 
         let signalSpeedLimit = cruiseSpeed;
@@ -8032,7 +8174,7 @@ export class BudaiEngine {
           const bx = u * u * arc.fromX + 2 * u * arc.t * arc.ctrlX + arc.t * arc.t * arc.toX;
           const bz = u * u * arc.fromZ + 2 * u * arc.t * arc.ctrlZ + arc.t * arc.t * arc.toZ;
           const dxdt = 2 * u * (arc.ctrlX - arc.fromX) + 2 * arc.t * (arc.toX - arc.ctrlX);
-          const dzdt = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * u * arc.t * (arc.toZ - arc.ctrlZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ) - 2 * u * arc.t * (arc.toZ - arc.ctrlZ);
+          const dzdt = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ) - 2 * u * arc.t * (arc.toZ - arc.ctrlZ);
           void dzdt;
           const tanZ = 2 * u * (arc.ctrlZ - arc.fromZ) + 2 * arc.t * (arc.toZ - arc.ctrlZ);
           v.x = bx;
@@ -8068,8 +8210,6 @@ export class BudaiEngine {
         }
 
         // Taiwan 48-second traffic signal compliance, night sleep mode (trunk flashing red -> branch flashing yellow), & smooth corner turning
-        const nightCaution =
-          this.timeOfDay === 'night' || isNightTrafficCautionHour(this.worldHour);
         const startSmoothTurn = (
           crossSpan: (typeof ROAD_SPANS)[number],
           interX: number,
@@ -8288,90 +8428,99 @@ export class BudaiEngine {
         }
 
         if (!turnedAtSignal) {
-          // 僅對靠近玩家可視範圍內的活躍交通車執行完整前瞻避障與車道變道掃描，維持 60FPS
+          // 近距 (110m 內) 交通車 60Hz 全向避障；中遠距交錯奇偶幀前瞻評估以最佳化電腦版 CPU 效能
+          const nearCoreAi = Math.abs(v.x - px) < 110 && Math.abs(v.z - pz) < 110;
           const nearPlayerForAi = Math.abs(v.x - px) < visDist + 40 && Math.abs(v.z - pz) < visDist + 40;
-          const obsList = this.scratchTrafficObstacles;
-          obsList.length = 0;
+          const runAiEvalThisFrame = nearCoreAi || ((v.id + this.aiFrameCounter) & 1) === 0;
 
-          if (nearPlayerForAi) {
-            if (this.currentVehicle) {
-              const cv = this.currentVehicle;
-              if (Math.abs(cv.x - v.x) < 42 && Math.abs(cv.z - v.z) < 42) {
+          if (runAiEvalThisFrame) {
+            const obsList = this.scratchTrafficObstacles;
+            obsList.length = 0;
+
+            if (nearPlayerForAi) {
+              if (this.currentVehicle) {
+                const cv = this.currentVehicle;
+                if (Math.abs(cv.x - v.x) < 42 && Math.abs(cv.z - v.z) < 42) {
+                  obsList.push({
+                    x: cv.x,
+                    z: cv.z,
+                    radius: cv.radius,
+                    speedMs: playerSpeedAbs,
+                    isStaticObstacle: playerSpeedAbs < 2.4,
+                  });
+                }
+              } else if (Math.abs(px - v.x) < 28 && Math.abs(pz - v.z) < 28) {
                 obsList.push({
-                  x: cv.x,
-                  z: cv.z,
-                  radius: cv.radius,
-                  speedMs: playerSpeedAbs,
-                  isStaticObstacle: playerSpeedAbs < 2.4,
+                  x: px,
+                  z: pz,
+                  radius: 0.75,
+                  speedMs: 0,
+                  isStaticObstacle: true,
+                  isPedestrian: true,
                 });
               }
-            } else if (Math.abs(px - v.x) < 28 && Math.abs(pz - v.z) < 28) {
-              obsList.push({
-                x: px,
-                z: pz,
-                radius: 0.75,
-                speedMs: 0,
-                isStaticObstacle: true,
-                isPedestrian: true,
-              });
+
+              for (let j = 0; j < this.vehicles.length; j++) {
+                const other = this.vehicles[j];
+                if (other === v || other.occupiedByPlayer) continue;
+                if (!other.visual.root.visible && !other.isParkedLocked && !other.exploded) continue;
+                if (Math.abs(other.x - v.x) > 42 || Math.abs(other.z - v.z) > 42) continue;
+                obsList.push({
+                  x: other.x,
+                  z: other.z,
+                  radius: other.radius,
+                  speedMs: Math.abs(other.speed),
+                  isStaticObstacle: Boolean(other.isParkedLocked || other.exploded || other.driverRemoved || other.speed < 2.2),
+                });
+              }
+
+              if (nearCoreAi) {
+                for (let pi = 0; pi < this.pedestrians.length; pi++) {
+                  const ped = this.pedestrians[pi];
+                  if (!ped.visual.root.visible) continue;
+                  const pedX = ped.visual.root.position.x;
+                  const pedZ = ped.visual.root.position.z;
+                  if (Math.abs(pedX - v.x) > 22 || Math.abs(pedZ - v.z) > 22) continue;
+                  obsList.push({
+                    x: pedX,
+                    z: pedZ,
+                    radius: 0.65,
+                    speedMs: ped.speed,
+                    isStaticObstacle: false,
+                    isPedestrian: true,
+                  });
+                }
+              }
             }
 
-            for (let j = 0; j < this.vehicles.length; j++) {
-              const other = this.vehicles[j];
-              if (other === v || other.occupiedByPlayer) continue;
-              if (!other.visual.root.visible && !other.isParkedLocked && !other.exploded) continue;
-              if (Math.abs(other.x - v.x) > 42 || Math.abs(other.z - v.z) > 42) continue;
-              obsList.push({
-                x: other.x,
-                z: other.z,
-                radius: other.radius,
-                speedMs: Math.abs(other.speed),
-                isStaticObstacle: Boolean(other.isParkedLocked || other.exploded || other.driverRemoved || other.speed < 2.2),
-              });
-            }
+            const aiRes = evaluateTrafficVehicleAi({
+              x: v.x,
+              z: v.z,
+              speed: v.speed,
+              cruiseSpeed,
+              radius: v.radius,
+              aiAxis: v.aiAxis,
+              aiDir: v.aiDir,
+              aiBaseRoute: v.aiBaseRoute,
+              aiLaneCoord: v.aiLaneCoord,
+              currentLaneOffset: v.aiLaneOffset ?? 0,
+              lanes: v.aiLanes ?? (isHwy61 ? 4 : 2),
+              isScooter: v.kind === 'scooter',
+              signalSpeedLimit,
+              obstacles: obsList,
+              dt: nearCoreAi ? dt : dt * 2,
+            });
 
-            for (let pi = 0; pi < this.pedestrians.length; pi++) {
-              const ped = this.pedestrians[pi];
-              if (!ped.visual.root.visible) continue;
-              const pedX = ped.visual.root.position.x;
-              const pedZ = ped.visual.root.position.z;
-              if (Math.abs(pedX - v.x) > 22 || Math.abs(pedZ - v.z) > 22) continue;
-              obsList.push({
-                x: pedX,
-                z: pedZ,
-                radius: 0.65,
-                speedMs: ped.speed,
-                isStaticObstacle: false,
-                isPedestrian: true,
-              });
-            }
+            v.speed = aiRes.nextSpeed;
+            v.aiLaneOffset = aiRes.nextLaneOffset;
+            v.steerAngle = aiRes.steerAngle;
+            v.aiBraking = aiRes.braking;
+
+            const baseYaw = v.aiAxis === 'z' ? (v.aiDir > 0 ? 0 : Math.PI) : v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+            v.yaw = baseYaw + aiRes.yawDelta;
+          } else {
+            v.speed = Math.min(v.speed, signalSpeedLimit);
           }
-
-          const aiRes = evaluateTrafficVehicleAi({
-            x: v.x,
-            z: v.z,
-            speed: v.speed,
-            cruiseSpeed,
-            radius: v.radius,
-            aiAxis: v.aiAxis,
-            aiDir: v.aiDir,
-            aiBaseRoute: v.aiBaseRoute,
-            aiLaneCoord: v.aiLaneCoord,
-            currentLaneOffset: v.aiLaneOffset ?? 0,
-            lanes: v.aiLanes ?? (isHwy61 ? 4 : 2),
-            isScooter: v.kind === 'scooter',
-            signalSpeedLimit,
-            obstacles: obsList,
-            dt,
-          });
-
-          v.speed = aiRes.nextSpeed;
-          v.aiLaneOffset = aiRes.nextLaneOffset;
-          v.steerAngle = aiRes.steerAngle;
-          v.aiBraking = aiRes.braking;
-
-          const baseYaw = v.aiAxis === 'z' ? (v.aiDir > 0 ? 0 : Math.PI) : v.aiDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-          v.yaw = baseYaw + aiRes.yawDelta;
 
           if (v.speed > 0.05) {
             if (v.aiAxis === 'z') {
@@ -8523,7 +8672,12 @@ export class BudaiEngine {
         });
       }
 
-      if (this.currentVehicle && Math.abs(this.currentVehicle.y - v.y) < 3.2) {
+      if (
+        this.currentVehicle &&
+        Math.abs(this.currentVehicle.y - v.y) < 3.2 &&
+        Math.abs(this.currentVehicle.x - v.x) < 10 &&
+        Math.abs(this.currentVehicle.z - v.z) < 10
+      ) {
         const cv = this.currentVehicle;
         const cvExt = getVehicleHalfExtents(cv.kind);
         const vExt = getVehicleHalfExtents(v.kind);
@@ -8541,54 +8695,89 @@ export class BudaiEngine {
           this.scratchObbHit
         );
         if (obbHit.hit && obbHit.overlap > 0.002) {
-          cv.x += obbHit.nx * obbHit.overlap * 0.62;
-          cv.z += obbHit.nz * obbHit.overlap * 0.62;
-          v.x -= obbHit.nx * obbHit.overlap * 0.38;
-          v.z -= obbHit.nz * obbHit.overlap * 0.38;
+          const cvMassKg = getVehicleMassKg(cv.kind);
+          const vMassKg = getVehicleMassKg(v.kind);
+          const totalMass = cvMassKg + vMassKg;
+          const cvPushShare = vMassKg / totalMass;
+          cv.x += obbHit.nx * obbHit.overlap * Math.max(0.25, cvPushShare);
+          cv.z += obbHit.nz * obbHit.overlap * Math.max(0.25, cvPushShare);
+          v.x -= obbHit.nx * obbHit.overlap * Math.max(0.25, 1 - cvPushShare);
+          v.z -= obbHit.nz * obbHit.overlap * Math.max(0.25, 1 - cvPushShare);
 
-          const relSpeed = Math.abs(cv.speed - v.speed * (Math.sin(cv.yaw) * Math.sin(v.yaw) + Math.cos(cv.yaw) * Math.cos(v.yaw)));
-          if (relSpeed > 7.5) {
-            this.audio.playImpact(Math.min(1.2, relSpeed / 28));
-            this.shakeIntensity = Math.min(1.05, relSpeed / 28);
-            this.hitstopTimer = 0.032;
+          // 以完整 2D 相對速度投影至 OBB 接觸法線，結合兩車真實質量比與撞擊部位計算物理損壞
+          const cvVx = Math.sin(cv.yaw) * cv.speed;
+          const cvVz = Math.cos(cv.yaw) * cv.speed;
+          const vVx = Math.sin(v.yaw) * v.speed;
+          const vVz = Math.cos(v.yaw) * v.speed;
+          const relVx = cvVx - vVx;
+          const relVz = cvVz - vVz;
+          const relMag = Math.hypot(relVx, relVz);
+          const relNormal = Math.abs(relVx * obbHit.nx + relVz * obbHit.nz);
+          const relTangential = Math.sqrt(Math.max(0, relMag * relMag - relNormal * relNormal));
+          const normalCos = relMag > 0.1 ? Math.min(1, relNormal / relMag) : 1;
+
+          if (relNormal > 3.5 || relMag > 6.5) {
             const contactX = (cv.x + v.x) * 0.5;
             const contactZ = (cv.z + v.z) * 0.5;
-            this.spawnParticles(contactX, v.y + 0.8, contactZ, 8, 0xfbbf24, 5.5);
-            if (relSpeed > 22) {
-              this.damagePlayer(Math.round((relSpeed - 18) * 0.45), false);
-            }
-            if (relSpeed > 25) {
-              this.damageVehicleGlass(
-                cv,
-                1,
-                cv.x,
-                cv.y + 1.25,
-                cv.z
-              );
-            }
-            // 撞車不觸發警方通緝，僅在真正車體碰撞且相對速度較高時累積結構損壞
-            if (this.gtaFlags.vehicleHandling && relSpeed > 15.5) {
-              this.applyVehicleCrashDamage(
+            // obbHit.nx/nz 指向分離 cv 的方向（從 v 指向 cv）；車頭向量與 -n 對齊代表 cv 車頭撞擊
+            const cvFwdDot = -(Math.sin(cv.yaw) * obbHit.nx + Math.cos(cv.yaw) * obbHit.nz);
+            const vFwdDot = Math.sin(v.yaw) * obbHit.nx + Math.cos(v.yaw) * obbHit.nz;
+            const cvZone: CrashImpactZone = cvFwdDot > 0.45 ? 'front' : cvFwdDot < -0.45 ? 'rear' : 'side';
+            const vZone: CrashImpactZone = vFwdDot > 0.45 ? 'front' : vFwdDot < -0.45 ? 'rear' : 'side';
+
+            if (this.gtaFlags.vehicleHandling) {
+              this.applyRealisticVehicleCrashDamage(
                 v,
-                relSpeed * 0.88,
+                {
+                  closingSpeedNormalMs: relNormal,
+                  tangentialSpeedMs: relTangential,
+                  impactNormalCos: normalCos,
+                  targetKind: 'vehicle',
+                  otherMassKg: cvMassKg,
+                  impactZone: vZone,
+                },
                 contactX,
                 v.y + 0.8,
-                contactZ,
-                0.34
+                contactZ
               );
+              let cvRes: RealisticCrashResult | null = null;
               if (!cv.exploded) {
-                this.applyVehicleCrashDamage(
+                cvRes = this.applyRealisticVehicleCrashDamage(
                   cv,
-                  relSpeed * 0.92,
+                  {
+                    closingSpeedNormalMs: relNormal,
+                    tangentialSpeedMs: relTangential,
+                    impactNormalCos: normalCos,
+                    targetKind: 'vehicle',
+                    otherMassKg: vMassKg,
+                    impactZone: cvZone,
+                  },
                   contactX,
                   cv.y + 0.85,
-                  contactZ,
-                  0.32
+                  contactZ
                 );
               }
+              if (cvRes && cvRes.severity !== 'scrape') {
+                this.audio.playImpact(Math.min(1.2, cvRes.effectiveImpulseMs / 28));
+                this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(1.05, cvRes.effectiveImpulseMs / 28));
+                if (cvRes.effectiveImpulseMs >= 11) {
+                  this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+                }
+                this.spawnParticles(contactX, v.y + 0.8, contactZ, 7, 0xfbbf24, 5.2);
+              } else if (relNormal > 6.5) {
+                this.audio.playImpact(Math.min(0.45, relNormal / 40));
+                this.spawnParticles(contactX, v.y + 0.7, contactZ, 3, 0xfde68a, 3.0);
+              }
+            } else if (relNormal > 7.5) {
+              this.audio.playImpact(Math.min(1.1, relNormal / 28));
+              this.shakeIntensity = Math.min(1.05, relNormal / 28);
+              this.hitstopTimer = 0.032;
+              this.spawnParticles(contactX, v.y + 0.8, contactZ, 8, 0xfbbf24, 5.5);
             }
+
             if (!cv.exploded) {
-              cv.speed *= 0.65;
+              const momentumSlow = 1 - Math.min(0.55, (vMassKg / totalMass) * (0.38 + 0.48 * normalCos));
+              cv.speed *= momentumSlow;
             }
           }
         }
@@ -9886,6 +10075,64 @@ export class BudaiEngine {
     }
   }
 
+  private applyRealisticVehicleCrashDamage(
+    v: VehicleEntity,
+    crashInput: Omit<RealisticCrashInput, 'currentDamage' | 'vehicleKind'>,
+    hx: number,
+    hy: number,
+    hz: number
+  ): RealisticCrashResult | null {
+    if (v.exploded || v.kind === 'boat') return null;
+    const prevDmg = v.damage ?? 0;
+    const res = computeRealisticCrashDamage({
+      ...crashInput,
+      currentDamage: prevDmg,
+      vehicleKind: v.kind,
+    });
+    v.damage = res.nextDamage;
+
+    if (res.damageDelta > 0) {
+      v.visual.bodyPivot.position.y = -v.damage * 0.085;
+      v.visual.bodyPivot.scale.set(
+        1 + v.damage * 0.016,
+        1 - v.damage * 0.052,
+        1 - v.damage * 0.065
+      );
+      if (v.damage > 0.35) {
+        _colorA.setHex(v.colorHex);
+        _colorA.lerp(_charredColor, Math.min(0.85, (v.damage - 0.35) * 1.15));
+        v.visual.paintMat.color.copy(_colorA);
+      }
+    }
+
+    if (res.glassDamageDelta > 0 && v.glassHp > 0) {
+      this.damageVehicleGlass(v, res.glassDamageDelta >= 0.65 ? 2 : 1, hx, hy + 0.35, hz);
+    }
+
+    if (res.explodedNow) {
+      this.explodeVehicle(v);
+      return res;
+    }
+
+    if (res.driverHealthLoss > 0 && v.occupiedByPlayer) {
+      this.damagePlayer(res.driverHealthLoss, false);
+    }
+
+    if (res.shouldStallEngine && v.occupiedByPlayer) {
+      v.stallTimer = Math.max(v.stallTimer ?? 0, res.stallDurationSec);
+      this.audio.playEngineStall();
+      this.showToast('撞擊衝擊過大：引擎熄火！稍候重新點火發動');
+      this.spawnParticles(hx, hy, hz, 6, 0x334155, 2.8);
+    }
+
+    if (prevDmg <= 0.74 && v.damage > 0.74 && v.occupiedByPlayer) {
+      this.showToast('警告：引擎室起火瀕臨爆炸！請立即跳車 (F) 或進修車廠搶修！');
+      this.spawnParticles(hx, hy, hz, 8, 0xf97316, 4.8);
+    }
+
+    return res;
+  }
+
   private explodeVehicle(v: VehicleEntity): void {
     if (v.exploded) return;
     v.exploded = true;
@@ -10121,7 +10368,7 @@ export class BudaiEngine {
         pantsHex: '#0f172a',
         headgear: 'police_cap',
         shades: this.officerIdSeq % 2 === 0,
-        scale: 1.0,
+        scale: 0.70,
       },
       this.contactShadowTex
     );
@@ -10377,7 +10624,7 @@ export class BudaiEngine {
           }
         } else {
           const dFoot = Math.hypot(b.x - this.playerX, b.z - this.playerZ);
-          if (dFoot < 0.72 && Math.abs(b.y - (this.playerY + 1.0)) < 1.05) {
+          if (dFoot < 0.72 && Math.abs(b.y - (this.playerY + 0.72)) < 0.76) {
             remove = true;
             this.damagePlayer(b.damage, true);
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
@@ -10711,7 +10958,7 @@ export class BudaiEngine {
       const sinF = Math.sin(this.freeCamYaw);
       _vec3B.set(
         targetX + headSwayX * cosF,
-        targetY + 1.62 + headBobY,
+        targetY + 1.14 + headBobY,
         targetZ - headSwayX * sinF
       );
       const pitchRad = THREE.MathUtils.clamp((0.14 - this.camPitchOffset) * 1.48, -0.82, 0.88);
@@ -10899,7 +11146,7 @@ export class BudaiEngine {
     speedKmh: number
   ): void {
     this.shadowLodAccum += dt;
-    if (this.shadowLodAccum < 0.12) return;
+    if (this.shadowLodAccum < 0.16) return;
     this.shadowLodAccum = 0;
 
     const camX = this.camera.position.x;
@@ -10992,18 +11239,19 @@ export class BudaiEngine {
     );
 
     if (this.ssaoPass) {
-      this.ssaoPass.enabled = nextSsao.tier !== 'off';
+      const highSpeedBypass = speedKmh > 72;
+      this.ssaoPass.enabled = !highSpeedBypass && nextSsao.tier !== 'off';
       this.ssaoPass.kernelRadius = nextSsao.kernelRadius;
       this.ssaoPass.minDistance = nextSsao.minDistance;
       this.ssaoPass.maxDistance = nextSsao.maxDistance;
-      if (nextSsao.tier !== 'off' && nextSsao.tier !== this.currentSsaoTier) {
+      if (!highSpeedBypass && nextSsao.tier !== 'off' && nextSsao.tier !== this.currentSsaoTier) {
         this.ssaoPass.ssaoScale = nextSsao.resolutionScale;
         const w = this.container.clientWidth || window.innerWidth;
         const h = this.container.clientHeight || window.innerHeight;
         const pr = this.renderer.getPixelRatio();
         this.ssaoPass.setSize(w * pr, h * pr);
       }
-      this.currentSsaoTier = nextSsao.tier;
+      this.currentSsaoTier = highSpeedBypass ? 'off' : nextSsao.tier;
     } else {
       this.currentSsaoTier = 'off';
     }

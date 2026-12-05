@@ -6,21 +6,41 @@ import {
   LATEST_UPDATE_LOG_VERSION,
   UPDATE_LOG_METRICS,
 } from '../game/changelogData';
+import { AppLanguage } from '../i18n/translations';
+import { useI18n } from '../i18n/I18nContext';
 
 interface ChangelogModalProps {
   onClose: () => void;
 }
 
-const FILTER_OPTIONS: Array<{ id: ChangelogCategory; label: string }> = [
-  { id: 'all', label: '全部版本' },
-  { id: 'world', label: '1:1 嘉義縣版圖' },
-  { id: 'engine', label: '物理與引擎' },
-  { id: 'ai', label: '車流與行為 AI' },
-  { id: 'dashboard', label: '儀表與介面' },
-];
+const FILTER_OPTIONS_BY_LANG: Record<AppLanguage, Array<{ id: ChangelogCategory; label: string }>> = {
+  'zh-TW': [
+    { id: 'all', label: '全部版本' },
+    { id: 'world', label: '1:1 嘉義縣版圖' },
+    { id: 'engine', label: '物理與引擎' },
+    { id: 'ai', label: '車流與行為 AI' },
+    { id: 'dashboard', label: '儀表與介面' },
+  ],
+  en: [
+    { id: 'all', label: 'All Releases' },
+    { id: 'world', label: '1:1 Chiayi World' },
+    { id: 'engine', label: 'Physics & Audio' },
+    { id: 'ai', label: 'Traffic & AI' },
+    { id: 'dashboard', label: 'HUD & Gauge' },
+  ],
+  ja: [
+    { id: 'all', label: '全バージョン' },
+    { id: 'world', label: '1:1 嘉義県マップ' },
+    { id: 'engine', label: '物理＆エンジン' },
+    { id: 'ai', label: '交通＆AI' },
+    { id: 'dashboard', label: '計器＆UI' },
+  ],
+};
 
 export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
+  const { lang, t } = useI18n();
   const [filter, setFilter] = useState<ChangelogCategory>('all');
+  const filterOptions = FILTER_OPTIONS_BY_LANG[lang];
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -61,14 +81,14 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
                     id="changelog-modal-title"
                     className="text-lg font-black text-white font-display tracking-wide truncate"
                   >
-                    布袋風雲 × 嘉義縣 · 更新日誌
+                    {t('changelog.title')}
                   </h2>
                   <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black font-mono-num shrink-0">
                     {LATEST_UPDATE_LOG_VERSION}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 truncate mt-0.5">
-                  最新版本：{CHANGELOG_ENTRIES[0].version}
+                  {t('changelog.latest')} {CHANGELOG_ENTRIES[0].version}
                 </p>
               </div>
             </div>
@@ -76,8 +96,8 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
             <button
               type="button"
               onClick={onClose}
-              aria-label="關閉更新日誌"
-              className="h-9 w-9 rounded-lg bg-[#080c14] hover:bg-slate-800 border border-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+              aria-label={t('updateLog.close')}
+              className="h-9 w-9 rounded-lg bg-[#070b13] hover:bg-slate-800 border border-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -97,7 +117,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ onClose }) => {
         </div>
 
         <div className="px-6 py-2.5 border-b border-white/10 flex items-center gap-1.5 flex-wrap bg-[#070b13]">
-          {FILTER_OPTIONS.map((opt) => (
+          {filterOptions.map((opt) => (
             <button
               key={opt.id}
               type="button"

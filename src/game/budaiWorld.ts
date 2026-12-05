@@ -3378,9 +3378,9 @@ export function buildBudaiWorld(
       z: -135,
       w: 16,
       d: 14,
-      wallH: 4.8,
+      wallH: 3.6,
       doorSide: 'south',
-      doorWidth: 4.2,
+      doorWidth: 3.4,
       wallColor: 0xe0f2fe,
       floorType: 'tile',
       roofStyle: 'arch',
@@ -3420,11 +3420,11 @@ export function buildBudaiWorld(
       z: -7,
       w: 28,
       d: 24,
-      wallH: 6.0,
+      wallH: 4.8,
       doorSide: 'south',
       backDoorSide: 'west',
-      doorWidth: 5.4,
-      doorHeight: 4.2,
+      doorWidth: 4.8,
+      doorHeight: 3.4,
       wallColor: 0xdbe2ea,
       floorType: 'tile',
       roofStyle: 'arch',
@@ -3465,10 +3465,10 @@ export function buildBudaiWorld(
       z: 420,
       w: 28,
       d: 18,
-      wallH: 5.8,
+      wallH: 4.6,
       doorSide: 'north',
-      doorWidth: 4.8,
-      doorHeight: 3.8,
+      doorWidth: 4.2,
+      doorHeight: 3.2,
       wallColor: 0xdbeafe,
       floorType: 'tile',
       roofStyle: 'arch',
@@ -3671,18 +3671,18 @@ export function buildBudaiWorld(
     const gate = new THREE.Group();
     gate.position.set(tx, 0, tz + 14.5);
     [-4.8, 4.8].forEach((gx) => {
-      const col = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.34, 5.4, 10)), redPillarMat);
-      col.position.set(gx, 2.7, 0);
+      const col = new THREE.Mesh(track(new THREE.CylinderGeometry(0.26, 0.32, 4.4, 10)), redPillarMat);
+      col.position.set(gx, 2.2, 0);
       const lionPlinth = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 1.1, 0.95)), stoneMat);
       lionPlinth.position.set(gx * 0.76, 0.55, 1.2);
       const lionHead = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.45, 0)), stoneMat);
       lionHead.position.set(gx * 0.76, 1.4, 1.2);
       gate.add(col, lionPlinth, lionHead);
     });
-    const lintel = new THREE.Mesh(track(new THREE.BoxGeometry(11.6, 0.8, 0.7)), redPillarMat);
-    lintel.position.set(0, 5.3, 0);
-    const gateRoof = new THREE.Mesh(track(new THREE.BoxGeometry(12.6, 0.65, 1.6)), goldTileMat);
-    gateRoof.position.set(0, 6.0, 0);
+    const lintel = new THREE.Mesh(track(new THREE.BoxGeometry(11.6, 0.75, 0.7)), redPillarMat);
+    lintel.position.set(0, 4.3, 0);
+    const gateRoof = new THREE.Mesh(track(new THREE.BoxGeometry(12.6, 0.6, 1.6)), goldTileMat);
+    gateRoof.position.set(0, 4.95, 0);
     gate.add(lintel, gateRoof);
     scene.add(gate);
 
@@ -3703,10 +3703,10 @@ export function buildBudaiWorld(
       z: -195,
       w: 18,
       d: 16,
-      wallH: 5.8,
+      wallH: 4.8,
       doorSide: 'east',
-      doorWidth: 4.4,
-      doorHeight: 3.8,
+      doorWidth: 3.8,
+      doorHeight: 3.1,
       wallColor: 0x991b1b,
       floorType: 'terrazzo',
       roofStyle: 'temple',
@@ -3727,10 +3727,10 @@ export function buildBudaiWorld(
       z: -4055,
       w: 18,
       d: 16,
-      wallH: 5.6,
+      wallH: 4.6,
       doorSide: 'south',
-      doorWidth: 4.4,
-      doorHeight: 3.8,
+      doorWidth: 3.8,
+      doorHeight: 3.1,
       wallColor: 0x991b1b,
       floorType: 'terrazzo',
       roofStyle: 'temple',
@@ -3752,10 +3752,10 @@ export function buildBudaiWorld(
       z: -14,
       w: 22,
       d: 18,
-      wallH: 5.2,
+      wallH: 3.6,
       doorSide: 'south',
-      doorWidth: 4.0,
-      doorHeight: 3.6,
+      doorWidth: 3.4,
+      doorHeight: 2.5,
       wallColor: 0xd1d5db,
       floorType: 'tile',
       roofStyle: 'flat_shophouse',
@@ -3844,9 +3844,9 @@ export function buildBudaiWorld(
         z: hallZ,
         w: hallW,
         d: hallD,
-        wallH: 4.8,
+        wallH: 3.5,
         doorSide: 'south',
-        doorWidth: 4.2,
+        doorWidth: 3.4,
         wallColor: sc.wallColor,
         floorType: 'terrazzo',
         roofStyle: sc.kind === 'junior_high' ? 'flat_shophouse' : 'gable',
@@ -4053,10 +4053,10 @@ export function buildBudaiWorld(
       z: 120,
       w: 20,
       d: 18,
-      wallH: 5.6,
+      wallH: 4.4,
       doorSide: 'east',
-      doorWidth: 7.4,
-      doorHeight: 4.4,
+      doorWidth: 6.4,
+      doorHeight: 3.4,
       wallColor: 0x334155,
       floorType: 'concrete',
       roofStyle: 'hangar',
@@ -4083,9 +4083,9 @@ export function buildBudaiWorld(
       z: 118,
       w: 18,
       d: 14,
-      wallH: 4.8,
+      wallH: 3.4,
       doorSide: 'east',
-      doorWidth: 3.8,
+      doorWidth: 2.8,
       wallColor: 0x1e293b,
       floorType: 'concrete',
       roofStyle: 'flat_shophouse',
@@ -4164,9 +4164,9 @@ export function buildBudaiWorld(
       z: 42,
       w: 16,
       d: 14,
-      wallH: 4.8,
+      wallH: 3.3,
       doorSide: 'east',
-      doorWidth: 3.6,
+      doorWidth: 2.8,
       wallColor: 0xf8fafc,
       floorType: 'tile',
       roofStyle: 'flat_shophouse',
@@ -4186,9 +4186,9 @@ export function buildBudaiWorld(
       z: -10,
       w: 16,
       d: 12,
-      wallH: 4.8,
+      wallH: 3.3,
       doorSide: 'south',
-      doorWidth: 3.6,
+      doorWidth: 2.8,
       wallColor: 0xfef3c7,
       floorType: 'terrazzo',
       roofStyle: 'flat_shophouse',
@@ -4237,9 +4237,9 @@ export function buildBudaiWorld(
         z: sh.z,
         w: sh.w,
         d: sh.d,
-        wallH: 4.8,
+        wallH: 3.4,
         doorSide: sh.doorSide,
-        doorWidth: 3.6,
+        doorWidth: 2.8,
         wallColor: 0xe2e8f0,
         floorType: 'tile',
         roofStyle: 'flat_shophouse',
@@ -4351,9 +4351,9 @@ export function buildBudaiWorld(
         z: c.z,
         w: 14,
         d: 12,
-        wallH: 4.4,
+        wallH: 3.2,
         doorSide: c.door,
-        doorWidth: 3.4,
+        doorWidth: 2.6,
         wallColor: 0xfef3c7,
         floorType: 'wood',
         roofStyle: c.id === 'haomeili_temple' ? 'temple' : 'gable',
@@ -4899,6 +4899,8 @@ export function buildBudaiWorld(
       });
       [stdWallInst, stdCanopyInst, stdAcInst, stdRoofInst, stdParapetInst, stdTankInst].forEach((inst) => {
         if (!inst) return;
+        inst.updateMatrix();
+        inst.matrixAutoUpdate = false;
         inst.instanceMatrix.needsUpdate = true;
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         inst.computeBoundingSphere();
@@ -4943,6 +4945,8 @@ export function buildBudaiWorld(
         aptTankInst.setMatrixAt(i * 2 + 1, dummy.matrix);
       });
       [aptWallInst, aptParapetInst, aptStairInst, aptTankInst].forEach((inst) => {
+        inst.updateMatrix();
+        inst.matrixAutoUpdate = false;
         inst.instanceMatrix.needsUpdate = true;
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         inst.computeBoundingSphere();
@@ -5016,6 +5020,8 @@ export function buildBudaiWorld(
         });
       });
       [syCourtInst, syHallInst, syWingInst, syHallRoofInst, syWingRoofInst].forEach((inst) => {
+        inst.updateMatrix();
+        inst.matrixAutoUpdate = false;
         inst.instanceMatrix.needsUpdate = true;
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         inst.computeBoundingSphere();
@@ -5075,9 +5081,9 @@ export function buildBudaiWorld(
       z: -685,
       w: 18,
       d: 13,
-      wallH: 4.6,
+      wallH: 3.4,
       doorSide: 'north',
-      doorWidth: 3.6,
+      doorWidth: 2.8,
       wallColor: 0x8c6239,
       floorType: 'wood',
       roofStyle: 'gable',
@@ -5117,10 +5123,10 @@ export function buildBudaiWorld(
       z: 10105,
       w: 22,
       d: 18,
-      wallH: 6.2,
+      wallH: 5.0,
       doorSide: 'south',
-      doorWidth: 4.8,
-      doorHeight: 4.0,
+      doorWidth: 4.0,
+      doorHeight: 3.2,
       wallColor: 0x991b1b,
       floorType: 'terrazzo',
       roofStyle: 'temple',
@@ -5141,9 +5147,9 @@ export function buildBudaiWorld(
       z: 11885,
       w: 20,
       d: 14,
-      wallH: 5.0,
+      wallH: 3.6,
       doorSide: 'south',
-      doorWidth: 4.0,
+      doorWidth: 3.4,
       wallColor: 0xf8fafc,
       floorType: 'tile',
       roofStyle: 'gable',
@@ -5330,6 +5336,10 @@ export function buildBudaiWorld(
     const arm2 = new THREE.Mesh(track(new THREE.BoxGeometry(9, 0.6, 0.6)), pylonMat);
     arm2.position.y = 33;
     tower.add(mast, arm1, arm2);
+    tower.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
     scene.add(tower);
     colliders.push({ minX: tx - 2.6, maxX: tx + 2.6, minZ: tz - 2.6, maxZ: tz + 2.6, maxY: 34 });
   });
@@ -7106,6 +7116,24 @@ export function buildBudaiWorld(
     }
   };
 
+  // 64m 空間雜湊表：將街邊路燈／號誌／電線桿撞擊檢測從全圖 O(N) 線性掃描優化為 O(1) 查詢
+  const KNOCK_CELL_M = 64;
+  const knockTargetGrid = new Map<string, number[]>();
+  let maxKnockHitRadius = 1.6;
+  for (let i = 0; i < knockTargets.length; i++) {
+    const kt = knockTargets[i];
+    if (kt.hitRadius > maxKnockHitRadius) maxKnockHitRadius = kt.hitRadius;
+    const gx = Math.floor(kt.x / KNOCK_CELL_M);
+    const gz = Math.floor(kt.z / KNOCK_CELL_M);
+    const key = `${gx}_${gz}`;
+    let bucket = knockTargetGrid.get(key);
+    if (!bucket) {
+      bucket = [];
+      knockTargetGrid.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+
   const checkVehicleKnockdown = (
     vx: number,
     vy: number,
@@ -7121,19 +7149,29 @@ export function buildBudaiWorld(
     const speedKmh = vLen * 3.8;
     const vnx = vLen > 0.01 ? velX / vLen : 0;
     const vnz = vLen > 0.01 ? velZ / vLen : 0;
+    const queryReach = radius + maxKnockHitRadius;
+    const gx0 = Math.floor((vx - queryReach) / KNOCK_CELL_M);
+    const gx1 = Math.floor((vx + queryReach) / KNOCK_CELL_M);
+    const gz0 = Math.floor((vz - queryReach) / KNOCK_CELL_M);
+    const gz1 = Math.floor((vz + queryReach) / KNOCK_CELL_M);
 
-    for (let i = 0; i < knockTargets.length; i++) {
-      const kt = knockTargets[i];
-      if (kt.state !== 'upright') continue;
-      if (kt.groupObj && kt.groupObj.userData.isKnocked) continue;
-      const hitReach = radius + kt.hitRadius;
-      const dx = kt.x - vx;
-      if (dx > hitReach || dx < -hitReach) continue;
-      const dz = kt.z - vz;
-      if (dz > hitReach || dz < -hitReach) continue;
-      if (Math.abs(vy - kt.y) > 2.35) continue;
-      const distSq = dx * dx + dz * dz;
-      if (distSq > hitReach * hitReach) continue;
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const bucket = knockTargetGrid.get(`${gx}_${gz}`);
+        if (!bucket) continue;
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const i = bucket[bi];
+          const kt = knockTargets[i];
+          if (kt.state !== 'upright') continue;
+          if (kt.groupObj && kt.groupObj.userData.isKnocked) continue;
+          const hitReach = radius + kt.hitRadius;
+          const dx = kt.x - vx;
+          if (dx > hitReach || dx < -hitReach) continue;
+          const dz = kt.z - vz;
+          if (dz > hitReach || dz < -hitReach) continue;
+          if (Math.abs(vy - kt.y) > 2.35) continue;
+          const distSq = dx * dx + dz * dz;
+          if (distSq > hitReach * hitReach) continue;
 
       const dist = Math.sqrt(distSq);
       const ax = dist > 0.01 ? dx / dist : 0;
@@ -7199,8 +7237,10 @@ export function buildBudaiWorld(
       if (kt.sigMastIdx !== undefined) {
         knockActions.extinguishSigMast(kt.sigMastIdx);
       }
-      if (kt.pedPostIdx !== undefined) {
-        knockActions.extinguishPedPost(kt.pedPostIdx);
+          if (kt.pedPostIdx !== undefined) {
+            knockActions.extinguishPedPost(kt.pedPostIdx);
+          }
+        }
       }
     }
     return { hits, extinguishedLamp, highSpeedSignalBreak };
@@ -7665,7 +7705,7 @@ export function buildBudaiWorld(
     });
   }
 
-  // Sparse Chiayi County Rural Homesteads (稀疏台灣鄉下透天厝 + 前院 + 雙開鐵門)
+  // Sparse Chiayi County Rural Homesteads (稀疏台灣鄉下透天厝 + 前院 + 雙開鐵門 — 靜態批次合批優化)
   if (CHIAYI_RURAL_HOMESTEADS.length > 0) {
     const cYardFloorMat = track(
       new THREE.MeshStandardMaterial({ color: 0xcbd5e1, normalMap: paverNormalTex, normalScale: new THREE.Vector2(0.42, 0.42), roughness: 0.88 })
@@ -7673,8 +7713,10 @@ export function buildBudaiWorld(
     const cLowWallMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82 }));
     const cIronGateMat = track(new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.35 }));
     const cCapMat = track(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72 }));
+    const ruralTankGeo = track(new THREE.CylinderGeometry(0.54, 0.54, 1.5, 10));
+    const ruralTankInst = track(new THREE.InstancedMesh(ruralTankGeo, villageTankMat, CHIAYI_RURAL_HOMESTEADS.length));
 
-    CHIAYI_RURAL_HOMESTEADS.forEach((rh) => {
+    CHIAYI_RURAL_HOMESTEADS.forEach((rh, rhIdx) => {
       const baseY = getChiayiTerrainHeight(rh.x, rh.z);
       buildingFootprints.push({ x: rh.x, z: rh.z, w: rh.totalW, d: rh.totalD, color: '#d97706' });
 
@@ -7687,63 +7729,75 @@ export function buildBudaiWorld(
       const houseCenterZ = -depthD * 0.5 + hDepth * 0.5;
       const yardCenterZ = depthD * 0.5 - yDepth * 0.5;
       const gateEdgeZ = depthD * 0.5;
+      const cosR = Math.cos(rh.rotY);
+      const sinR = Math.sin(rh.rotY);
 
-      const grp = new THREE.Group();
-      grp.position.set(rh.x, baseY, rh.z);
-      grp.rotation.y = rh.rotY;
+      const pushHomesteadBox = (
+        mat: THREE.Material,
+        sx: number,
+        sy: number,
+        sz: number,
+        lx: number,
+        ly: number,
+        lz: number,
+        extraRotY = 0,
+        receiveShadow = false,
+        castShadow = false
+      ) => {
+        const wx = rh.x + lx * cosR + lz * sinR;
+        const wy = baseY + ly;
+        const wz = rh.z - lx * sinR + lz * cosR;
+        pushStaticBox(mat, sx, sy, sz, wx, wy, wz, 0, rh.rotY + extraRotY, 0, receiveShadow, castShadow);
+      };
 
       const wallMat = villageWallMats[rh.styleIdx % villageWallMats.length];
       const roofMat = villageRoofMats[rh.styleIdx % villageRoofMats.length];
-      const body = new THREE.Mesh(track(new THREE.BoxGeometry(hFront, rh.houseH, hDepth)), wallMat);
-      body.position.set(0, rh.houseH * 0.5, houseCenterZ);
-      body.castShadow = true;
-      body.receiveShadow = true;
-      grp.add(body);
+      pushHomesteadBox(wallMat, hFront, rh.houseH, hDepth, 0, rh.houseH * 0.5, houseCenterZ, 0, true, true);
+      pushHomesteadBox(houseCanopyMat, hFront * 0.8, 0.15, 1.8, 0, 2.85, houseCenterZ + hDepth * 0.5 + 0.9);
+      pushHomesteadBox(roofMat, hFront + 0.5, 0.3, hDepth + 0.5, 0, rh.houseH + 0.15, houseCenterZ);
 
-      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.8, 0.15, 1.8)), houseCanopyMat);
-      canopy.position.set(0, 2.85, houseCenterZ + hDepth * 0.5 + 0.9);
-      const roof = new THREE.Mesh(track(new THREE.BoxGeometry(hFront + 0.5, 0.3, hDepth + 0.5)), roofMat);
-      roof.position.set(0, rh.houseH + 0.15, houseCenterZ);
-      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.54, 0.54, 1.5, 10)), villageTankMat);
-      tank.position.set(hFront * 0.28, rh.houseH + 0.98, houseCenterZ - hDepth * 0.2);
-      grp.add(canopy, roof, tank);
+      const tankLx = hFront * 0.28;
+      const tankLz = houseCenterZ - hDepth * 0.2;
+      dummy.position.set(
+        rh.x + tankLx * cosR + tankLz * sinR,
+        baseY + rh.houseH + 0.98,
+        rh.z - tankLx * sinR + tankLz * cosR
+      );
+      dummy.rotation.set(0, rh.rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      ruralTankInst.setMatrixAt(rhIdx, dummy.matrix);
 
       // Front Yard + Low Perimeter Walls + Double Iron Gate
-      const yardSlab = new THREE.Mesh(track(new THREE.BoxGeometry(frontW, 0.16, yDepth)), cYardFloorMat);
-      yardSlab.position.set(0, 0.08, yardCenterZ);
-      yardSlab.receiveShadow = true;
-      grp.add(yardSlab);
+      pushHomesteadBox(cYardFloorMat, frontW, 0.16, yDepth, 0, 0.08, yardCenterZ, 0, true, false);
 
       const wallH = 0.95;
-      const sideWL = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, wallH, yDepth)), cLowWallMat);
-      sideWL.position.set(-frontW * 0.5 + 0.13, wallH * 0.5, yardCenterZ);
-      const sideWR = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, wallH, yDepth)), cLowWallMat);
-      sideWR.position.set(frontW * 0.5 - 0.13, wallH * 0.5, yardCenterZ);
-      grp.add(sideWL, sideWR);
+      pushHomesteadBox(cLowWallMat, 0.26, wallH, yDepth, -frontW * 0.5 + 0.13, wallH * 0.5, yardCenterZ);
+      pushHomesteadBox(cLowWallMat, 0.26, wallH, yDepth, frontW * 0.5 - 0.13, wallH * 0.5, yardCenterZ);
 
       const frontSegW = Math.max(1.2, (frontW - rh.gateWidth - 1.2) * 0.5);
       const frontSegOff = rh.gateWidth * 0.5 + 0.56 + frontSegW * 0.5;
       [-frontSegOff, frontSegOff].forEach((fx) => {
-        const fw = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, wallH, 0.26)), cLowWallMat);
-        fw.position.set(fx, wallH * 0.5, gateEdgeZ - 0.13);
-        const topRail = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, 0.62, 0.08)), cIronGateMat);
-        topRail.position.set(fx, wallH + 0.32, gateEdgeZ - 0.13);
-        grp.add(fw, topRail);
+        pushHomesteadBox(cLowWallMat, frontSegW, wallH, 0.26, fx, wallH * 0.5, gateEdgeZ - 0.13);
+        pushHomesteadBox(cIronGateMat, frontSegW, 0.62, 0.08, fx, wallH + 0.32, gateEdgeZ - 0.13);
       });
 
       [-1, 1].forEach((side) => {
         const px = side * (rh.gateWidth * 0.5 + 0.26);
-        const pil = new THREE.Mesh(track(new THREE.BoxGeometry(0.52, 1.92, 0.52)), cLowWallMat);
-        pil.position.set(px, 0.96, gateEdgeZ - 0.26);
-        const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.13, 0.62)), cCapMat);
-        cap.position.set(px, 1.99, gateEdgeZ - 0.26);
-        const leaf = new THREE.Mesh(track(new THREE.BoxGeometry(rh.gateWidth * 0.45, 1.54, 0.08)), cIronGateMat);
-        leaf.position.set(side * (rh.gateWidth * 0.5 - 0.15), 0.9, gateEdgeZ - 0.26 - 0.85);
-        leaf.rotation.y = side > 0 ? Math.PI * 0.58 : -Math.PI * 0.58;
-        grp.add(pil, cap, leaf);
+        pushHomesteadBox(cLowWallMat, 0.52, 1.92, 0.52, px, 0.96, gateEdgeZ - 0.26);
+        pushHomesteadBox(cCapMat, 0.62, 0.13, 0.62, px, 1.99, gateEdgeZ - 0.26);
+        pushHomesteadBox(
+          cIronGateMat,
+          rh.gateWidth * 0.45,
+          1.54,
+          0.08,
+          side * (rh.gateWidth * 0.5 - 0.15),
+          0.9,
+          gateEdgeZ - 0.26 - 0.85,
+          side > 0 ? Math.PI * 0.58 : -Math.PI * 0.58
+        );
       });
 
-      scene.add(grp);
       colliders.push({
         minX: rh.houseX - rh.houseW * 0.5,
         maxX: rh.houseX + rh.houseW * 0.5,
@@ -7753,6 +7807,12 @@ export function buildBudaiWorld(
         maxY: baseY + rh.houseH + 2.5,
       });
     });
+
+    ruralTankInst.updateMatrix();
+    ruralTankInst.matrixAutoUpdate = false;
+    ruralTankInst.instanceMatrix.needsUpdate = true;
+    ruralTankInst.computeBoundingSphere();
+    scene.add(ruralTankInst);
   }
 
   // Sparse County Utility-Pole-Mounted Streetlights (11.5m concrete poles + 7.50m height / 1.85m arm streetlights)
@@ -7869,6 +7929,10 @@ export function buildBudaiWorld(
       colliders.push({ minX: lm.x - 11, maxX: lm.x + 11, minZ: lm.z - 23, maxZ: lm.z - 1, minY: baseY, maxY: baseY + 14 });
     }
 
+    grp.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
     scene.add(grp);
     buildingFootprints.push({ x: lm.x, z: lm.z, w: 40, d: 40, color: lm.color });
   });
@@ -7925,6 +7989,8 @@ export function buildBudaiWorld(
       for (let i = 0; i < b.matrices.length; i++) {
         inst.setMatrixAt(i, b.matrices[i]);
       }
+      inst.updateMatrix();
+      inst.matrixAutoUpdate = false;
       inst.castShadow = b.castShadow;
       inst.receiveShadow = b.receiveShadow;
       inst.instanceMatrix.needsUpdate = true;

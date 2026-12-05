@@ -20,6 +20,13 @@ import {
   createTireTreadTexture,
 } from './textures';
 
+/** Unscaled human rig height in meters (pelvis + torso + head/neck). */
+export const HUMAN_BASE_HEIGHT_M = 1.86;
+/** Lowest 1:1 passenger-car / sports-car roof height in meters. */
+export const MIN_CAR_ROOF_HEIGHT_M = 1.34;
+/** Maximum character root scale so standing characters never exceed MIN_CAR_ROOF_HEIGHT_M. */
+export const MAX_HUMAN_STAND_SCALE = 0.70;
+
 export type HumanPose =
   | 'idle'
   | 'idle_look_around'
@@ -1166,8 +1173,8 @@ export function createVehicleMesh(
     heatShield.position.set(0.34, 0.32, -0.45);
     bodyPivot.add(exhaust, heatShield);
 
-    driverAnchor.position.set(0, 0.36, -0.24);
-    passengerAnchor.position.set(0, 0.42, -0.62);
+    driverAnchor.position.set(0, 0.44, -0.22);
+    passengerAnchor.position.set(0, 0.49, -0.58);
 
     const frontPivot = new THREE.Group();
     frontPivot.position.set(0, 0.27, 0.68);
@@ -1196,7 +1203,7 @@ export function createVehicleMesh(
       steeringWheel,
       tachNeedleMesh,
       speedNeedleMesh,
-      cockpitEyeOffset: { x: 0, y: 1.54, z: -0.18 },
+      cockpitEyeOffset: { x: 0, y: 1.28, z: -0.18 },
       wheels,
       frontSteerPivots,
       rimMeshes,
@@ -1329,8 +1336,8 @@ export function createVehicleMesh(
     sternBench.position.set(0, 0.78, -1.75);
     bodyPivot.add(helmSeat, coSeat, sternBench);
 
-    driverAnchor.position.set(0.34, 0.54, -0.32);
-    passengerAnchor.position.set(-0.42, 0.54, -0.32);
+    driverAnchor.position.set(0.36, 0.54, -0.32);
+    passengerAnchor.position.set(-0.38, 0.54, -0.32);
 
     // Outboard motor + arch spotlight
     const outboard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.82, 0.56), trimMat);
@@ -1361,7 +1368,7 @@ export function createVehicleMesh(
       tachNeedleMesh,
       speedNeedleMesh,
       gearShifterMesh,
-      cockpitEyeOffset: { x: 0.34, y: 1.48, z: -0.25 },
+      cockpitEyeOffset: { x: 0.36, y: 1.30, z: -0.25 },
       wheels,
       frontSteerPivots,
       rimMeshes,
@@ -1390,35 +1397,41 @@ export function createVehicleMesh(
   const streetYear = streetVariant?.year ?? 2016;
 
   const length = isPickup
-    ? 4.95
+    ? 5.20
     : isSuv
-      ? 4.72
+      ? 4.68
       : isHeroAltis60th
-        ? 4.64
+        ? 4.63
         : isHatchback
-          ? 4.24
+          ? 4.30
           : streetId === 'toyota_camry' || streetId === 'nissan_teana'
             ? 4.88
             : streetId === 'toyota_altis' || streetId === 'nissan_sentra'
-              ? 4.52
-              : isSports
-                ? 4.55
-                : 4.62;
+              ? 4.63
+              : isPolice
+                ? 4.72
+                : isSports
+                  ? 4.55
+                  : 4.64;
   const halfL = length / 2;
   const width = isPickup
-    ? 2.04
+    ? 1.88
     : isSuv
-      ? 2.0
+      ? 1.86
       : isHeroAltis60th
-        ? 1.88
+        ? 1.78
         : isHatchback
-          ? 1.86
+          ? 1.76
           : streetId === 'toyota_camry' || streetId === 'nissan_teana'
-            ? 1.98
-            : isSports
-              ? 1.98
-              : 1.89;
-  const wheelRadius = isPickup ? 0.43 : isSuv ? 0.41 : isHeroAltis60th ? 0.35 : 0.36;
+            ? 1.84
+            : streetId === 'toyota_altis' || streetId === 'nissan_sentra'
+              ? 1.78
+              : isPolice
+                ? 1.84
+                : isSports
+                  ? 1.92
+                  : 1.80;
+  const wheelRadius = isPickup ? 0.43 : isSuv ? 0.40 : isHeroAltis60th ? 0.34 : 0.35;
   const wheelY = wheelRadius;
   const axleFrontZ = length * (isHeroAltis60th ? 0.306 : isSports ? 0.32 : 0.315);
   const axleRearZ = -length * (isHeroAltis60th ? 0.294 : isHatchback ? 0.325 : isSports ? 0.31 : 0.305);
@@ -1448,13 +1461,13 @@ export function createVehicleMesh(
     bodyPivot.add(arch);
   });
 
-  // Detailed 3D Interior Cabin (Contoured seats, dashboard binnacle, center console, gauges, infotainment, shifter, pedals, rearview mirror & visors)
-  const interiorY = isPickup ? 0.72 : isSuv ? 0.68 : isSports ? 0.34 : 0.46;
+  // Detailed 3D Interior Cabin (1:1 real-world cabin seating & cockpit scale)
+  const interiorY = isPickup ? 0.72 : isSuv ? 0.68 : isSports ? 0.40 : 0.50;
   const seatZ = isPickup ? 0.12 : isSuv ? -0.05 : -0.18;
   const seatL = createContouredSeat(seatMat);
-  seatL.position.set(0.39, interiorY, seatZ);
+  seatL.position.set(0.36, interiorY, seatZ);
   const seatR = createContouredSeat(seatMat);
-  seatR.position.set(-0.39, interiorY, seatZ);
+  seatR.position.set(-0.36, interiorY, seatZ);
   bodyPivot.add(seatL, seatR);
 
   // Merge static cabin dark-trim geometries into a single draw call for optimal FPS
@@ -1489,7 +1502,7 @@ export function createVehicleMesh(
   addBox(cabinDarkParts, 0.085, 0.28, 0.98, width * 0.38, interiorY + 0.26, seatZ + 0.05);
   addBox(cabinDarkParts, 0.085, 0.28, 0.98, -width * 0.38, interiorY + 0.26, seatZ + 0.05);
   // Dark headliner ceiling + Inner A/B-Pillar Cabin Trim + Rearview Mirror & Visors
-  const roofH = isPickup ? 1.56 : isSuv ? 1.58 : isSports ? 1.09 : 1.24;
+  const roofH = isPickup ? 1.66 : isSuv ? 1.60 : isHatchback ? 1.40 : isSports ? 1.24 : 1.34;
   addBox(cabinDarkParts, width * 0.68, 0.032, 0.86, 0, roofH - 0.015, seatZ + 0.04);
   addBox(cabinDarkParts, 0.052, 0.46, 0.075, width * 0.36, dashY + 0.36, dashZ - 0.08, -0.72);
   addBox(cabinDarkParts, 0.052, 0.46, 0.075, -width * 0.36, dashY + 0.36, dashZ - 0.08, -0.72);
@@ -1497,7 +1510,7 @@ export function createVehicleMesh(
   addBox(cabinDarkParts, 0.32, 0.09, 0.02, 0.32, roofH - 0.04, dashZ - 0.16, -0.45);
   addBox(cabinDarkParts, 0.32, 0.09, 0.02, -0.32, roofH - 0.04, dashZ - 0.16, -0.45);
   // Steering column shroud
-  addBox(cabinDarkParts, 0.11, 0.1, 0.26, 0.39, dashY + 0.06, dashZ - 0.16, -0.3);
+  addBox(cabinDarkParts, 0.11, 0.1, 0.26, 0.36, dashY + 0.06, dashZ - 0.16, -0.3);
 
   // Metallic interior accents (AC vents, cupholder rings, door pull handles, AC dials, pedals)
   addBox(cabinAlloyParts, 0.12, 0.055, 0.02, -0.1, dashY + 0.09, dashZ - 0.21);
@@ -1507,8 +1520,8 @@ export function createVehicleMesh(
   addBox(cabinAlloyParts, 0.018, 0.032, 0.12, width * 0.34, interiorY + 0.33, seatZ + 0.22);
   addBox(cabinAlloyParts, 0.018, 0.032, 0.12, -width * 0.34, interiorY + 0.33, seatZ + 0.22);
   // Gas & brake pedals in footwell
-  addBox(cabinAlloyParts, 0.045, 0.12, 0.02, 0.3, interiorY + 0.05, dashZ - 0.08, -0.42);
-  addBox(cabinAlloyParts, 0.075, 0.085, 0.02, 0.42, interiorY + 0.06, dashZ - 0.08, -0.35);
+  addBox(cabinAlloyParts, 0.045, 0.12, 0.02, 0.28, interiorY + 0.05, dashZ - 0.08, -0.42);
+  addBox(cabinAlloyParts, 0.075, 0.085, 0.02, 0.39, interiorY + 0.06, dashZ - 0.08, -0.35);
 
   const mergedCabinMesh = new THREE.Mesh(mergeSimpleParts(cabinDarkParts), dashTrimMat);
   const mergedAlloyMesh = new THREE.Mesh(mergeSimpleParts(cabinAlloyParts), alloyAccentMat);
@@ -1520,7 +1533,7 @@ export function createVehicleMesh(
 
   // Illuminated Gauge Cluster + Live Rotating Tachometer & Speedometer Needles
   const clusterTiltGroup = new THREE.Group();
-  clusterTiltGroup.position.set(0.39, dashY + 0.136, dashZ - 0.192);
+  clusterTiltGroup.position.set(0.36, dashY + 0.136, dashZ - 0.192);
   clusterTiltGroup.rotation.x = -0.18;
   const clusterFaceGroup = new THREE.Group();
   clusterFaceGroup.rotation.y = Math.PI;
@@ -1573,7 +1586,7 @@ export function createVehicleMesh(
 
   // Sculpted 3-Spoke Sport Steering Wheel with 12-o'clock alignment stripe & paddle shifters
   const steerGroup = new THREE.Group();
-  steerGroup.position.set(0.39, dashY + 0.095, dashZ - 0.255);
+  steerGroup.position.set(0.36, dashY + 0.095, dashZ - 0.255);
   steerGroup.rotation.x = -0.34;
   const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.0185, 10, 26), trimMat);
   const wheelTopStripe = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.024, 0.04), needleMat);
@@ -1595,11 +1608,11 @@ export function createVehicleMesh(
   steeringWheel = steerGroup;
 
   // Driver (Taiwan LHD +X) & Passenger (-X) anchors + First-Person Cockpit Eye Anchor
-  driverAnchor.position.set(0.39, interiorY - 0.14, seatZ);
-  passengerAnchor.position.set(-0.39, interiorY - 0.14, seatZ);
+  driverAnchor.position.set(0.36, interiorY - 0.08, seatZ);
+  passengerAnchor.position.set(-0.36, interiorY - 0.08, seatZ);
   const cockpitEyeOffset = {
-    x: 0.39,
-    y: interiorY + (isSports ? 0.59 : isPickup ? 0.68 : 0.65),
+    x: 0.36,
+    y: interiorY + (isSports ? 0.54 : isPickup ? 0.64 : 0.60),
     z: seatZ + 0.11,
   };
 
@@ -1631,15 +1644,15 @@ export function createVehicleMesh(
     cabBase.castShadow = true;
     bodyPivot.add(cabBase);
 
-    // Roof cap & A/B/C pillars leaving glass translucent
+    // Roof cap & A/B/C pillars leaving glass translucent (1:1 pickup height ~1.76m)
     const cabRoof = new THREE.Mesh(
       createSymmetricProfileExtrude(
         width * 0.82,
         [
-          [-0.4, 1.6],
-          [0.34, 1.6],
-          [0.3, 1.68],
-          [-0.38, 1.68],
+          [-0.4, 1.66],
+          [0.34, 1.66],
+          [0.3, 1.76],
+          [-0.38, 1.76],
         ],
         0.03,
         0.04
@@ -1653,8 +1666,8 @@ export function createVehicleMesh(
     const glassProfile: Array<[number, number]> = [
       [-0.38, 1.15],
       [0.66, 1.15],
-      [0.32, 1.6],
-      [-0.36, 1.6],
+      [0.32, 1.66],
+      [-0.36, 1.66],
     ];
     const winGeo = createSymmetricProfileExtrude(width * 0.84, glassProfile, 0.02, 0.02);
     const winMesh = new THREE.Mesh(winGeo, glassMat);
@@ -1834,10 +1847,10 @@ export function createVehicleMesh(
     bodyPivot.add(lowerHull);
 
     const altisGlass: Array<[number, number]> = [
-      [-halfL * 0.73, 0.83],
-      [halfL * 0.41, 0.77],
-      [halfL * 0.11, 1.32],
-      [-halfL * 0.36, 1.32],
+      [-halfL * 0.73, 0.84],
+      [halfL * 0.41, 0.78],
+      [halfL * 0.11, 1.41],
+      [-halfL * 0.36, 1.41],
     ];
     const glassGeo = createSymmetricProfileExtrude(width * 0.78, altisGlass, 0.035, 0.045);
     const glassCabin = new THREE.Mesh(glassGeo, glassMat);
@@ -1846,10 +1859,10 @@ export function createVehicleMesh(
     bodyPivot.add(glassCabin);
 
     const altisRoof: Array<[number, number]> = [
-      [-halfL * 0.38, 1.29],
-      [halfL * 0.13, 1.29],
-      [halfL * 0.09, 1.35],
-      [-halfL * 0.34, 1.35],
+      [-halfL * 0.38, 1.38],
+      [halfL * 0.13, 1.38],
+      [halfL * 0.09, 1.44],
+      [-halfL * 0.34, 1.44],
     ];
     const roofCap = new THREE.Mesh(
       createSymmetricProfileExtrude(width * 0.74, altisRoof, 0.02, 0.03),
@@ -1860,16 +1873,16 @@ export function createVehicleMesh(
 
     // Sculpted matte-black A/B/C pillars & window beltline trim (no chrome trim on 60th Edition)
     [-width * 0.39, width * 0.39].forEach((px) => {
-      const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.45, 0.11), trimMat);
-      bPillar.position.set(px, 1.07, -0.14);
-      const aPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.72, 8), paintMat);
-      aPillar.position.set(px, 1.07, 0.54);
+      const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.54, 0.11), trimMat);
+      bPillar.position.set(px, 1.11, -0.14);
+      const aPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.78, 8), paintMat);
+      aPillar.position.set(px, 1.11, 0.54);
       aPillar.rotation.x = -0.82;
-      const cPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.72, 8), paintMat);
-      cPillar.position.set(px, 1.06, -1.16);
+      const cPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.78, 8), paintMat);
+      cPillar.position.set(px, 1.10, -1.16);
       cPillar.rotation.x = 0.88;
       const belt = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.03, length * 0.5), trimMat);
-      belt.position.set(px, 0.84, -0.2);
+      belt.position.set(px, 0.85, -0.2);
       bodyPivot.add(aPillar, bPillar, cPillar, belt);
     });
 
@@ -1894,52 +1907,52 @@ export function createVehicleMesh(
     });
 
     // Front fascia high-res graphic bumper + sculpted 3D bronze V-brow, C-fog bezels & active LED lights
-    const frontBack = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.4, 0.09), trimMat);
+    const frontBack = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.4, 0.09), trimMat);
     frontBack.position.set(0, 0.415, halfL - 0.005);
     const frontFasciaMat = new THREE.MeshStandardMaterial({
       map: createAltis60FrontFasciaTexture(4),
       roughness: 0.4,
       metalness: 0.18,
     });
-    const frontFascia = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 0.39), frontFasciaMat);
+    const frontFascia = new THREE.Mesh(new THREE.PlaneGeometry(1.60, 0.39), frontFasciaMat);
     frontFascia.position.set(0, 0.415, halfL + 0.042);
     bodyPivot.add(frontBack, frontFascia);
 
     // 3D sculpted bronze V-upper grille bar & C-corner trims
     [-1, 1].forEach((dir) => {
-      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.022, 0.022), bronzeMat);
-      vBar.position.set(dir * 0.26, 0.562, halfL + 0.044);
+      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.022, 0.022), bronzeMat);
+      vBar.position.set(dir * 0.25, 0.562, halfL + 0.044);
       vBar.rotation.z = dir * 0.14;
       const cVert = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.15, 0.02), bronzeMat);
-      cVert.position.set(dir * 0.685, 0.34, halfL + 0.044);
+      cVert.position.set(dir * 0.65, 0.34, halfL + 0.044);
       cVert.rotation.z = dir * -0.18;
       bodyPivot.add(vBar, cVert);
 
       // Active emissive swept LED headlights + round fog light
-      const ledHead = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.055, 0.045), headlightMat);
-      ledHead.position.set(dir * 0.59, 0.535, halfL + 0.032);
+      const ledHead = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.045), headlightMat);
+      ledHead.position.set(dir * 0.56, 0.535, halfL + 0.032);
       ledHead.rotation.y = dir * 0.18;
       const fogSpot = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.02, 10), headlightMat);
       fogSpot.rotation.x = Math.PI / 2;
-      fogSpot.position.set(dir * 0.62, 0.295, halfL + 0.042);
+      fogSpot.position.set(dir * 0.59, 0.295, halfL + 0.042);
       bodyPivot.add(ledHead, fogSpot);
     });
 
     // Rear fascia graphic trunk & bumper + active LED wrap taillights + chrome trunk strip
-    const rearBack = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.52, 0.09), trimMat);
+    const rearBack = new THREE.Mesh(new THREE.BoxGeometry(1.60, 0.52, 0.09), trimMat);
     rearBack.position.set(0, 0.56, -halfL + 0.005);
     const rearFasciaMat = new THREE.MeshStandardMaterial({
       map: createAltis60RearFasciaTexture(4),
       roughness: 0.4,
       metalness: 0.2,
     });
-    const rearFascia = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 0.5), rearFasciaMat);
+    const rearFascia = new THREE.Mesh(new THREE.PlaneGeometry(1.58, 0.5), rearFasciaMat);
     rearFascia.position.set(0, 0.56, -halfL - 0.042);
     rearFascia.rotation.y = Math.PI;
-    const trunkChromeBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.026, 0.02), chromeMat);
+    const trunkChromeBar = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.026, 0.02), chromeMat);
     trunkChromeBar.position.set(0, 0.725, -halfL - 0.046);
     const highBrakeBar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.03), taillightMat);
-    highBrakeBar.position.set(0, 1.24, -1.04);
+    highBrakeBar.position.set(0, 1.32, -1.04);
     bodyPivot.add(rearBack, rearFascia, trunkChromeBar, highBrakeBar);
 
     [-1, 1].forEach((dir) => {
@@ -2036,26 +2049,26 @@ export function createVehicleMesh(
     lowerHull.receiveShadow = true;
     bodyPivot.add(lowerHull);
 
-    // Translucent Glass Cabin Wrap (steep 5-door hatch tailgate for Nissan Tiida!)
+    // Translucent Glass Cabin Wrap (1:1 real roof heights: Tiida 1.52m, Sports 1.34m, Sedan 1.45m)
     const cabinProfile: Array<[number, number]> = isHatchback
       ? [
           [-halfL + 0.12, 0.84],
           [halfL * 0.38, 0.82],
-          [halfL * 0.12, 1.4],
-          [-halfL + 0.34, 1.4],
+          [halfL * 0.12, 1.48],
+          [-halfL + 0.34, 1.48],
         ]
       : isSports
         ? [
             [-halfL * 0.68, 0.78],
-            [halfL * 0.34, 0.72],
-            [halfL * 0.04, 1.15],
-            [-halfL * 0.36, 1.16],
+            [halfL * 0.34, 0.74],
+            [halfL * 0.04, 1.30],
+            [-halfL * 0.36, 1.30],
           ]
         : [
             [-halfL * 0.66, 0.82],
-            [halfL * 0.38, 0.8],
-            [halfL * 0.14, 1.32],
-            [-halfL * 0.36, 1.32],
+            [halfL * 0.38, 0.80],
+            [halfL * 0.14, 1.41],
+            [-halfL * 0.36, 1.41],
           ];
 
     const glassGeo = createSymmetricProfileExtrude(width * 0.78, cabinProfile, 0.04, 0.05);
@@ -2066,23 +2079,23 @@ export function createVehicleMesh(
 
     const roofCapProfile: Array<[number, number]> = isHatchback
       ? [
-          [-halfL + 0.3, 1.38],
-          [halfL * 0.14, 1.38],
-          [halfL * 0.1, 1.44],
-          [-halfL + 0.28, 1.44],
+          [-halfL + 0.3, 1.45],
+          [halfL * 0.14, 1.45],
+          [halfL * 0.1, 1.52],
+          [-halfL + 0.28, 1.52],
         ]
       : isSports
         ? [
-            [-halfL * 0.38, 1.12],
-            [halfL * 0.05, 1.12],
-            [halfL * 0.02, 1.18],
-            [-halfL * 0.35, 1.18],
+            [-halfL * 0.38, 1.28],
+            [halfL * 0.05, 1.28],
+            [halfL * 0.02, 1.34],
+            [-halfL * 0.35, 1.34],
           ]
         : [
-            [-halfL * 0.38, 1.28],
-            [halfL * 0.15, 1.28],
-            [halfL * 0.12, 1.35],
-            [-halfL * 0.35, 1.35],
+            [-halfL * 0.38, 1.38],
+            [halfL * 0.15, 1.38],
+            [halfL * 0.12, 1.45],
+            [-halfL * 0.35, 1.45],
           ];
     const roofCapGeo = createSymmetricProfileExtrude(width * 0.74, roofCapProfile, 0.02, 0.03);
     const roofMat = isPolice
@@ -2100,22 +2113,22 @@ export function createVehicleMesh(
     if (isHatchback) {
       // Rear hatch roof spoiler lip for Big Tiida / Tiida 5D
       const hatchWing = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, 0.06, 0.22), trimMat);
-      hatchWing.position.set(0, 1.43, -halfL + 0.26);
+      hatchWing.position.set(0, 1.50, -halfL + 0.26);
       bodyPivot.add(hatchWing);
     }
 
     // Sculpted A, B, and C Pillars framing the see-through interior!
-    const pillarY = isSports ? 0.96 : 1.07;
-    const pillarH = isSports ? 0.34 : 0.44;
+    const pillarY = isSports ? 1.03 : isHatchback ? 1.15 : 1.12;
+    const pillarH = isSports ? 0.48 : isHatchback ? 0.56 : 0.54;
     [-width * 0.39, width * 0.39].forEach((px) => {
       const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.05, pillarH, 0.11), trimMat);
       bPillar.position.set(px, pillarY, -0.15);
-      const aPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, isSports ? 0.72 : 0.68, 8), paintMat);
+      const aPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, isSports ? 0.78 : 0.74, 8), paintMat);
       aPillar.position.set(px, pillarY + 0.01, isSports ? 0.44 : 0.56);
-      aPillar.rotation.x = isSports ? -0.96 : -0.78;
-      const cPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, isSports ? 0.72 : 0.7, 8), paintMat);
+      aPillar.rotation.x = isSports ? -0.92 : -0.78;
+      const cPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, isSports ? 0.78 : 0.76, 8), paintMat);
       cPillar.position.set(px, pillarY, isSports ? -1.14 : -1.16);
-      cPillar.rotation.x = isSports ? 0.98 : 0.84;
+      cPillar.rotation.x = isSports ? 0.94 : 0.84;
       bodyPivot.add(aPillar, bPillar, cPillar);
     });
 
@@ -2183,9 +2196,9 @@ export function createVehicleMesh(
         roughness: 0.3,
       });
       const taxiTopSign = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.18), taxiSignMat);
-      taxiTopSign.position.set(0, 1.41, 0.02);
+      taxiTopSign.position.set(0, 1.51, 0.02);
       const taxiSignBase = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.2), trimMat);
-      taxiSignBase.position.set(0, 1.35, 0.02);
+      taxiSignBase.position.set(0, 1.45, 0.02);
       bodyPivot.add(taxiSignBase, taxiTopSign);
 
       const taxiDoorTex = createPlateTexture('BUDAI TAXI', '#111827', '#facc15');
@@ -2355,7 +2368,7 @@ export function createVehicleMesh(
   const antenna = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.11, 5), trimMat);
   antenna.position.set(
     0,
-    isPickup ? 1.72 : isSuv ? 1.75 : isHeroAltis60th ? 1.38 : isSports ? 1.2 : 1.38,
+    isPickup ? 1.80 : isSuv ? 1.75 : isHatchback ? 1.55 : isHeroAltis60th ? 1.47 : isSports ? 1.38 : 1.48,
     -halfL * 0.34
   );
   antenna.rotation.x = -0.45;
@@ -2391,13 +2404,13 @@ export function createVehicleMesh(
     });
 
     const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.06, 0.28), trimMat);
-    barBase.position.set(0, 1.38, -0.2);
+    barBase.position.set(0, 1.48, -0.2);
     const centerBridge = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.24), chromeMat);
-    centerBridge.position.set(0, 1.44, -0.2);
+    centerBridge.position.set(0, 1.54, -0.2);
     const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.12, 0.24), lightbarRed);
-    redPod.position.set(-0.35, 1.44, -0.2);
+    redPod.position.set(-0.35, 1.54, -0.2);
     const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.12, 0.24), lightbarBlue);
-    bluePod.position.set(0.35, 1.44, -0.2);
+    bluePod.position.set(0.35, 1.54, -0.2);
     bodyPivot.add(barBase, centerBridge, redPod, bluePod);
   }
 
@@ -2602,13 +2615,15 @@ function prepareCleanGltfTemplate(rawScene: THREE.Group): THREE.Group {
   bounds.getSize(size);
   bounds.getCenter(center);
 
-  // Target realistic 4.62m supercar length; forward is +Z in scene.gltf
+  // Target realistic 4.62m supercar length & min 1.34m roof height; forward is +Z in scene.gltf
   const targetLength = 4.62;
   const scale = size.z > 0.01 ? targetLength / size.z : 0.00494;
-  rawScene.scale.setScalar(scale);
+  const scaledHeight = size.y * scale;
+  const yScaleBoost = scaledHeight > 0.01 && scaledHeight < MIN_CAR_ROOF_HEIGHT_M ? MIN_CAR_ROOF_HEIGHT_M / scaledHeight : 1.0;
+  rawScene.scale.set(scale, scale * yScaleBoost, scale);
   rawScene.position.set(
     -center.x * scale,
-    -bounds.min.y * scale,
+    -bounds.min.y * scale * yScaleBoost,
     -center.z * scale
   );
   wrapper.updateMatrixWorld(true);
@@ -2663,8 +2678,8 @@ export function createGltfSupercarVisual(
 
   const driverAnchor = new THREE.Group();
   const passengerAnchor = new THREE.Group();
-  driverAnchor.position.set(0.37, 0.34, -0.08);
-  passengerAnchor.position.set(-0.37, 0.34, -0.08);
+  driverAnchor.position.set(0.36, 0.36, -0.06);
+  passengerAnchor.position.set(-0.36, 0.36, -0.06);
   bodyPivot.add(driverAnchor, passengerAnchor);
 
   const contactShadow = createContactShadowPlane(2.45, 5.25, shadowTex);
@@ -2771,13 +2786,13 @@ export function createGltfSupercarVisual(
   neonMesh.visible = isApex;
   root.add(neonMesh);
 
-  // Lightweight fallback silhouette removed automatically once GLTF hydrates
+  // Lightweight fallback silhouette (1:1 supercar roof height 1.34m) removed once GLTF hydrates
   const fallbackGroup = new THREE.Group();
-  const fallbackBody = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.68, 4.46), paintMat);
+  const fallbackBody = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.72, 4.52), paintMat);
   fallbackBody.position.set(0, 0.56, 0);
   fallbackBody.castShadow = true;
-  const fallbackCabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.42, 1.95), glassMat);
-  fallbackCabin.position.set(0, 1.0, -0.1);
+  const fallbackCabin = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.44, 1.95), glassMat);
+  fallbackCabin.position.set(0, 1.12, -0.1);
   fallbackGroup.add(fallbackBody, fallbackCabin);
   bodyPivot.add(fallbackGroup);
 
@@ -2788,7 +2803,7 @@ export function createGltfSupercarVisual(
     shadowCasters,
     driverAnchor,
     passengerAnchor,
-    cockpitEyeOffset: { x: 0.36, y: 0.96, z: 0.08 },
+    cockpitEyeOffset: { x: 0.36, y: 1.02, z: 0.08 },
     wheels,
     frontSteerPivots,
     rimMeshes,
@@ -4256,7 +4271,7 @@ export function createProtagonistMesh(
         headgear: 'ponytail',
         shades: true,
         lipstick: true,
-        scale: 0.96,
+        scale: 0.67,
       },
       shadowTex
     );
@@ -4272,7 +4287,7 @@ export function createProtagonistMesh(
       headgear: 'swept',
       shades: true,
       stubble: true,
-      scale: 1.02,
+      scale: MAX_HUMAN_STAND_SCALE,
     },
     shadowTex
   );
@@ -4301,7 +4316,7 @@ export function populateVehicleWithNpcCrew(
     helmetHex: helmetPalette[seed % helmetPalette.length],
     shades: !isPolice && seed % 2 === 0,
     withShadow: false,
-    scale: 0.94,
+    scale: 0.68,
   });
   applyHumanPose(driver, kind === 'scooter' ? 'drive_scooter' : 'drive_car', 0, 0);
   visual.driverAnchor.add(driver.root);
@@ -4324,7 +4339,7 @@ export function populateVehicleWithNpcCrew(
       helmetHex: helmetPalette[(seed + 2) % helmetPalette.length],
       lipstick: seed % 2 === 1 && !isPolice,
       withShadow: false,
-      scale: 0.92,
+      scale: 0.66,
     });
     applyHumanPose(pass, kind === 'scooter' ? 'drive_scooter' : 'passenger', 0, 0);
     visual.passengerAnchor.add(pass.root);
@@ -4686,7 +4701,7 @@ export function createPedestrianSpeechBubble(
   });
   const sprite = new THREE.Sprite(mat);
   sprite.scale.set(2.35, 0.64, 1);
-  sprite.position.set(0, 2.22, 0);
+  sprite.position.set(0, 2.08, 0);
   sprite.renderOrder = 6;
   return sprite;
 }

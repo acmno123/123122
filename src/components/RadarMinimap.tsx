@@ -22,6 +22,7 @@ import {
   CHIAYI_COUNTY_ROADS,
   getFourLaneMedianSegments,
 } from '../game/worldLayout';
+import { useI18n } from '../i18n/I18nContext';
 import { MinimapBlip } from '../types/game';
 
 interface RadarMinimapProps {
@@ -51,6 +52,7 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
   navTarget,
   onOpenMap,
 }) => {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -551,6 +553,13 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
       ctx.restore();
     }
 
+    // Subtle 200m inner range ring & compass hairlines (1:1 real-world meters)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.arc(r, r, 200 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+
     // Player Arrow
     ctx.save();
     ctx.translate(r, r);
@@ -576,24 +585,27 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
       <button
         type="button"
         onClick={onOpenMap}
-        title="點擊開啟布袋鎮全區地圖"
-        className="pointer-events-auto relative rounded-full border-2 border-slate-300/60 hover:border-amber-400 bg-[#0b111c] shadow-lg overflow-hidden cursor-pointer transition-colors"
+        title={t('radar.title')}
+        className="pointer-events-auto relative rounded-full border-2 border-slate-300/65 hover:border-amber-400 bg-[#080d16] shadow-xl overflow-hidden cursor-pointer transition-colors"
         style={{ width: size, height: size }}
       >
         <canvas ref={canvasRef} style={{ width: size, height: size }} />
-        <div className="absolute top-1 left-1/2 -translate-x-1/2 text-[10px] font-bold tracking-wider text-slate-300 bg-[#080c14]/85 px-1.5 rounded">
+        <div className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] font-black tracking-wider text-amber-300 bg-[#080c14]/90 border border-white/10 px-1.5 rounded">
           N
+        </div>
+        <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[8px] font-mono-num font-bold text-slate-300 bg-[#080c14]/85 px-1.5 rounded whitespace-nowrap">
+          {t('radar.radiusTag')}
         </div>
       </button>
 
       <div className="w-full grid grid-cols-2 gap-1.5 px-1">
-        <div className="h-2 bg-[#0b111c] border border-white/15 rounded-sm overflow-hidden">
+        <div className="h-2 bg-[#080d16] border border-white/15 rounded-xs overflow-hidden">
           <div
             className="h-full bg-emerald-500 transition-[width] duration-150"
             style={{ width: `${Math.max(0, Math.min(100, health))}%` }}
           />
         </div>
-        <div className="h-2 bg-[#0b111c] border border-white/15 rounded-sm overflow-hidden">
+        <div className="h-2 bg-[#080d16] border border-white/15 rounded-xs overflow-hidden">
           <div
             className="h-full bg-sky-400 transition-[width] duration-150"
             style={{ width: `${Math.max(0, Math.min(100, armor))}%` }}

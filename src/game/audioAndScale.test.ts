@@ -1,0 +1,395 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeMultiSampleEngineState,
+  computeSurfaceAudioMix,
+  getEngineGearCount,
+} from './audio';
+import {
+  HUMAN_BASE_HEIGHT_M,
+  MAX_HUMAN_STAND_SCALE,
+  MIN_CAR_ROOF_HEIGHT_M,
+} from './models';
+import {
+  LANGUAGE_OPTIONS,
+  TRANSLATIONS,
+  TranslationKey,
+} from '../i18n/translations';
+import {
+  computeRealisticCoastingSpeed,
+  computeRealisticCrashDamage,
+  evaluateCounterSteerAssist,
+  evaluateVehicleGearAndRpm,
+  getVehicleMassKg,
+} from './gtaSystems';
+import {
+  CHANGELOG_ENTRIES,
+  LATEST_UPDATE_LOG_HIGHLIGHTS,
+  LATEST_UPDATE_LOG_VERSION,
+  MinimalStorageLike,
+  UPDATE_LOG_METRICS,
+  detectUpdateLogVersionChange,
+  generateAutoUpdateLogPanel,
+  markUpdateLogSeen,
+} from './changelogData';
+
+describe('Road surface ambient audio cross-fade', () => {
+  it('mutes all road surface channels when nearly stationary', () => {
+    const idle = computeSurfaceAudioMix('asphalt', 0.01, false);
+    assert.equal(idle.tarmacGain, 0);
+    assert.equal(idle.rumbleGain, 0);
+    assert.equal(idle.gritGain, 0);
+    assert.equal(idle.waterGain, 0);
+  });
+
+  it('prioritizes high-frequency tarmac rolling on asphalt', () => {
+    const mix = computeSurfaceAudioMix('asphalt', 0.75, false);
+    assert.ok(mix.tarmacGain > mix.rumbleGain * 2.5, 'asphalt should favor high-frequency tarmac roll');
+    assert.ok(mix.tarmacHz > 1800, 'asphalt tarmac filter frequency scales above 1.8 kHz');
+    assert.equal(mix.gritGain, 0);
+    assert.equal(mix.waterGain, 0);
+  });
+
+  it('cross-fades to low-frequency rumble and grit on gravel and sand surfaces', () => {
+    const gravel = computeSurfaceAudioMix('gravel', 0.75, false);
+    const sand = computeSurfaceAudioMix('sand', 0.75, false);
+    const asphalt = computeSurfaceAudioMix('asphalt', 0.75, false);
+
+    assert.ok(gravel.rumbleGain > gravel.tarmacGain * 4, 'gravel should cross-fade into low rumble');
+    assert.ok(gravel.gritGain > 0.02, 'gravel should activate granular grit layer');
+    assert.ok(sand.rumbleGain > asphalt.rumbleGain * 4, 'sand should produce stronger low-frequency rumble than asphalt');
+    assert.ok(sand.rumbleHz < gravel.rumbleHz, 'sand rumble center frequency should sit lower than gravel');
+  });
+
+  it('routes water/boat speed into water wake layer', () => {
+    const boat = computeSurfaceAudioMix('water', 0.8, true);
+    assert.equal(boat.tarmacGain, 0);
+    assert.equal(boat.gritGain, 0);
+    assert.ok(boat.waterGain > boat.rumbleGain, 'boat on water emphasizes water wake audio');
+  });
+});
+
+describe('Multi-sampled engine RPM, gear shifting & rev-limiter cutoff', () => {
+  it('shifts playback rates upward with RPM and scales load across gears', () => {
+    const lowRpm = computeMultiSampleEngineState({
+      rpm: 0.16,
+      currentGear: 1,
+      gears: 6,
+      speedRatio: 0.15,
+      baseHz: 48,
+      maxHz: 158,
+      throttleActive: true,
+      revLimiterActive: false,
+      stalled: false,
+      nowSec: 1.0,
+    });
+    const highRpm = computeMultiSampleEngineState({
+      rpm: 0.88,
+      currentGear: 1,
+      gears: 6,
+      speedRatio: 0.35,
+      baseHz: 48,
+      maxHz: 158,
+      throttleActive: true,
+      revLimiterActive: false,
+      stalled: false,
+      nowSec: 1.0,
+    });
+    const topGearSameRpm = computeMultiSampleEngineState({
+      rpm: 0.88,
+      currentGear: 6,
+      gears: 6,
+      speedRatio: 0.92,
+      baseHz: 48,
+      maxHz: 158,
+      throttleActive: true,
+      revLimiterActive: false,
+      stalled: false,
+      nowSec: 1.0,
+    });
+
+    assert.ok(lowRpm.lowWeight > lowRpm.highWeight, 'low RPM favors low cylinder sample');
+    assert.ok(highRpm.highWeight > lowRpm.highWeight, 'high RPM crossfades into upper-RPM sample');
+    assert.ok(highRpm.midRate > lowRpm.midRate, 'playback rate scales smoothly with RPM');
+    assert.ok(topGearSameRpm.gearLoadFactor < highRpm.gearLoadFactor, 'higher gear adds deeper load factor');
+    assert.equal(highRpm.limiterGate, 1.0);
+    assert.equal(getEngineGearCount('gltf_apex_v10'), 7);
+  });
+
+  it('produces cyclic ignition-cut oscillation when revLimiterActive is true', () => {
+    const samples: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const state = computeMultiSampleEngineState({
+        rpm: 1.0,
+        currentGear: 2,
+        gears: 6,
+        speedRatio: 0.42,
+        baseHz: 48,
+        maxHz: 158,
+        throttleActive: true,
+        revLimiterActive: true,
+        stalled: false,
+        nowSec: 10 + i * 0.008,
+      });
+      samples.push(state.limiterGate);
+    }
+
+    const minGate = Math.min(...samples);
+    const maxGate = Math.max(...samples);
+    assert.ok(minGate < 0.35, 'rev limiter must include fuel/ignition cut trough');
+    assert.ok(maxGate > 1.1, 'rev limiter must include rebound pulse peak');
+  });
+});
+
+describe('1:1 real-world vehicle & character scale invariants', () => {
+  it('ensures standing humans never exceed the lowest 1:1 passenger car roof height', () => {
+    const maxStandingHumanHeight = HUMAN_BASE_HEIGHT_M * MAX_HUMAN_STAND_SCALE;
+    assert.ok(
+      maxStandingHumanHeight < MIN_CAR_ROOF_HEIGHT_M,
+      `Expected standing human (${maxStandingHumanHeight.toFixed(3)}m) < lowest car roof (${MIN_CAR_ROOF_HEIGHT_M}m)`
+    );
+    assert.ok(MIN_CAR_ROOF_HEIGHT_M >= 1.3, 'Real sports/passenger car roof should be >= 1.3m');
+  });
+});
+
+describe('Multi-language i18n dictionary consistency', () => {
+  it('keeps identical non-empty keys across zh-TW, en, and ja', () => {
+    const baseKeys = Object.keys(TRANSLATIONS['zh-TW']) as TranslationKey[];
+    assert.ok(baseKeys.length > 150, 'Expected comprehensive translation coverage');
+    assert.equal(LANGUAGE_OPTIONS.length, 3);
+
+    for (const lang of ['zh-TW', 'en', 'ja'] as const) {
+      const dict = TRANSLATIONS[lang];
+      const langKeys = Object.keys(dict);
+      assert.equal(langKeys.length, baseKeys.length, `${lang} key count must match zh-TW`);
+      for (const k of baseKeys) {
+        assert.equal(typeof dict[k], 'string', `Missing key ${k} in ${lang}`);
+        assert.ok(dict[k].trim().length > 0, `Empty translation for ${k} in ${lang}`);
+      }
+    }
+  });
+});
+
+describe('Realistic off-throttle coasting deceleration physics', () => {
+  it('coasts smoothly from 100 km/h on dry asphalt (~0.5–1.3 m/s² total deceleration)', () => {
+    const startSpeedMs = 26.32; // 100 km/h in BudaiEngine (26.32 * 3.8 = 100)
+    const rpmState = evaluateVehicleGearAndRpm({
+      speedMs: startSpeedMs,
+      maxSpeedMs: 65,
+      gears: 6,
+      prevGear: 5,
+      prevThrottle: false,
+      throttle: false,
+      brake: false,
+      handbrake: false,
+      nitroActive: false,
+      stalled: false,
+      isBoat: false,
+    });
+
+    const nextAfter1Sec = computeRealisticCoastingSpeed({
+      speedMs: startSpeedMs,
+      dt: 1.0,
+      kind: 'sports',
+      engineBrakeDecelMs2: rpmState.engineBrakeDecelMs2,
+      rollingDrag: 0,
+    });
+
+    const totalDecel1Sec = startSpeedMs - nextAfter1Sec;
+    assert.ok(
+      totalDecel1Sec >= 0.45 && totalDecel1Sec <= 1.35,
+      `Expected realistic coast deceleration ~0.45–1.35 m/s², got ${totalDecel1Sec.toFixed(3)} m/s²`
+    );
+  });
+
+  it('slows down faster on loose sand/gravel than asphalt and snaps tiny speeds to 0', () => {
+    const asphaltNext = computeRealisticCoastingSpeed({
+      speedMs: 20,
+      dt: 1.0,
+      kind: 'sedan',
+      engineBrakeDecelMs2: 0.45,
+      rollingDrag: 0,
+    });
+    const sandNext = computeRealisticCoastingSpeed({
+      speedMs: 20,
+      dt: 1.0,
+      kind: 'sedan',
+      engineBrakeDecelMs2: 0.45,
+      rollingDrag: 0.52,
+    });
+    assert.ok(sandNext < asphaltNext - 0.8, 'sand rolling resistance should decelerate vehicle noticeably faster');
+    assert.equal(
+      computeRealisticCoastingSpeed({
+        speedMs: 0.05,
+        dt: 0.016,
+        kind: 'sedan',
+        engineBrakeDecelMs2: 0.2,
+        rollingDrag: 0,
+      }),
+      0
+    );
+  });
+});
+
+describe('v6.1 auto update log detection & permanent dismissal', () => {
+  it('publishes v6.1 metrics, 4 technical pillars, and leading release notes', () => {
+    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v6.1');
+    assert.equal(UPDATE_LOG_METRICS.length, 4);
+    assert.equal(LATEST_UPDATE_LOG_HIGHLIGHTS.length, 4);
+    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v6.1'));
+    assert.ok(CHANGELOG_ENTRIES[0].items.length >= 4);
+  });
+
+  it('auto-generates recent changes when version changes and hides after dont-show-again', () => {
+    const store = new Map<string, string>();
+    const memoryStorage: MinimalStorageLike = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => {
+        store.set(k, v);
+      },
+      removeItem: (k) => {
+        store.delete(k);
+      },
+    };
+
+    const firstLaunch = generateAutoUpdateLogPanel(LATEST_UPDATE_LOG_VERSION, memoryStorage);
+    assert.equal(firstLaunch.versionChanged, true);
+    assert.equal(firstLaunch.shouldAutoShow, true);
+    assert.ok(firstLaunch.recentChanges.length >= 4);
+
+    assert.equal(markUpdateLogSeen(LATEST_UPDATE_LOG_VERSION, memoryStorage), true);
+    const afterDontShow = detectUpdateLogVersionChange(LATEST_UPDATE_LOG_VERSION, memoryStorage);
+    assert.equal(afterDontShow.changed, false);
+    assert.equal(afterDontShow.shouldShow, false);
+
+    const nextRelease = detectUpdateLogVersionChange('v6.2', memoryStorage);
+    assert.equal(nextRelease.changed, true);
+    assert.equal(nextRelease.previousVersion, 'v6.1');
+    assert.equal(nextRelease.shouldShow, true);
+  });
+});
+
+describe('Counter-steer assist system', () => {
+  it('remains inactive at low speed, tiny slip, or in boats', () => {
+    const lowSpeed = evaluateCounterSteerAssist({
+      driftAngleRad: 0.25,
+      steerInput: 1,
+      speedMs: 3.5,
+      tireGrip: 0.7,
+      handbrake: false,
+      kind: 'sports',
+    });
+    assert.equal(lowSpeed.active, false);
+    assert.equal(lowSpeed.compensationSteer, 0);
+
+    const boat = evaluateCounterSteerAssist({
+      driftAngleRad: 0.35,
+      steerInput: 1,
+      speedMs: 22,
+      tireGrip: 0.6,
+      handbrake: false,
+      kind: 'boat',
+    });
+    assert.equal(boat.active, false);
+  });
+
+  it('computes compensating opposite steer, yaw authority cap, and rear recovery under severe drift', () => {
+    const spinRecovery = evaluateCounterSteerAssist({
+      driftAngleRad: 0.32,
+      steerInput: 0.85,
+      speedMs: 24,
+      tireGrip: 0.58,
+      handlingLevel: 2,
+      handbrake: false,
+      kind: 'sports',
+    });
+    assert.equal(spinRecovery.active, true);
+    assert.ok(spinRecovery.compensationSteer < 0, 'positive drift must counter-steer negative');
+    assert.ok(spinRecovery.targetFrontWheelAngleRad < 0);
+    assert.ok(spinRecovery.yawTurnAuthority < 0.8, 'should tame oversteer when steering into spin');
+    assert.ok(spinRecovery.driftRecoveryRate > 0.5);
+
+    const handbrakeDrift = evaluateCounterSteerAssist({
+      driftAngleRad: 0.32,
+      steerInput: 0.85,
+      speedMs: 24,
+      tireGrip: 0.58,
+      handlingLevel: 2,
+      handbrake: true,
+      kind: 'sports',
+    });
+    assert.ok(
+      handbrakeDrift.intensity < spinRecovery.intensity,
+      'handbrake softens counter-steer intervention to preserve intentional drifts'
+    );
+  });
+});
+
+describe('Realistic crash damage judgment', () => {
+  it('reduces damage sharply on shallow glancing wall scrapes compared to head-on hits', () => {
+    const headOn = computeRealisticCrashDamage({
+      currentDamage: 0,
+      vehicleKind: 'sedan',
+      closingSpeedNormalMs: 24,
+      tangentialSpeedMs: 0,
+      impactNormalCos: 1.0,
+      targetKind: 'wall',
+      impactZone: 'front',
+    });
+    const glancing = computeRealisticCrashDamage({
+      currentDamage: 0,
+      vehicleKind: 'sedan',
+      closingSpeedNormalMs: 4.5,
+      tangentialSpeedMs: 23.5,
+      impactNormalCos: 0.19,
+      targetKind: 'wall',
+      impactZone: 'side',
+    });
+
+    assert.ok(headOn.damageDelta > glancing.damageDelta * 3, 'head-on wall crash must far exceed shallow scrape');
+    assert.equal(headOn.shouldStallEngine, true);
+    assert.equal(glancing.shouldStallEngine, false);
+    assert.equal(glancing.driverHealthLoss, 0);
+  });
+
+  it('applies real mass asymmetry between light scooters and heavy pickups and ignores tiny taps', () => {
+    assert.ok(getVehicleMassKg('pickup') > getVehicleMassKg('sedan'));
+    assert.ok(getVehicleMassKg('sedan') > getVehicleMassKg('scooter'));
+
+    const scooterHitByPickup = computeRealisticCrashDamage({
+      currentDamage: 0,
+      vehicleKind: 'scooter',
+      closingSpeedNormalMs: 18,
+      impactNormalCos: 0.95,
+      targetKind: 'vehicle',
+      otherMassKg: getVehicleMassKg('pickup'),
+      impactZone: 'side',
+    });
+    const pickupHittingScooter = computeRealisticCrashDamage({
+      currentDamage: 0,
+      vehicleKind: 'pickup',
+      closingSpeedNormalMs: 18,
+      impactNormalCos: 0.95,
+      targetKind: 'vehicle',
+      otherMassKg: getVehicleMassKg('scooter'),
+      impactZone: 'front',
+    });
+
+    assert.ok(
+      scooterHitByPickup.damageDelta > pickupHittingScooter.damageDelta * 5,
+      'scooter should absorb dramatically higher impulse than heavy pickup'
+    );
+
+    const tinyTap = computeRealisticCrashDamage({
+      currentDamage: 0.2,
+      vehicleKind: 'sedan',
+      closingSpeedNormalMs: 2.1,
+      impactNormalCos: 1,
+      targetKind: 'vehicle',
+      otherMassKg: 1400,
+    });
+    assert.equal(tinyTap.damageDelta, 0);
+    assert.equal(tinyTap.severity, 'scrape');
+  });
+});
+

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, PhoneOff, Radio, Send, Volume2 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 
 interface LivePartnerModalProps {
   district: string;
@@ -41,6 +42,7 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
   storyTitle,
   onClose,
 }) => {
+  const { lang, t } = useI18n();
   const [status, setStatus] = useState<'connecting' | 'ready' | 'fallback'>('connecting');
   const [micActive, setMicActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -244,7 +246,7 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
     try {
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(text);
-      utt.lang = 'zh-TW';
+      utt.lang = lang === 'en' ? 'en-US' : lang === 'ja' ? 'ja-JP' : 'zh-TW';
       utt.rate = 1.05;
       window.speechSynthesis.speak(utt);
     } catch {
@@ -302,19 +304,19 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060911]/88 p-4 pointer-events-auto">
-      <div className="w-full max-w-md bg-[#0f172a] border border-sky-400/35 rounded-2xl p-5 shadow-2xl flex flex-col gap-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050810]/90 p-4 pointer-events-auto">
+      <div className="w-full max-w-md bg-[#090f1b] border border-sky-400/35 rounded-2xl p-5 shadow-2xl flex flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center text-sky-300 font-black text-sm shrink-0">
-              小嵐
+            <div className="w-11 h-11 rounded-xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center text-sky-300 font-black text-xs shrink-0">
+              {t('common.xiaolan')}
             </div>
             <div>
               <div className="flex items-center gap-1.5 text-xs font-bold text-sky-400">
                 <Radio className="w-3.5 h-3.5" />
-                <span>海港加密無線電頻道</span>
+                <span>{t('live.kicker')}</span>
               </div>
-              <h3 className="text-base font-black text-white mt-0.5">搭檔語音通話 · 小嵐</h3>
+              <h3 className="text-base font-black text-white mt-0.5 font-display">{t('live.title')}</h3>
             </div>
           </div>
           <button
@@ -323,21 +325,21 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
             className="h-9 px-3 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <PhoneOff className="w-3.5 h-3.5" />
-            <span>掛斷</span>
+            <span>{t('live.hangUp')}</span>
           </button>
         </div>
 
-        <div className="bg-[#080c14] border border-white/10 rounded-xl p-3 flex flex-col gap-1.5 text-xs">
+        <div className="bg-[#060a12] border border-white/10 rounded-xl p-3 flex flex-col gap-1.5 text-xs">
           <div className="flex items-center justify-between text-slate-400">
-            <span>目前區域</span>
+            <span>{t('live.district')}</span>
             <span className="text-white font-bold">{district}</span>
           </div>
           <div className="flex items-center justify-between text-slate-400">
-            <span>主線章節</span>
+            <span>{t('live.chapter')}</span>
             <span className="text-amber-300 font-bold truncate max-w-[230px]">{storyTitle}</span>
           </div>
           <div className="flex items-center justify-between text-slate-400">
-            <span>連線狀態</span>
+            <span>{t('live.status')}</span>
             <span
               className={`font-bold ${
                 status === 'ready'
@@ -349,13 +351,13 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
             >
               {status === 'ready'
                 ? speaking
-                  ? '小嵐語音回覆中'
+                  ? t('live.speaking')
                   : micActive
-                    ? '麥克風即時收音中'
-                    : '即時語音頻道就緒'
+                    ? t('live.micOn')
+                    : t('live.ready')
                 : status === 'fallback'
-                  ? '文字無線電備援就緒'
-                  : '正在建立無線電頻道...'}
+                  ? t('live.fallback')
+                  : t('live.connecting')}
             </span>
           </div>
         </div>
@@ -367,8 +369,8 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
         )}
 
         {partnerReply && (
-          <div className="p-3 rounded-xl bg-[#080c14] border border-rose-400/40 text-xs text-slate-100 leading-relaxed">
-            <div className="text-rose-300 font-bold mb-1">小嵐無線電回報：</div>
+          <div className="p-3 rounded-xl bg-[#060a12] border border-rose-400/40 text-xs text-slate-100 leading-relaxed">
+            <div className="text-rose-300 font-bold mb-1">{t('live.replyHeader')}</div>
             <div>「{partnerReply}」</div>
           </div>
         )}
@@ -385,7 +387,7 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
             }`}
           >
             {micActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            <span>{micActive ? '關閉麥克風' : '開啟語音通話'}</span>
+            <span>{micActive ? t('live.micOffBtn') : t('live.micOnBtn')}</span>
           </button>
 
           <button
@@ -396,10 +398,10 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
                 `小嵐，我現在在「${district}」，主線進度是「${storyTitle}」，報告現場路況和任務提示！`
               )
             }
-            className="h-12 px-3.5 rounded-xl bg-[#080c14] hover:bg-slate-800 border border-amber-400/40 text-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="h-12 px-3.5 rounded-xl bg-[#070b13] hover:bg-slate-800 border border-amber-400/40 text-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Volume2 className="w-4 h-4" />
-            <span>{textSending ? '傳送中' : '戰術簡報'}</span>
+            <span>{textSending ? t('live.sending') : t('live.briefingBtn')}</span>
           </button>
         </div>
 
@@ -415,8 +417,8 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
             disabled={textSending}
-            placeholder="輸入無線電訊息呼叫小嵐..."
-            className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#080c14] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+            placeholder={t('live.placeholder')}
+            className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#060a12] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
           <button
             type="submit"
@@ -424,18 +426,18 @@ export const LivePartnerModal: React.FC<LivePartnerModalProps> = ({
             className="h-9 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>傳送</span>
+            <span>{t('common.send')}</span>
           </button>
         </form>
 
         <div className="flex items-center justify-between text-[11px] text-slate-400">
-          <span>支援 Live 語音串流與文字無線電雙模式</span>
+          <span>{t('live.footerMode')}</span>
           <button
             type="button"
             onClick={() => setTtsEnabled((v) => !v)}
             className="text-sky-300 hover:underline cursor-pointer"
           >
-            備援語音朗讀：{ttsEnabled ? '開' : '關'}
+            {t('live.ttsToggle')} {ttsEnabled ? t('common.on') : t('common.off')}
           </button>
         </div>
       </div>

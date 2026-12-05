@@ -1,5 +1,37 @@
 # 更新日誌 (CHANGELOG)
 
+## [v6.1 版本自動偵測更新面板 · 反饋轉向輔助 · 真實撞擊損壞判定 · 寫實點火聲與電腦優化] - 2026-12-04
+
+### 新增與強化
+- **版本異動自動更新面板與「不再顯示」選項** (`src/game/changelogData.ts`, `src/components/UpdateLogModal.tsx`, `src/App.tsx`)：
+  - 新增 `detectUpdateLogVersionChange` 與 `generateAutoUpdateLogPanel`：當 `LATEST_UPDATE_LOG_VERSION` 相較於玩家上次隱藏版本有所更新時，自動生成「最近修改項目」摘要面板並可於標題畫面與遊戲中自動顯示，同時提供「暫時關閉」與永久「不再顯示」選項。
+- **反饋轉向輔助系統 (Counter-Steer Assist)** (`src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`)：
+  - 新增 `evaluateCounterSteerAssist`，於輪胎側滑嚴重時自動計算補償轉向角、橫擺角速度阻尼與車尾回正力矩，降低失控 Spin 門檻並讓方向盤與前輪視覺同步回饋。
+- **真實角度／質量撞擊損壞判定** (`src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`)：
+  - 新增 `computeRealisticCrashDamage` 與車種實際質量表（機車 145kg ～ 貨卡 2380kg），以碰撞法線餘弦（`impactNormalCos`）與動量傳遞精準計算傷損與機械後果，區分淺角度擦牆與正面重撞、車頭／側撞／車尾分區及玻璃碎裂。
+- **寫實電門點火與點燃後引擎聲** (`src/game/audio.ts`)：
+  - 升級 `playEngineStartup` 實作幫浦預壓、馬達齒輪嚙合、不對稱壓縮拖轉、多缸點火爆發＋Bendix 脫齒聲與快怠速收斂；強化 `updateContinuous` 氣缸點火順序低頻脈衝與進氣機械質感。
+- **電腦端 3D 效能再進化** (`src/game/budaiWorld.ts`, `src/game/BudaiEngine.ts`)：
+  - 街邊撞擊目標改用 64m 空間雜湊 `knockTargetGrid`（O(1) 查詢）；嘉義三合院／透天住宅盒子納入 `staticBoxEntries` 合批並凍結靜態矩陣；Adaptive SSAO 縮減為 12 核並在高速自動旁路，同時分幀交錯遠景 AI 前瞻與剔除遠距旋轉更新。
+
+---
+
+## [v6.0 全面進化大改版 · 寫實滑行物理 · GLTF 主角超跑 · 彈簧視差介面與電腦效能優化] - 2026-12-04
+
+### 新增與強化
+- **寫實放油滑行減速物理** (`src/game/gtaSystems.ts`, `src/game/BudaiEngine.ts`)：
+  - 新增 `computeRealisticCoastingSpeed` 與調校無油門巡航引擎牽阻：放開油門時結合速度平方空氣阻力、地面滾動阻力（柏油 / 碎石 / 沙灘）與柔和引擎壓縮阻力（100 km/h 平坦柏油約 `0.7–1.0 m/s²`），呈現接近真車的自然長距滑行，同時保留主動退檔強引擎煞車。
+- **主角開局座駕升級為 GLTF 超跑** (`src/game/BudaiEngine.ts`, `src/App.tsx`)：
+  - 將魚市木棧道主舞台首發車輛（`vehicles[0]`）指派為 `/public/model/scene.gltf` 模型「Obsidian GT 碳纖特仕版 (V8)」，並同步更新開場第一章過場字幕與預設改裝廠顯示。
+- **彈簧物理動態 HUD 與視差轉場** (`src/components/DesktopHud.tsx`, `src/components/MobileHud.tsx`, `src/components/BudaiFullMapModal.tsx`, `src/components/VehicleDashboardGauge.tsx`, `src/components/UpdateLogModal.tsx`, `src/App.tsx`)：
+  - 導入 `motion/react`（搭配 `MotionConfig reducedMotion="user"`）為桌面與手機 HUD 加入輕量彈簧物理進出動畫；開啟大地圖時同步呈現雙層視差滑入與半透明淡入，切換手自排變速模式時變速徽章與手排撥片亦具平滑視差展開動畫。
+- **電腦端 3D 效能深度優化** (`src/game/BudaiEngine.ts`, `src/game/budaiWorld.ts`)：
+  - 對齊 AAA `pixelRatioCap`、降低過度陰影貼圖與 HalfFloat MSAA 取樣、節流整場景材質屬性更新、距離裁切遠處船隻與風電轉子、對遠處行人與 OBB 車體碰撞加入快速曼哈頓邊界剔除、視距外 NPC 車流採 4 幀分桶推進，並凍結世界靜態建築 `InstancedMesh` 的 `matrixAutoUpdate`。
+- **更新日誌全面重製** (`src/game/changelogData.ts`, `src/i18n/translations.ts`)：
+  - 升級至 `v6.0`，全面統整真實 1:1 比例、路面滾動音效、多採樣轉速聲浪、三國語言切換與本次物理／UI／效能進化內容。
+
+---
+
 ## [v4.6 路面車流多樣性 · 避障變道駕駛 AI · UpdateLogModal 技術更新日誌] - 2026-12-04
 
 ### 新增與強化

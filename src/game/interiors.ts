@@ -366,8 +366,8 @@ export function buildEnterableBuilding(
   group.position.set(opts.x, 0, opts.z);
 
   const wallThick = 0.42;
-  const doorW = opts.doorWidth ?? 3.4;
-  const doorH = opts.doorHeight ?? 3.3;
+  const doorW = opts.doorWidth ?? 2.8;
+  const doorH = opts.doorHeight ?? 2.35;
 
   const shared = (ctx.sharedShellCache ??= {});
   const tileWallNormal = (shared.tileWallNormal ??= track(createTileWallNormalTexture(maxAnisotropy, 3, 2)));
@@ -494,7 +494,7 @@ export function buildEnterableBuilding(
   // Upper Floors for multi-story Taiwanese shophouses (透天厝)
   let roofBaseY = opts.wallH;
   if (opts.upperFloors && opts.upperFloors > 0) {
-    const upperH = opts.upperFloors * 3.5;
+    const upperH = opts.upperFloors * 3.1;
     const facadeTex = track(
       createBuildingFacadeTexture(opts.facadeColorHex ?? '#e2e8f0', '#fde68a', true, maxAnisotropy)
     );
@@ -567,18 +567,18 @@ export function buildEnterableBuilding(
     );
     canopy.position.set(
       isEW ? 0 : dir * (opts.w / 2 + 1.3),
-      Math.min(opts.wallH, 3.8),
+      Math.min(opts.wallH, 3.3),
       isEW ? dir * (opts.d / 2 + 1.3) : 0
     );
     canopy.castShadow = true;
     group.add(canopy);
 
-    const pillarGeo = track(new THREE.CylinderGeometry(0.2, 0.22, Math.min(opts.wallH, 3.8), 10));
+    const pillarGeo = track(new THREE.CylinderGeometry(0.2, 0.22, Math.min(opts.wallH, 3.3), 10));
     [-1, 1].forEach((sideSign) => {
       const p = new THREE.Mesh(pillarGeo, wallMat);
       const px = isEW ? sideSign * (opts.w / 2 - 0.6) : dir * (opts.w / 2 + 2.3);
       const pz = isEW ? dir * (opts.d / 2 + 2.3) : sideSign * (opts.d / 2 - 0.6);
-      p.position.set(px, Math.min(opts.wallH, 3.8) / 2, pz);
+      p.position.set(px, Math.min(opts.wallH, 3.3) / 2, pz);
       p.castShadow = true;
       group.add(p);
     });
@@ -686,7 +686,7 @@ export function buildEnterableBuilding(
     );
     signMesh.position.set(
       isEW ? 0 : dir * (opts.w / 2 + (opts.hasArcade ? 2.5 : 0.35)),
-      Math.min(opts.wallH + 0.5, 4.9),
+      Math.min(opts.wallH + 0.35, 3.85),
       isEW ? dir * (opts.d / 2 + (opts.hasArcade ? 2.5 : 0.35)) : 0
     );
     group.add(signMesh);

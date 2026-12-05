@@ -1219,13 +1219,27 @@ export function evaluateVehicleGearAndRpm(
       : 1.0;
   const coastingInGear = !input.throttle && absSpd > 0.4 && !input.isBoat;
   const isGearOverspeed = !input.isBoat && gears > 1 && overspeedRatio > 1.005;
+  const hasActiveDownshift =
+    (downshifted || downshiftDragTimer > 0) && (isManual || input.brake || input.handbrake);
   const engineBrakeMult =
     coastingInGear || isGearOverspeed
-      ? Math.max(0.85, Math.min(4.0, gearCompressionRatio * (0.62 + rpm * 1.08) * downshiftSurge))
+      ? Math.max(
+          hasActiveDownshift ? 1.0 : 0.35,
+          Math.min(
+            4.0,
+            gearCompressionRatio *
+              (hasActiveDownshift ? 0.62 + rpm * 1.08 : 0.32 + rpm * 0.68) *
+              downshiftSurge
+          )
+        )
       : 0.5;
-  let engineBrakeDecelMs2 = coastingInGear
-    ? engineBrakeMult * (input.brake ? 1.65 : 2.65)
-    : 0;
+  let engineBrakeDecelMs2 = 0;
+  if (coastingInGear) {
+    // 放開油門滑行時僅施加真實低壓縮比引擎牽阻 (~0.25–0.95 m/s²)；主動退檔才觸發強烈降檔制動
+    engineBrakeDecelMs2 = hasActiveDownshift
+      ? engineBrakeMult * (input.brake ? 1.85 : 2.65)
+      : gearCompressionRatio * (0.14 + rpm * 0.34) * (input.brake ? 0.55 : 1.0);
+  }
   if (isGearOverspeed) {
     const overspeedDrag = (overspeedRatio - 1.0) * 18.0 + gearCompressionRatio * 3.1;
     engineBrakeDecelMs2 = Math.max(engineBrakeDecelMs2, overspeedDrag);
@@ -1291,6 +1305,48 @@ export function evaluateVehicleGearAndRpm(
 function ratioSpeedMismatch(speedRatio: number, ratios: number[], gear: number): boolean {
   const prevTop = gear >= 2 ? ratios[gear - 2] : 0;
   return speedRatio < prevTop * 0.62;
+}
+
+export interface RealisticCoastingInput {
+  speedMs: number;
+  dt: number;
+  kind: VehicleKind;
+  engineBrakeDecelMs2: number;
+  rollingDrag: number;
+}
+
+/**
+ * 寫實放開油門滑行減速物理：
+ * 結合空氣阻力（速度平方）、輪胎／地面滾動阻力（柏油 vs 砂礫／沙灘）與柔和的引擎壓縮阻力，
+ * 讓 100 km/h 放開油門時於平坦柏油路僅以約 0.7–1.0 m/s² 平順滑降而非瞬間急停。
+ */
+export function computeRealisticCoastingSpeed(input: RealisticCoastingInput): number {
+  const { speedMs, dt, kind, engineBrakeDecelMs2, rollingDrag } = input;
+  if (Math.abs(speedMs) < 0.08) return 0;
+
+  const aeroCoeff =
+    kind === 'scooter'
+      ? 0.00095
+      : kind === 'boat'
+        ? 0.018
+        : kind === 'pickup' || kind === 'suv'
+          ? 0.00052
+          : 0.0004;
+  const baseRollingDecel = kind === 'boat' ? 0.24 : 0.14;
+  const surfaceRollingDecel = baseRollingDecel + Math.max(0, rollingDrag) * 2.35;
+
+  if (speedMs > 0) {
+    const aeroDecel = aeroCoeff * speedMs * speedMs;
+    const engineDrag = kind === 'boat' ? 0 : Math.max(0, engineBrakeDecelMs2);
+    const totalDecel = aeroDecel + surfaceRollingDecel + engineDrag;
+    const nextSpeed = Math.max(0, speedMs - totalDecel * dt);
+    return nextSpeed < 0.08 ? 0 : nextSpeed;
+  }
+
+  // 倒車滑行阻力
+  const reverseDecel = aeroCoeff * speedMs * speedMs + surfaceRollingDecel + 1.15;
+  const nextReverse = Math.min(0, speedMs + reverseDecel * dt);
+  return Math.abs(nextReverse) < 0.08 ? 0 : nextReverse;
 }
 
 export interface VehicleDamageAudioInput {
@@ -1901,6 +1957,272 @@ export function computeExplosionBlastFactor(distanceMeters: number, blastRadiusM
   if (distanceMeters >= blastRadiusMeters || distanceMeters < 0) return 0;
   const falloff = 1 - distanceMeters / blastRadiusMeters;
   return Math.max(0, Math.min(1, falloff * falloff));
+}
+
+export interface CounterSteerInput {
+  driftAngleRad: number;
+  steerInput: number;
+  speedMs: number;
+  tireGrip: number;
+  handlingLevel?: number;
+  handbrake: boolean;
+  kind: VehicleKind;
+}
+
+export interface CounterSteerResult {
+  active: boolean;
+  intensity: number;
+  compensationSteer: number;
+  targetFrontWheelAngleRad: number;
+  yawTurnAuthority: number;
+  driftRecoveryRate: number;
+  wheelVisualFeedbackRad: number;
+}
+
+/**
+ * 反饋轉向輔助系統（Counter-Steer Assist）：
+ * 當輪胎側滑角過大時，依實車賽道動態自動計算反向補償轉向角、橫擺角速度阻尼與車尾回正率，
+ * 在保留手煞車自主甩尾手感的同時提升高速救車容錯率。
+ */
+export function evaluateCounterSteerAssist(input: CounterSteerInput): CounterSteerResult {
+  if (input.kind === 'boat') {
+    return {
+      active: false,
+      intensity: 0,
+      compensationSteer: 0,
+      targetFrontWheelAngleRad: 0,
+      yawTurnAuthority: 1,
+      driftRecoveryRate: 0,
+      wheelVisualFeedbackRad: 0,
+    };
+  }
+
+  const absSpeed = Math.abs(input.speedMs);
+  const absDrift = Math.abs(input.driftAngleRad);
+  const activationThreshold = input.kind === 'scooter' ? 0.095 : 0.08;
+
+  if (absSpeed < 6.0 || absDrift <= activationThreshold) {
+    return {
+      active: false,
+      intensity: 0,
+      compensationSteer: 0,
+      targetFrontWheelAngleRad: 0,
+      yawTurnAuthority: 1,
+      driftRecoveryRate: 0,
+      wheelVisualFeedbackRad: 0,
+    };
+  }
+
+  // 依照側滑嚴重度（~4.6° → ~24°）與車速因子平滑介入
+  const slipRatio = Math.max(0, Math.min(1, (absDrift - activationThreshold) / 0.34));
+  const speedRatio = Math.max(0, Math.min(1, (absSpeed - 6.0) / 14.0));
+  const handlingBonus = 1 + Math.max(0, Math.min(5, input.handlingLevel ?? 0)) * 0.045;
+  const surfaceFactor = 0.82 + (1 - Math.max(0.35, Math.min(1, input.tireGrip))) * 0.32;
+  const handbrakeAuthority = input.handbrake ? 0.42 : 1.0;
+
+  const rawIntensity = Math.min(1, slipRatio * (0.45 + 0.55 * speedRatio) * handlingBonus * handbrakeAuthority);
+  if (rawIntensity < 0.02) {
+    return {
+      active: false,
+      intensity: 0,
+      compensationSteer: 0,
+      targetFrontWheelAngleRad: 0,
+      yawTurnAuthority: 1,
+      driftRecoveryRate: 0,
+      wheelVisualFeedbackRad: 0,
+    };
+  }
+
+  // driftAngle > 0 代表車頭朝左偏於行進軌跡，正確救車反打方向為負值（向右反打對準行進線）
+  const counterDir = -Math.sign(input.driftAngleRad);
+  const driverMatchesCounter =
+    input.steerInput !== 0 && Math.sign(input.steerInput) === counterDir;
+  const driverSteersIntoSpin =
+    input.steerInput !== 0 && Math.sign(input.steerInput) !== counterDir;
+
+  // 若玩家已主動反打，給予柔和追蹤；若玩家仍往打滑方向推頭或放開方向盤，系統積極介入補償
+  const steerBlend = driverMatchesCounter
+    ? 0.46
+    : driverSteersIntoSpin
+      ? 0.96
+      : 0.78;
+
+  const maxAssistSteer = input.kind === 'sports' ? 0.88 : 0.78;
+  const compensationMag = Math.min(maxAssistSteer, rawIntensity * steerBlend * surfaceFactor);
+  const compensationSteer = Number((counterDir * compensationMag).toFixed(4));
+
+  // 嚴重打滑仍往同向打死時抑制過度橫擺力矩，防止車尾直接掉頭打轉
+  const oversteerPenalty = driverSteersIntoSpin ? 0.56 * rawIntensity : 0.24 * rawIntensity;
+  const yawTurnAuthority = Number(Math.max(0.36, 1 - oversteerPenalty).toFixed(3));
+
+  const targetFrontWheelAngleRad = Number(
+    Math.max(-0.52, Math.min(0.52, counterDir * Math.min(0.46, absDrift * 0.82 * rawIntensity))).toFixed(4)
+  );
+  const driftRecoveryRate = Number(
+    ((input.handbrake ? 0.85 : 2.35) * rawIntensity * (0.7 + 0.3 * Math.max(0.4, input.tireGrip)) * handlingBonus).toFixed(3)
+  );
+  const wheelVisualFeedbackRad = Number((counterDir * Math.min(0.55, absDrift * 0.95 * rawIntensity)).toFixed(4));
+
+  return {
+    active: true,
+    intensity: Number(rawIntensity.toFixed(3)),
+    compensationSteer,
+    targetFrontWheelAngleRad,
+    yawTurnAuthority,
+    driftRecoveryRate,
+    wheelVisualFeedbackRad,
+  };
+}
+
+const VEHICLE_REALISTIC_MASS_KG: Record<VehicleKind, number> = {
+  scooter: 145,
+  sedan: 1380,
+  sports: 1420,
+  police: 1620,
+  suv: 2050,
+  pickup: 2380,
+  boat: 1850,
+};
+
+export function getVehicleMassKg(kind: VehicleKind): number {
+  return VEHICLE_REALISTIC_MASS_KG[kind] ?? 1400;
+}
+
+export type CrashImpactZone = 'front' | 'side' | 'rear';
+export type CrashTargetKind = 'wall' | 'vehicle' | 'prop';
+
+export interface RealisticCrashInput {
+  currentDamage: number;
+  vehicleKind: VehicleKind;
+  closingSpeedNormalMs: number;
+  tangentialSpeedMs?: number;
+  impactNormalCos?: number;
+  targetKind: CrashTargetKind;
+  otherMassKg?: number;
+  impactZone?: CrashImpactZone;
+}
+
+export interface RealisticCrashResult {
+  effectiveImpulseMs: number;
+  massTransferRatio: number;
+  damageDelta: number;
+  nextDamage: number;
+  glassDamageDelta: number;
+  driverHealthLoss: number;
+  shouldStallEngine: boolean;
+  stallDurationSec: number;
+  severity: 'scrape' | 'minor' | 'moderate' | 'severe' | 'catastrophic';
+  explodedNow: boolean;
+}
+
+/**
+ * 真實撞擊損壞判定：
+ * 結合法線垂直撞擊分量（淺角度擦牆不會像正面撞牆重傷）、車對車真實質量比動量交換、
+ * 撞擊部位（front / side / rear）機械敏感度與車體吸能曲線計算結構損壞、玻璃碎裂、熄火與人員Ｇ力傷害。
+ */
+export function computeRealisticCrashDamage(input: RealisticCrashInput): RealisticCrashResult {
+  const prevDmg = Math.max(0, Math.min(1, input.currentDamage));
+  const normalClosing = Math.max(0, input.closingSpeedNormalMs);
+  const tangential = Math.max(0, input.tangentialSpeedMs ?? 0);
+  const normalCos = Math.max(0.05, Math.min(1.0, input.impactNormalCos ?? 1.0));
+  const selfMassKg = getVehicleMassKg(input.vehicleKind);
+  const zone: CrashImpactZone = input.impactZone ?? 'front';
+
+  // 車體結構吸能耐衝擊調整（梯形大樑皮卡/SUV 耐撞、輕型機車脆弱）
+  const frameResilience =
+    input.vehicleKind === 'pickup'
+      ? 0.84
+      : input.vehicleKind === 'suv' || input.vehicleKind === 'police'
+        ? 0.90
+        : input.vehicleKind === 'scooter'
+          ? 1.18
+          : 1.0;
+
+  let massTransferRatio = 1.0;
+  if (input.targetKind === 'wall') {
+    massTransferRatio = frameResilience;
+  } else if (input.targetKind === 'prop') {
+    const propMass = Math.max(35, input.otherMassKg ?? 110);
+    massTransferRatio = Math.min(0.65, (2 * propMass) / (selfMassKg + propMass) * 1.45) * frameResilience;
+  } else {
+    const otherMass = Math.max(120, input.otherMassKg ?? 1400);
+    // 雙車碰撞動量分配：同等車重為 1.0，輕車撞重車承受遠高於重車撞輕車的速度變化 (Δv)
+    massTransferRatio = Math.max(0.10, Math.min(1.88, (2 * otherMass) / (selfMassKg + otherMass))) * frameResilience;
+  }
+
+  // 垂直撞擊分量為主（淺角度摩擦僅轉化為極少量表層刮擦能）
+  const glancingScaling = input.targetKind === 'wall' ? 0.35 + 0.65 * normalCos : 0.55 + 0.45 * normalCos;
+  const tangentialScrapeContribution = tangential * (input.targetKind === 'wall' ? 0.045 : 0.06);
+  const effectiveImpulseMs = normalClosing * glancingScaling * massTransferRatio + tangentialScrapeContribution;
+
+  // 低速保險桿擦碰 (< 3.4 m/s ≈ 13 km/h) 不會累積結構毀損
+  if (effectiveImpulseMs < 3.4) {
+    return {
+      effectiveImpulseMs: Number(effectiveImpulseMs.toFixed(3)),
+      massTransferRatio: Number(massTransferRatio.toFixed(3)),
+      damageDelta: 0,
+      nextDamage: prevDmg,
+      glassDamageDelta: 0,
+      driverHealthLoss: 0,
+      shouldStallEngine: false,
+      stallDurationSec: 0,
+      severity: 'scrape',
+      explodedNow: prevDmg >= 1,
+    };
+  }
+
+  // 部位敏感度：車頭水箱/引擎受創較易損與熄火；車側剛性較低容易傷及座艙；車尾緩衝較大
+  const zoneDamageMult = zone === 'front' ? 1.12 : zone === 'side' ? 1.05 : 0.78;
+  const excess = effectiveImpulseMs - 3.4;
+  // 平方根+二次混合動能曲線：輕撞幾％刮傷，高速正面撞擊快速疊加結構毀損
+  const kineticDamage = (excess * 0.0082 + excess * excess * 0.00032) * zoneDamageMult;
+  const clampedDelta = Math.min(0.88, kineticDamage);
+
+  const catastrophicHit =
+    effectiveImpulseMs >= 48 && (input.targetKind === 'wall' || (input.otherMassKg ?? 1400) >= 850);
+  const nextDamage = catastrophicHit ? 1 : Math.min(1, prevDmg + clampedDelta);
+  const explodedNow = catastrophicHit || nextDamage >= 1;
+
+  // 擋風玻璃受前向/側向劇烈減速或衝擊時產生裂痕
+  const glassThreshold = zone === 'front' ? 11.5 : 15.0;
+  const glassDamageDelta =
+    effectiveImpulseMs >= glassThreshold
+      ? Math.min(1, 0.18 + (effectiveImpulseMs - glassThreshold) * 0.028)
+      : 0;
+
+  // 座艙乘員僅在高速劇烈減速 (> 16.5 m/s ≈ 62 km/h 實質衝量) 或側撞侵入時承受 G 力傷害
+  const gForceThreshold = zone === 'side' ? 14.0 : 17.5;
+  const driverHealthLoss =
+    effectiveImpulseMs >= gForceThreshold
+      ? Math.min(28, Math.round((effectiveImpulseMs - gForceThreshold) * (zone === 'side' ? 0.95 : 0.65)))
+      : 0;
+
+  const stallThreshold = zone === 'front' ? 14.5 : zone === 'side' ? 19.5 : 22.5;
+  const shouldStallEngine = !explodedNow && effectiveImpulseMs >= stallThreshold && input.vehicleKind !== 'boat';
+  const stallDurationSec = shouldStallEngine
+    ? Number(Math.min(4.2, 1.35 + (effectiveImpulseMs - stallThreshold) * 0.08).toFixed(2))
+    : 0;
+
+  const severity: RealisticCrashResult['severity'] = explodedNow
+    ? 'catastrophic'
+    : effectiveImpulseMs >= 22
+      ? 'severe'
+      : effectiveImpulseMs >= 11
+        ? 'moderate'
+        : 'minor';
+
+  return {
+    effectiveImpulseMs: Number(effectiveImpulseMs.toFixed(3)),
+    massTransferRatio: Number(massTransferRatio.toFixed(3)),
+    damageDelta: Number(clampedDelta.toFixed(4)),
+    nextDamage: Number(nextDamage.toFixed(4)),
+    glassDamageDelta: Number(glassDamageDelta.toFixed(3)),
+    driverHealthLoss,
+    shouldStallEngine,
+    stallDurationSec,
+    severity,
+    explodedNow,
+  };
 }
 
 export type RepeatableJobId =

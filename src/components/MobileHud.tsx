@@ -161,20 +161,23 @@ export const MobileHud: React.FC<MobileHudProps> = ({
 
   const WeatherIcon = WEATHER_ICON[hud.weather] ?? Sun;
 
-  // 時間與天氣標籤平常隱藏，天氣變化時顯示 6 秒，或打開選單時顯示
+  // 時間與天氣標籤平常隱藏，天氣變化或轉場過渡時顯示，或打開選單時顯示
   const [clockFlash, setClockFlash] = useState(false);
   const weatherSeen = useRef<WeatherState | null>(null);
   useEffect(() => {
+    if (hud.weatherTransitioning) {
+      setClockFlash(true);
+    }
     if (weatherSeen.current === null) {
       weatherSeen.current = hud.weather;
       return;
     }
-    if (weatherSeen.current === hud.weather) return;
+    if (weatherSeen.current === hud.weather && !hud.weatherTransitioning) return;
     weatherSeen.current = hud.weather;
     setClockFlash(true);
     const timer = window.setTimeout(() => setClockFlash(false), 6000);
     return () => window.clearTimeout(timer);
-  }, [hud.weather]);
+  }, [hud.weather, hud.weatherTransitioning]);
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = stickRef.current;
@@ -349,9 +352,13 @@ export const MobileHud: React.FC<MobileHudProps> = ({
             <span>{formatWorldClock(hud.worldHour)}</span>
             <span className="w-px h-3 bg-white/15" />
             <WeatherIcon className="w-3 h-3 text-sky-300" />
-            <span className="whitespace-nowrap">{hud.weatherLabel}</span>
-            <span className={hud.tireSlipIntensity >= 0.2 ? 'text-rose-300 font-bold' : 'text-amber-300'}>
-              · {hud.surfaceType === 'sand' ? '沙地' : '柏油'} · 抓地 {Math.round(hud.tireGrip * 100)}%
+            <span className="whitespace-nowrap">
+              {hud.weatherTransitioning && hud.weatherNextLabel
+                ? `${hud.weatherLabel} → ${hud.weatherNextLabel}`
+                : hud.weatherLabel}
+            </span>
+            <span className={hud.tireSlipIntensity >= 0.2 ? 'text-rose-300 font-bold' : hud.surfaceType === 'gravel' ? 'text-stone-300' : 'text-amber-300'}>
+              · {hud.surfaceType === 'sand' ? '沙地' : hud.surfaceType === 'gravel' ? '碎石' : '柏油'} · 抓地 {Math.round(hud.tireGrip * 100)}%
             </span>
           </div>
         )}
@@ -392,13 +399,13 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           )}
           <div className="h-8 flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2">
             <span className="text-xs font-bold text-emerald-400 font-mono-num">${hud.cash.toLocaleString()}</span>
-            {hud.inVehicle && hud.vehicleKind !== 'boat' && (hud.surfaceType === 'sand' || hud.tireSlipIntensity >= 0.2) && (
+            {hud.inVehicle && hud.vehicleKind !== 'boat' && (hud.surfaceType === 'sand' || hud.surfaceType === 'gravel' || hud.tireSlipIntensity >= 0.2) && (
               <span
                 className={`text-[10px] font-bold font-mono-num border-l border-white/15 pl-1.5 ${
-                  hud.tireSlipIntensity >= 0.2 ? 'text-rose-400' : 'text-amber-300'
+                  hud.tireSlipIntensity >= 0.2 ? 'text-rose-400' : hud.surfaceType === 'gravel' ? 'text-stone-300' : 'text-amber-300'
                 }`}
               >
-                {hud.tireSlipIntensity >= 0.2 ? '打滑' : '沙地'}
+                {hud.tireSlipIntensity >= 0.2 ? '打滑' : hud.surfaceType === 'gravel' ? '碎石' : '沙地'}
               </span>
             )}
           </div>
@@ -485,6 +492,8 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               speedKmh={hud.speedKmh}
               engineRpm={hud.engineRpm}
               currentGear={hud.currentGear}
+              gearMaxSpeedKmh={hud.gearMaxSpeedKmh}
+              revLimiterActive={hud.revLimiterActive}
               transmissionMode={hud.transmissionMode}
               isShifting={hud.isShifting}
               throttleInput={hud.throttleInput}
@@ -547,6 +556,27 @@ export const MobileHud: React.FC<MobileHudProps> = ({
                       className="h-9 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold active:scale-95"
                     >
                       貨運運輸
+                    </button>
+                    <button
+                      type="button"
+                      onClick={runAndClose(() => onStartJob('dongshi_heist'))}
+                      className="h-9 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[10px] font-bold active:scale-95"
+                    >
+                      東石金庫
+                    </button>
+                    <button
+                      type="button"
+                      onClick={runAndClose(() => onStartJob('thsr_intercept'))}
+                      className="h-9 rounded-lg bg-violet-500/15 border border-violet-400/40 text-violet-200 text-[10px] font-bold active:scale-95"
+                    >
+                      高鐵攔截
+                    </button>
+                    <button
+                      type="button"
+                      onClick={runAndClose(() => onStartJob('alishan_convoy'))}
+                      className="h-9 rounded-lg bg-amber-500/20 border border-amber-300/45 text-amber-100 text-[10px] font-bold active:scale-95"
+                    >
+                      阿里山押運
                     </button>
                   </div>
                 ) : (

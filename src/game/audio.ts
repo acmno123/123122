@@ -8,6 +8,8 @@ import {
 } from './gtaSystems';
 
 export type EngineSoundProfileId =
+  | 'gltf_gt_v8'
+  | 'gltf_apex_v10'
   | 'sports'
   | 'toyota_altis'
   | 'toyota_camry'
@@ -36,6 +38,8 @@ interface EngineSynthSpec {
 }
 
 const ENGINE_PROFILES: Record<EngineSoundProfileId, EngineSynthSpec> = {
+  gltf_gt_v8: { wave1: 'sawtooth', wave2: 'triangle', baseHz: 41, maxHz: 154, harmRatio: 1.5, gears: 6, filterBase: 215, filterGain: 1080, q: 1.45, vol: 0.135, rumbleVol: 0.082 },
+  gltf_apex_v10: { wave1: 'sawtooth', wave2: 'sawtooth', baseHz: 54, maxHz: 196, harmRatio: 1.5, gears: 7, filterBase: 268, filterGain: 1320, q: 1.55, vol: 0.138, rumbleVol: 0.068 },
   sports: { wave1: 'sawtooth', wave2: 'triangle', baseHz: 48, maxHz: 158, harmRatio: 1.5, gears: 6, filterBase: 240, filterGain: 980, q: 1.25, vol: 0.115, rumbleVol: 0.055 },
   toyota_altis: { wave1: 'triangle', wave2: 'sine', baseHz: 38, maxHz: 102, harmRatio: 2.0, gears: 4, filterBase: 190, filterGain: 480, q: 0.85, vol: 0.09, rumbleVol: 0.032 },
   toyota_camry: { wave1: 'triangle', wave2: 'sawtooth', baseHz: 36, maxHz: 108, harmRatio: 1.5, gears: 5, filterBase: 195, filterGain: 520, q: 0.9, vol: 0.095, rumbleVol: 0.036 },
@@ -647,6 +651,7 @@ export class GameAudio {
       startupRpm?: number;
       startupCranking?: boolean;
       isShifting?: boolean;
+      revLimiterActive?: boolean;
       surface?: string;
     }
   ): void {
@@ -687,6 +692,7 @@ export class GameAudio {
       const startupCranking = !stalled && Boolean(syncState?.startupCranking);
       const startupRpm = syncState?.startupRpm;
       const isShifting = !stalled && Boolean(syncState?.isShifting);
+      const revLimiterActive = !stalled && Boolean(syncState?.revLimiterActive);
 
       let gearRpm = clamped * 0.92;
       if (startupRpm !== undefined) {
@@ -704,9 +710,10 @@ export class GameAudio {
       const throttleLift = !stalled && !startupCranking && throttleActive && !isShifting ? 0.13 : 0;
       const nitroLift = !stalled && !startupCranking && nitroActive ? 0.22 : 0;
       const overrunLift = !throttleActive && engineBrakeLoad > 0.1 ? engineBrakeLoad * 0.075 : 0;
+      const limiterBounce = revLimiterActive ? Math.sin(now * 92) * 0.065 : 0;
       const targetDrive = stalled
         ? 0.04
-        : Math.min(1.45, gearRpm + throttleLift + nitroLift + overrunLift);
+        : Math.min(1.45, gearRpm + throttleLift + nitroLift + overrunLift + limiterBounce);
       // 換檔降轉與加速爬轉採用非對稱阻尼，讓每次進退檔轉速起伏分明
       const smoothRate = stalled
         ? 0.35
@@ -719,18 +726,28 @@ export class GameAudio {
               : 0.32;
       this.smoothedRpmDrive += (targetDrive - this.smoothedRpmDrive) * smoothRate;
 
+      const isV8 = profileId === 'gltf_gt_v8';
+      const isV10 = profileId === 'gltf_apex_v10';
+      const firingFlutter =
+        isV8
+          ? Math.sin(now * 58) * 1.65 + Math.cos(now * 29) * 1.15
+          : isV10
+            ? Math.sin(now * 78) * 1.2
+            : 0;
       const idlePulse =
         stalled
           ? Math.sin(now * 38) * 3.8
           : startupCranking
             ? Math.sin(now * 34) * 5.2
-            : engineBrakeLoad > 0.2
-              ? Math.sin(now * 44) * (1.2 + engineBrakeLoad * 1.4)
-              : clamped < 0.08
-                ? Math.sin(now * 26) * 0.9
-                : dmg > 0.45
-                  ? Math.sin(now * 31) * (dmg * 1.9)
-                  : 0;
+            : revLimiterActive
+              ? Math.sin(now * 96) * 4.4
+              : engineBrakeLoad > 0.2
+                ? Math.sin(now * 44) * (1.2 + engineBrakeLoad * 1.4) + firingFlutter * 0.6
+                : clamped < 0.08
+                  ? Math.sin(now * 26) * 0.9 + firingFlutter * 0.75
+                  : dmg > 0.45
+                    ? Math.sin(now * 31) * (dmg * 1.9)
+                    : firingFlutter * 0.45;
       const crankHzScale = startupCranking ? 0.62 : stalled ? 0.65 : 1;
       const baseHz = Math.max(
         22,
@@ -738,68 +755,73 @@ export class GameAudio {
           this.smoothedRpmDrive * (spec.maxHz - spec.baseHz) +
           idlePulse
       );
-      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.026);
-      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.026);
-      this.engineIntakeOsc?.frequency.setTargetAtTime(baseHz * (spec.harmRatio * 2.0), now, 0.028);
-      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.028);
+      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.024);
+      this.engineSubOsc.frequency.setTargetAtTime(baseHz * spec.harmRatio, now, 0.024);
+      this.engineIntakeOsc?.frequency.setTargetAtTime(
+        baseHz * (isV10 ? 2.5 : spec.harmRatio * 2.0),
+        now,
+        0.026
+      );
+      this.engineBassOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.026);
 
       const intakeLevel =
         stalled || startupCranking
           ? 0.02
-          : (throttleActive ? 0.18 : 0.05) + Math.max(0, this.smoothedRpmDrive - 0.35) * 0.18;
+          : (throttleActive ? 0.19 : 0.05) + Math.max(0, this.smoothedRpmDrive - 0.35) * (isV10 ? 0.24 : 0.18);
       this.engineIntakeGain?.gain.setTargetAtTime(
-        Math.min(0.32, isShifting ? intakeLevel * 0.45 : intakeLevel),
+        Math.min(0.36, isShifting ? intakeLevel * 0.45 : intakeLevel),
         now,
-        0.035
+        0.032
       );
 
       const cutoff =
         (stalled ? spec.filterBase * 0.6 : spec.filterBase) +
-        this.smoothedRpmDrive * (spec.filterGain * 1.12) +
-        (!stalled && throttleActive && !isShifting ? 340 : 0) +
-        (!stalled && nitroActive ? 460 : 0) +
-        engineBrakeLoad * 210;
-      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.035);
+        this.smoothedRpmDrive * (spec.filterGain * 1.15) +
+        (!stalled && throttleActive && !isShifting ? (isV10 ? 460 : 350) : 0) +
+        (!stalled && nitroActive ? 480 : 0) +
+        engineBrakeLoad * 220;
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.032);
       this.engineFilter.Q.setTargetAtTime(
-        spec.q + engineBrakeLoad * 1.35 + (throttleActive ? 0.42 : 0),
+        spec.q + engineBrakeLoad * 1.35 + (throttleActive ? 0.45 : 0),
         now,
         0.05
       );
       this.engineWarmth?.gain.setTargetAtTime(
-        throttleActive && !stalled ? 8.2 : engineBrakeLoad > 0.2 ? 7.2 : 5.5,
+        throttleActive && !stalled ? (isV8 ? 9.4 : 8.2) : engineBrakeLoad > 0.2 ? 7.4 : 5.6,
         now,
         0.07
       );
 
-      const shiftClutchDip = isShifting ? 0.68 : 1.0;
+      const shiftClutchDip = isShifting ? 0.65 : revLimiterActive ? 0.88 + 0.12 * Math.sin(now * 92) : 1.0;
       const targetVol = stalled
         ? spec.vol * 0.28
         : spec.vol *
           shiftClutchDip *
           (0.64 +
-            this.smoothedRpmDrive * 0.46 +
+            this.smoothedRpmDrive * 0.48 +
             clamped * 0.2 +
-            (throttleActive ? 0.3 : 0) +
+            (throttleActive ? 0.32 : 0) +
             (nitroActive ? 0.18 : 0) +
-            engineBrakeLoad * 0.18);
-      this.engineGain.gain.setTargetAtTime(Math.min(0.25, targetVol), now, 0.038);
+            engineBrakeLoad * 0.2);
+      this.engineGain.gain.setTargetAtTime(Math.min(0.27, targetVol), now, 0.035);
 
       if (this.exhaustGain && this.exhaustFilter) {
         const overrunBurble =
-          engineBrakeLoad > 0.18
-            ? engineBrakeLoad * (0.48 + 0.24 * Math.sin(now * 31) + 0.12 * Math.cos(now * 53))
+          engineBrakeLoad > 0.18 || revLimiterActive
+            ? Math.max(engineBrakeLoad, revLimiterActive ? 0.9 : 0) *
+              (0.52 + 0.26 * Math.sin(now * 34) + 0.14 * Math.cos(now * 57))
             : 0;
         const exVol = stalled
           ? 0.008
           : spec.rumbleVol *
-            (0.32 +
-              this.smoothedRpmDrive * 0.58 +
+            (0.34 +
+              this.smoothedRpmDrive * 0.6 +
               clamped * 0.34 +
-              (throttleActive && !isShifting ? 0.46 : 0) +
+              (throttleActive && !isShifting ? 0.48 : 0) +
               overrunBurble);
-        this.exhaustGain.gain.setTargetAtTime(Math.min(0.135, exVol), now, 0.048);
+        this.exhaustGain.gain.setTargetAtTime(Math.min(0.155, exVol), now, 0.045);
         this.exhaustFilter.frequency.setTargetAtTime(
-          145 + this.smoothedRpmDrive * 460 + engineBrakeLoad * 130,
+          (isV8 ? 130 : isV10 ? 205 : 145) + this.smoothedRpmDrive * 480 + engineBrakeLoad * 145,
           now,
           0.05
         );

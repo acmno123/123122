@@ -75,9 +75,9 @@ function sanitizePos(
   if (!pos || typeof pos !== 'object') return fallback;
   const p = pos as Record<string, unknown>;
   return {
-    x: Number(clampNum(p.x, -5000, 6000, fallback.x).toFixed(2)),
-    y: Number(clampNum(p.y, -50, 500, fallback.y).toFixed(2)),
-    z: Number(clampNum(p.z, -6000, 15000, fallback.z).toFixed(2)),
+    x: Number(clampNum(p.x, -6000, 75000, fallback.x).toFixed(2)),
+    y: Number(clampNum(p.y, -50, 1500, fallback.y).toFixed(2)),
+    z: Number(clampNum(p.z, -30000, 16000, fallback.z).toFixed(2)),
     yaw: Number(clampNum(p.yaw, -100, 100, fallback.yaw).toFixed(4)),
   };
 }
@@ -114,9 +114,9 @@ function sanitizeVehicles(rawList: unknown): SavedVehicleState[] {
       topSpeedLevel: clampInt(v.topSpeedLevel, 0, 5, 0),
       handlingLevel: clampInt(v.handlingLevel, 0, 5, 0),
       nitroLevel: clampInt(v.nitroLevel, 0, 5, 0),
-      x: Number(clampNum(v.x, -5000, 6000, -96).toFixed(2)),
-      y: Number(clampNum(v.y, -50, 500, 0).toFixed(2)),
-      z: Number(clampNum(v.z, -6000, 15000, 12).toFixed(2)),
+      x: Number(clampNum(v.x, -6000, 75000, -96).toFixed(2)),
+      y: Number(clampNum(v.y, -50, 1500, 0).toFixed(2)),
+      z: Number(clampNum(v.z, -30000, 16000, 12).toFixed(2)),
       yaw: Number(clampNum(v.yaw, -100, 100, Math.PI).toFixed(4)),
       glassHp: clampInt(v.glassHp, 0, 2, 2),
       unlocked: Boolean(v.unlocked),
@@ -147,8 +147,8 @@ export function sanitizeSavePayload(raw: BudaiSavePayload): BudaiSavePayload {
   const gps =
     raw.gpsTarget && typeof raw.gpsTarget === 'object' && typeof raw.gpsTarget.name === 'string'
       ? {
-          x: Number(clampNum(raw.gpsTarget.x, -5000, 6000, 0).toFixed(2)),
-          z: Number(clampNum(raw.gpsTarget.z, -6000, 15000, 0).toFixed(2)),
+          x: Number(clampNum(raw.gpsTarget.x, -6000, 75000, 0).toFixed(2)),
+          z: Number(clampNum(raw.gpsTarget.z, -30000, 16000, 0).toFixed(2)),
           name: raw.gpsTarget.name.trim().slice(0, 64) || '導航目標',
         }
       : null;
@@ -165,16 +165,16 @@ export function sanitizeSavePayload(raw: BudaiSavePayload): BudaiSavePayload {
       : 'ahhai',
     ahhaiPos: sanitizePos(raw.ahhaiPos, { x: -92, y: 0, z: 16, yaw: Math.PI }),
     xiaolanPos: sanitizePos(raw.xiaolanPos, { x: -790, y: 0, z: -220, yaw: 0.4 }),
-    playerX: Number(clampNum(raw.playerX, -5000, 6000, -96).toFixed(2)),
-    playerY: Number(clampNum(raw.playerY, -50, 500, 0).toFixed(2)),
-    playerZ: Number(clampNum(raw.playerZ, -6000, 15000, 12).toFixed(2)),
+    playerX: Number(clampNum(raw.playerX, -6000, 75000, -96).toFixed(2)),
+    playerY: Number(clampNum(raw.playerY, -50, 1500, 0).toFixed(2)),
+    playerZ: Number(clampNum(raw.playerZ, -30000, 16000, 12).toFixed(2)),
     playerYaw: Number(clampNum(raw.playerYaw, -100, 100, Math.PI).toFixed(4)),
     cash: clampInt(raw.cash, 0, 999999999, 1200),
     health: clampInt(raw.health, 0, 100, 100),
     armor: clampInt(raw.armor, 0, 100, 50),
     nitro: clampInt(raw.nitro, 0, 100, 100),
     saltBags: clampInt(raw.saltBags, 0, 9999, 0),
-    storyChapterIndex: clampInt(raw.storyChapterIndex, 0, 18, 0),
+    storyChapterIndex: clampInt(raw.storyChapterIndex, 0, 24, 0),
     storyCompleted: Boolean(raw.storyCompleted),
     activeTool: VALID_TOOLS.includes(raw.activeTool) ? raw.activeTool : 'unarmed',
     flashlightOn: Boolean(raw.flashlightOn),
@@ -205,7 +205,7 @@ function readLocalSlot(slotId: SaveSlotId): SaveSlotSummary | null {
       slotLabel: cleanSlotLabel(slotId, parsed.slotLabel),
       protagonist: payload.activeProtagonist,
       district: cleanDistrict(parsed.district),
-      storyChapter: clampInt(parsed.storyChapter, 1, 18, Math.min(18, payload.storyChapterIndex + 1)),
+      storyChapter: clampInt(parsed.storyChapter, 1, 24, Math.min(24, payload.storyChapterIndex + 1)),
       cash: payload.cash,
       packagesFound: payload.collectedPackages.length,
       salvageFound: payload.collectedSalvages.length,
@@ -243,7 +243,7 @@ export function saveLocalSlot(params: {
     slotLabel: cleanSlotLabel(params.slotId),
     protagonist: cleanPayload.activeProtagonist,
     district: cleanDistrict(params.district),
-    storyChapter: clampInt(params.storyChapter, 1, 18, 1),
+    storyChapter: clampInt(params.storyChapter, 1, 24, 1),
     cash: cleanPayload.cash,
     packagesFound: cleanPayload.collectedPackages.length,
     salvageFound: cleanPayload.collectedSalvages.length,
@@ -364,7 +364,7 @@ export async function saveCloudSlot(params: {
   const cleanPayload = sanitizeSavePayload(params.payload);
   const slotLabel = cleanSlotLabel(params.slotId);
   const district = cleanDistrict(params.district);
-  const storyChapter = clampInt(params.storyChapter, 1, 18, 1);
+  const storyChapter = clampInt(params.storyChapter, 1, 24, 1);
   const packagesFound = clampInt(cleanPayload.collectedPackages.length, 0, 30, 0);
   const salvageFound = clampInt(cleanPayload.collectedSalvages.length, 0, 20, 0);
   const docPath = `users/${user.uid}/saves/${params.slotId}`;
@@ -444,7 +444,7 @@ export async function loadCloudSlots(): Promise<SaveSlotSummary[]> {
           slotLabel: cleanSlotLabel(slotId, typeof data.slotLabel === 'string' ? data.slotLabel : undefined),
           protagonist: payload.activeProtagonist,
           district: cleanDistrict(data.district),
-          storyChapter: clampInt(data.storyChapter, 1, 18, 1),
+          storyChapter: clampInt(data.storyChapter, 1, 24, 1),
           cash: payload.cash,
           packagesFound: payload.collectedPackages.length,
           salvageFound: payload.collectedSalvages.length,

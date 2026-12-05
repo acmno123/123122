@@ -15,52 +15,65 @@ export interface UpdateLogTechnicalSection {
   points: string[];
 }
 
-export const LATEST_UPDATE_LOG_VERSION = 'v4.6';
+export const LATEST_UPDATE_LOG_VERSION = 'v5.0';
 export const UPDATE_LOG_SEEN_STORAGE_KEY = 'budai_coast_update_log_seen_version';
+
+export interface UpdateLogMetric {
+  label: string;
+  value: string;
+  accent: string;
+}
+
+export const UPDATE_LOG_METRICS: UpdateLogMetric[] = [
+  { label: '1:1 嘉義縣版圖', value: '77.2 × 42.5 km', accent: 'text-amber-300' },
+  { label: '鄉鎮／山地最高海拔', value: '16 鄉鎮 · 860m', accent: 'text-emerald-300' },
+  { label: 'GTA6 主線／多階段任務', value: '24 章 + 3 大搶劫', accent: 'text-rose-300' },
+  { label: 'GLTF 雙超跑音浪', value: 'V8 6速 / V10 7速', accent: 'text-sky-300' },
+];
 
 export const LATEST_UPDATE_LOG_HIGHLIGHTS: UpdateLogTechnicalSection[] = [
   {
     id: 'physics',
-    badge: 'POWERTRAIN & TRANSMISSION',
-    title: '車輛動態物理 · 進退檔齒比與引擎煞車',
+    badge: 'GEAR CAPS · SLIP · IMPACT',
+    title: '進退檔檔位極速 · 實感打滑與撞擊震動視覺',
     accentClass: 'text-amber-400',
     points: [
-      '真實 4–7 速齒比與扭力帶曲線：進檔瞬間模擬離合器切斷頓挫與轉速回落，退檔觸發自動補油拉轉（Rev-Match Blip）。',
-      '引擎煞車阻力模擬（engineBrakeDecelMs2）：鬆油門滑行、踩煞車降檔與低檔高轉區間施加齒比壓縮拖曳與車身俯仰重心轉移（shiftPitchImpulse）。',
-      '全轉速域即時聲浪連動：Web Audio 引擎基頻、二三階諧波與排氣回壓共振緊隨 RPM 數值與點火狀態變化，支援 G 鍵切換手自排。',
+      '各檔位獨立極速上限（gearMaxSpeedKmh）與斷油保護（Rev-Limiter）：手自排每一檔均受齒比速度上限鎖定，未進檔即撞上斷油保護並發出排氣回火節奏；退檔即時觸發強勁引擎壓縮煞車與車頭俯仰。',
+      '濕滑柏油／沙地真實打滑體感：雨積水路面與漁港沙灘大幅拉低側向抓地力（tireGrip），過彎即時產生車尾外甩角度、胎噪刮擦與車身側滑偏移，讓減速入彎成為必須。',
+      '碰撞震動視覺管理器（CollisionShakeVisualManager）：車體損傷（vehicleDamage）超過 0.5 時，畫面四邊即時觸發隨機高頻閃爍紅光邊框與視窗震顫，呈現劇烈撞擊警訊。',
     ],
   },
   {
     id: 'cockpit',
-    badge: 'FIRST-PERSON COCKPIT',
-    title: '第一人稱駕駛室 · 方向盤・雙指針與點火震動',
+    badge: 'GLTF SUPERCARS · ENGINE AUDIO',
+    title: '雙 GLTF 旗艦超跑與 V8 / V10 多諧波引擎聲浪',
     accentClass: 'text-sky-400',
     points: [
-      '全車系 3D 內室精細建模：涵蓋三幅運動方向盤、中控導航螢幕、空調出風口、動態排檔桿與 A/B/C 柱車門內飾板。',
-      '雙動態指針儀表組：同步驅動轉速針（tachNeedleMesh）與時速針（speedNeedleMesh），並優化 12 點鐘方向盤標記視角。',
-      '點火震動包絡曲線（evaluateEngineStartupEnvelope）：模擬繼電器卡嗒→啟動馬達拖轉→燃燒拉轉，同步驅動鏡頭、車體滾動與方向盤高頻震動。',
+      '匯入 /public/model 3D 模型實裝雙台可駕駛超跑：「Obsidian GT 碳纖特仕版（V8 6速）」與「Apex RS 賽道版（V10 7速）」，完整保留可轉向前輪、輪胎旋轉與烤漆改裝支援。',
+      '客製化引擎物理聲學模型：針對 V8 肌肉低沉轟鳴與 V10 高轉賽道尖嘯分別調校多階諧波、燃燒脈衝與收油排氣放炮回壓聲。',
+      '數位儀表升級：同步顯示當前檔位最高速（KM/H 上限）、斷油紅線保護（CUT-OFF）、即時抓地力滑動條與手排退進檔按鈕。',
     ],
   },
   {
     id: 'traffic',
-    badge: 'URBAN TRAFFIC AI',
-    title: '路面車流優化 · 多樣車種與避障 AI',
+    badge: '1:1 CHIAYI COUNTY · GTA6',
+    title: '1:1 嘉義縣全境擴張 · 24 章劇情與鄉村聚落',
     accentClass: 'text-emerald-400',
     points: [
-      '台式街道車陣擴編至 96 輛：整合台式小黃計程車（含發光車頂燈箱）、外送／通勤機車、冷凍宅配貨卡、都會休旅 SUV 與西濱 GT 跑車。',
-      '市區加權生成與主動氣泡回收：優先充實漁市、中山路、高跟鞋公園與台17幹道，並於補車時進行車道安全距離防重疊檢測。',
-      '前瞻避障與變道閃避 AI（evaluateTrafficVehicleAi）：遇停靠車輛、路障或玩家阻塞時評估相鄰車道平滑繞行；遇斑馬線行人與紅燈自動煞車並點亮煞車尾燈。',
+      '地圖擴展至 1:1 嘉義縣全境（77.2km × 42.5km）：貫穿東石漁人碼頭、朴子配天宮、太保高鐵站、故宮南院、嘉義中央噴水圓環、曾文水庫至海拔 860m 阿里山森林遊樂區，共 16 鄉鎮與 10 條縣省道。',
+      '台灣鄉村聚落與農漁地景：空曠郊區配置稀疏台灣鄉下透天宅（前院圍牆＋電動鐵門路口），草原周邊鋪設養殖魚塭與水稻農田；偏遠路段配置 5 車高（7.5m）附設機車長（1.85m）燈臂之電線桿路燈。',
+      'GTA6 電影級 24 章主線與跨縣大型任務：新增第 19–24 章及「東石漁港加密金庫」、「高鐵嘉義攔截戰」、「阿里山神木押運」多階段任務。',
     ],
   },
   {
     id: 'graphics',
-    badge: '3A RENDERING & PERF',
-    title: '畫質升級與 60FPS 效能調優',
+    badge: 'WEATHER · WATER · SPATIAL AUDIO',
+    title: '動態天氣轉場 · 真實水體波浪與港口空間音場',
     accentClass: 'text-violet-400',
     points: [
-      'BudaiCoastalShader 整合 CAS 對比自適應銳化、Ultra 模式 4x MSAA 與最高 4096 動態陰影貼圖，夜晚路燈與車燈即時照明路面。',
-      '內室與外觀零件採用 BufferGeometry 合併（mergeSimpleParts）與共用材質貼圖快取，大幅削減 Draw Calls 與 VRAM 消耗。',
-      '交通 AI AABB 空間剔除、預配置零 GC 陣列與 FrameProfiler 遲滯畫質調控器，確保繁華街道仍穩定維持流暢幀率。',
+      '動態多階段天氣過場系統：支援晴朗 → 多雲時陰 → 雷陣雨 → 霧霾平滑漸變轉場，並即時驅動路面濕滑積水 Clearcoat 鏡面反射強度、霧氣濃度與車輛抓地係數。',
+      '水面風暴著色器（uStormLevel）與立體天空穹頂：降雨與暴風時海面與曾文水庫即時捲起高湧浪與白沫浪花，搭配雲層遮蔽、暮色漸層與水岸寫實反射。',
+      '實時 3D 空間化環境音場：布袋魚市人聲喧鬧、防波堤海浪拍打、靠港漁船柴油引擎與文化路夜市隨玩家距離與方位即時動態衰減並自動調節左右聲道（StereoPan）。',
     ],
   },
 ];
@@ -119,6 +132,19 @@ export function clearUpdateLogSeen(
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v5.0 嘉義縣 1:1 全境版圖 · GLTF 雙超跑 · 檔位極速打滑與動態空間音場',
+    date: '2026-12-04',
+    category: 'world',
+    items: [
+      '1:1 嘉義縣 16 鄉鎮擴編：世界橫跨 77.2km × 42.5km（東石漁人碼頭、朴子、太保高鐵、嘉義噴水圓環、曾文水庫至海拔 860m 阿里山），配備 10 條縣省道與完整戰術地圖導航。',
+      '台灣鄉野與電線桿路燈細節：郊外空曠處配置帶前院與鐵門的台灣鄉村獨棟住宅、草地魚塭與農田，偏遠公路邊立起 5 台車高（7.5m）電線桿與 1 台機車長（1.85m）懸臂路燈。',
+      '雙 GLTF 超跑實裝與專屬引擎聲：由 /public/model/scene.gltf 匯入「Obsidian GT (V8)」與「Apex RS (V10)」兩台街頭超跑，重塑多諧波 V8/V10 引擎與高轉斷油聲浪。',
+      '進退檔檔位極速、打滑與撞擊震動：手自排依齒比限制每一檔最高車速並啟動斷油保護，雨天與沙地車尾真實外甩打滑；當 vehicleDamage > 0.5 時 App 碰撞震動視覺管理器自動觸發畫面邊緣隨機紅光閃爍與震顫。',
+      '動態天氣過場、真實海洋波浪與空間音場：實作晴轉多雲轉暴雨平滑轉場、濕路面鏡面反射變化、海洋 uStormLevel 湧浪水體以及布袋魚市／港口海浪／漁船／夜市雙聲道空間化音效。',
+      'GTA6 級 24 章主線與三大縣境任務：新增第 19–24 章跨縣主線劇情與東石金庫、高鐵攔截、阿里山押運等多階段可重複差事，並全面翻新更新日誌與駕駛儀表 UI。',
+    ],
+  },
   {
     version: 'v4.6 路面車流多樣性 · 避障變道駕駛 AI · 技術更新日誌視窗',
     date: '2026-12-04',

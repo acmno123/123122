@@ -15,6 +15,11 @@ import {
 import {
   BUDAI_NARROW_ROADS,
   BUDAI_PEDESTRIAN_STREETS,
+  CHIAYI_COUNTY_FISHPONDS,
+  CHIAYI_COUNTY_GRASSLANDS,
+  CHIAYI_COUNTY_LANDMARKS,
+  CHIAYI_COUNTY_PADDY_FIELDS,
+  CHIAYI_COUNTY_ROADS,
   getFourLaneMedianSegments,
 } from '../game/worldLayout';
 import { MinimapBlip } from '../types/game';
@@ -75,10 +80,17 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     const sx = (wx: number) => r + (wx - playerX) * scale;
     const sy = (wz: number) => r + (wz - playerZ) * scale;
 
-    // Eastern rural plain (Budai + Beimen)
+    // Chiayi County inland plain (x: 2450..24000, z: -28000..14500) & foothill/mountain ridges (x: 24000..72000)
     ctx.fillStyle = '#1b2b24';
-    ctx.fillRect(sx(2450), sy(-4380), 2200 * scale, 11780 * scale);
-    ctx.fillRect(sx(2450), sy(8300), 2200 * scale, 5050 * scale);
+    ctx.fillRect(sx(2450), sy(-28000), 21550 * scale, 42500 * scale);
+    ctx.fillStyle = '#1d3326';
+    ctx.fillRect(sx(24000), sy(-28000), 20000 * scale, 42500 * scale);
+    ctx.fillStyle = '#1f3a2a';
+    ctx.fillRect(sx(44000), sy(-28000), 28000 * scale, 42500 * scale);
+
+    // Dongshi / Coastal North Extension (x: -2600..2450, z: -28000..-4380)
+    ctx.fillStyle = '#1e2c3a';
+    ctx.fillRect(sx(-2400), sy(-28000), 4850 * scale, 23620 * scale);
 
     // North Guogou / Salt Plate (x: -140..2450, z: -4380..-80)
     ctx.fillStyle = '#202b3c';
@@ -101,6 +113,12 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     ctx.fillStyle = '#9c8c69';
     ctx.fillRect(sx(-2380), sy(-2700), 260 * scale, 1200 * scale);
 
+    // Zengwen Reservoir Lake (曾文水庫)
+    ctx.fillStyle = '#0e5278';
+    ctx.beginPath();
+    ctx.ellipse(sx(45400), sy(11500), 1950 * scale, 2050 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     // High-Heel Ocean View Park Peninsula (x: -940..-140, z: -340..-80)
     ctx.fillStyle = '#264232';
     ctx.fillRect(sx(-940), sy(-340), 800 * scale, 260 * scale);
@@ -111,9 +129,12 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     ctx.fillRect(sx(-2480), sy(220), 640 * scale, 30 * scale);
     ctx.fillRect(sx(-2480), sy(490), 640 * scale, 30 * scale);
 
-    // Coastal Grasslands
+    // Coastal & County Grasslands
     ctx.fillStyle = '#23422a';
     for (const gr of BUDAI_GRASSLANDS) {
+      ctx.fillRect(sx(gr.cx - gr.w / 2), sy(gr.cz - gr.d / 2), gr.w * scale, gr.d * scale);
+    }
+    for (const gr of CHIAYI_COUNTY_GRASSLANDS) {
       ctx.fillRect(sx(gr.cx - gr.w / 2), sy(gr.cz - gr.d / 2), gr.w * scale, gr.d * scale);
     }
 
@@ -125,14 +146,25 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
     ctx.fillStyle = '#0ea5e9';
     ctx.fillRect(sx(-1706), sy(12099), 52 * scale, 42 * scale);
 
-    // Paddy Fields
+    // Paddy Fields (Budai + Chiayi County)
     ctx.fillStyle = '#2d4a26';
     for (const [px, pz, pw, pd] of BUDAI_PADDY_FIELDS) {
       ctx.fillRect(sx(px - pw / 2), sy(pz - pd / 2), pw * scale, pd * scale);
     }
+    for (const [px, pz, pw, pd] of CHIAYI_COUNTY_PADDY_FIELDS) {
+      ctx.fillRect(sx(px - pw / 2), sy(pz - pd / 2), pw * scale, pd * scale);
+    }
 
-    // Aquaculture & Solar Fishponds
+    // Aquaculture & Solar Fishponds (Budai + Chiayi County)
     for (const [px, pz, pw, pd, hasSolar] of BUDAI_FISHPONDS) {
+      ctx.fillStyle = '#134e4a';
+      ctx.fillRect(sx(px - pw / 2), sy(pz - pd / 2), pw * scale, pd * scale);
+      if (hasSolar) {
+        ctx.fillStyle = '#1e3a8a';
+        ctx.fillRect(sx(px - pw * 0.36), sy(pz - pd * 0.4), pw * 0.72 * scale, pd * 0.22 * scale);
+      }
+    }
+    for (const [px, pz, pw, pd, hasSolar] of CHIAYI_COUNTY_FISHPONDS) {
       ctx.fillStyle = '#134e4a';
       ctx.fillRect(sx(px - pw / 2), sy(pz - pd / 2), pw * scale, pd * scale);
       if (hasSolar) {
@@ -202,6 +234,20 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
       ctx.lineTo(sx(x2), sy(z2));
       ctx.stroke();
     };
+
+    // Chiayi County Inter-Township Highways
+    for (const road of CHIAYI_COUNTY_ROADS) {
+      ctx.strokeStyle = road.routeCode.includes('82') ? '#10b981' : '#64748b';
+      ctx.lineWidth = Math.max(2.2, road.width * scale);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      road.points.forEach(([rx, rz], idx) => {
+        if (idx === 0) ctx.moveTo(sx(rx), sy(rz));
+        else ctx.lineTo(sx(rx), sy(rz));
+      });
+      ctx.stroke();
+    }
 
     // Real-scale 2-lane & 4-lane Roads from worldLayout
     for (const span of ROAD_SPANS) {
@@ -298,10 +344,14 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
       );
     }
 
-    // Landmarks
+    // Landmarks (Budai + Chiayi County)
     for (const lm of BUDAI_LANDMARKS) {
       ctx.fillStyle = lm.color;
       ctx.fillRect(sx(lm.x) - 1.8, sy(lm.z) - 1.8, 3.6, 3.6);
+    }
+    for (const lm of CHIAYI_COUNTY_LANDMARKS) {
+      ctx.fillStyle = lm.color;
+      ctx.fillRect(sx(lm.x) - 2.2, sy(lm.z) - 2.2, 4.4, 4.4);
     }
 
     // Active GPS / Mission / Story Navigation Guidance Line

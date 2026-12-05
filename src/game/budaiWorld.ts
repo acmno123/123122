@@ -98,11 +98,21 @@ import {
   BUDAI_PEDESTRIAN_STREETS,
   BUDAI_SCHOOL_CAMPUSES,
   BUDAI_SMALL_STREAMS,
+  CHIAYI_COUNTY_FISHPONDS,
+  CHIAYI_COUNTY_GRASSLANDS,
+  CHIAYI_COUNTY_LANDMARKS,
+  CHIAYI_COUNTY_PADDY_FIELDS,
+  CHIAYI_COUNTY_ROADS,
+  CHIAYI_RURAL_HOMESTEADS,
   computeHwy61DeckOrRampHeight,
+  COUNTY_POLE_LAMP_ARM_M,
+  COUNTY_STREETLAMP_HEIGHT_M,
   CrosswalkPedestrianPlacement,
   evaluatePedestrianSignal,
   evaluateTrafficSignal,
   getAllSignalIntersections,
+  getChiayiTerrainHeight,
+  getChiayiUtilityPoleStreetlights,
   getFourLaneMedianSegments,
   getFourLaneNoScooterMarkings,
   getIntersectionAxisSignalMode,
@@ -116,6 +126,7 @@ import {
   HWY61_RAMP_WIDTH,
   HWY61_RAMPS,
   HWY61_X,
+  isOnChiayiCountyRoad,
   isSparseRuralStreetZone,
   isWaterPure,
   MEDIAN_TIRE_HEIGHT,
@@ -219,6 +230,7 @@ export interface SpeedTrapGate {
 
 export interface WorldRefs {
   colliders: BoxCollider[];
+  queryNearbyColliders: (x: number, z: number, radius?: number) => BoxCollider[];
   ramps: StuntRamp[];
   collectibles: CollectibleItem[];
   seaSalvageItems: CollectibleItem[];
@@ -248,6 +260,7 @@ export interface WorldRefs {
     uDeepColor: { value: THREE.Color };
     uShallowColor: { value: THREE.Color };
     uDetailScale: { value: number };
+    uStormLevel: { value: number };
   };
   groundHeightAt: (x: number, z: number, currentY?: number) => number;
   isWaterAt: (x: number, z: number) => boolean;
@@ -277,7 +290,10 @@ export interface WorldRefs {
       | 'campus_courier'
       | 'beimen_salt_run'
       | 'puppet_delivery'
-      | 'sea_patrol';
+      | 'sea_patrol'
+      | 'dongshi_heist'
+      | 'thsr_intercept'
+      | 'alishan_convoy';
     x: number;
     z: number;
     label: string;
@@ -460,6 +476,10 @@ export function buildBudaiWorld(
     // Haomeiliao Wetland Wooden Boardwalk
     if (Math.abs(x - -1480) <= 8 && z >= 4640 && z <= 5260) return true;
     if (Math.abs(x - -1480) <= 120 && z >= 5100 && z <= 5140) return true;
+    // Puzi River county highway bridges stay dry
+    if ((x > 4300 || z < -4380) && z >= -6525 && z <= -6355 && isOnChiayiCountyRoad(x, z)) {
+      return true;
+    }
     return false;
   };
 
@@ -517,7 +537,21 @@ export function buildBudaiWorld(
       }
     }
 
-    if (isWaterAt(x, z)) return isShallowWadingAt(x, z) ? SHALLOW_WADING_DEPTH : -1.2;
+    // Chiayi County Puzi River highway bridges (+2.8m gentle arch over water channel)
+    if ((x > 4300 || z < -4380) && z >= -6525 && z <= -6355 && isOnChiayiCountyRoad(x, z)) {
+      const t = (z - -6525) / 170;
+      return getChiayiTerrainHeight(x, z) + Math.sin(t * Math.PI) * 2.8;
+    }
+
+    if (isWaterAt(x, z)) {
+      // Zengwen Reservoir lake surface sits at mountain elevation ~150.6m
+      if (x >= 43400 && x <= 47400 && z >= 9500 && z <= 13500) return 150.6;
+      return isShallowWadingAt(x, z) ? SHALLOW_WADING_DEPTH : -1.2;
+    }
+
+    if (x > 4300 || x < -2420 || z < -4380 || z > 13350) {
+      return getChiayiTerrainHeight(x, z);
+    }
     return 0;
   };
 
@@ -539,7 +573,30 @@ export function buildBudaiWorld(
         return `${sc.name} · 校園`;
       }
     }
-    if (currentY >= 4.2 && Math.abs(x - HWY61_X) <= 32) return '台61線西濱快速公路高架橋';
+    if (currentY >= 4.2 && Math.abs(x - HWY61_X) <= 32 && z >= -4420 && z <= 13200) {
+      return '台61線西濱快速公路高架橋';
+    }
+
+    // Outside Budai/Beimen inner township -> resolve 1:1 Chiayi County landmarks & regions
+    if (x > 4300 || z < -4380 || (x > 2400 && z > 13350)) {
+      let bestLm: (typeof CHIAYI_COUNTY_LANDMARKS)[number] | null = null;
+      let bestDist = Infinity;
+      for (const lm of CHIAYI_COUNTY_LANDMARKS) {
+        const d = Math.hypot(x - lm.x, z - lm.z);
+        if (d < 2200 && d < bestDist) {
+          bestDist = d;
+          bestLm = lm;
+        }
+      }
+      if (bestLm) return `嘉義縣${bestLm.township} · ${bestLm.name}`;
+      if (x >= 54000) return '嘉義縣阿里山鄉 · 阿里山森林山脈 (台18線)';
+      if (z >= 6000 && x >= 38000) return '嘉義縣大埔鄉 · 曾文水庫湖區 (台3線)';
+      if (x >= 36000) return '嘉義縣山線廊道 · 竹崎 / 梅山 / 觸口山區';
+      if (x >= 24000) return '嘉義市區 · 水上 / 民雄 / 大林台1線廊道';
+      if (z < -4380 && x < 4500) return '嘉義縣東石鄉 · 台17西濱沿海區';
+      return '嘉義縣嘉南平原 · 朴子 / 太保 / 鹿草 / 義竹 / 新港';
+    }
+
     if (z > 8300) {
       if (Math.hypot(x - -1375, z - 10105) < 160) return '臺南市北門區 · 南鯤鯓代天府';
       if (Math.hypot(x - -1720, z - 13000) < 180) return '臺南市北門區 · 井仔腳瓦盤鹽田';
@@ -823,7 +880,7 @@ export function buildBudaiWorld(
   tetraInst.computeBoundingSphere();
   scene.add(tetraInst);
 
-  // Real-Scale Taiwan Strait Ocean Shader
+  // Real-Scale Taiwan Strait Ocean Shader (with dynamic storm wave height & choppy whitecaps)
   const waterUniforms = {
     uTime: { value: 0 },
     uSunDir: { value: new THREE.Vector3(-0.82, 0.28, 0.48).normalize() },
@@ -831,6 +888,7 @@ export function buildBudaiWorld(
     uDeepColor: { value: new THREE.Color(0x072b42) },
     uShallowColor: { value: new THREE.Color(0x137d8c) },
     uDetailScale: { value: 1.0 },
+    uStormLevel: { value: 0.0 },
   };
   const waterNormalTex = track(createWaterNormalTexture(maxAnisotropy));
   waterNormalTex.repeat.set(160, 240);
@@ -838,13 +896,13 @@ export function buildBudaiWorld(
   const waterMaterial = track(
     new THREE.MeshPhysicalMaterial({
       color: 0x0b435c,
-      roughness: 0.09,
-      metalness: 0.06,
-      clearcoat: isMobileProfile ? 0 : isSoftwareGl ? 0.2 : 0.65,
-      clearcoatRoughness: 0.1,
+      roughness: 0.08,
+      metalness: 0.08,
+      clearcoat: isMobileProfile ? 0 : isSoftwareGl ? 0.25 : 0.72,
+      clearcoatRoughness: 0.08,
       normalMap: waterNormalTex,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      envMapIntensity: 1.1,
+      normalScale: new THREE.Vector2(0.54, 0.54),
+      envMapIntensity: 1.25,
     })
   );
 
@@ -855,9 +913,10 @@ export function buildBudaiWorld(
     shader.uniforms.uDeepColor = waterUniforms.uDeepColor;
     shader.uniforms.uShallowColor = waterUniforms.uShallowColor;
     shader.uniforms.uDetailScale = waterUniforms.uDetailScale;
+    shader.uniforms.uStormLevel = waterUniforms.uStormLevel;
 
     shader.vertexShader =
-      `uniform float uTime;\nvarying vec3 vWaterWorldPos;\nvarying float vWaveCrest;\n` +
+      `uniform float uTime;\nuniform float uStormLevel;\nvarying vec3 vWaterWorldPos;\nvarying float vWaveCrest;\n` +
       shader.vertexShader;
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -865,13 +924,14 @@ export function buildBudaiWorld(
       `
       #include <beginnormal_vertex>
       vec4 wPosN = modelMatrix * vec4(position, 1.0);
-      float ph1 = wPosN.x * 0.042 + wPosN.z * 0.018 + uTime * 1.45;
-      float ph2 = wPosN.z * 0.052 - wPosN.x * 0.021 - uTime * 1.18;
-      float ph3 = (wPosN.x + wPosN.z) * 0.088 + uTime * 1.95;
-      float ph4 = (wPosN.x * 0.65 - wPosN.z) * 0.135 - uTime * 2.35;
-      float dhdx = cos(ph1) * 0.042 * 0.18 + sin(ph2) * 0.021 * 0.14 + cos(ph3) * 0.088 * 0.075 + cos(ph4) * 0.0877 * 0.045;
-      float dhdz = cos(ph1) * 0.018 * 0.18 - sin(ph2) * 0.052 * 0.14 + cos(ph3) * 0.088 * 0.075 - cos(ph4) * 0.135 * 0.045;
-      objectNormal = normalize(vec3(-dhdx * 2.2, 1.0, -dhdz * 2.2));
+      float stormAmpN = 1.0 + uStormLevel * 1.45;
+      float ph1 = wPosN.x * 0.042 + wPosN.z * 0.018 + uTime * (1.45 + uStormLevel * 0.65);
+      float ph2 = wPosN.z * 0.052 - wPosN.x * 0.021 - uTime * (1.18 + uStormLevel * 0.55);
+      float ph3 = (wPosN.x + wPosN.z) * 0.088 + uTime * (1.95 + uStormLevel * 0.8);
+      float ph4 = (wPosN.x * 0.65 - wPosN.z) * 0.135 - uTime * (2.35 + uStormLevel * 0.9);
+      float dhdx = (cos(ph1) * 0.042 * 0.18 + sin(ph2) * 0.021 * 0.14 + cos(ph3) * 0.088 * 0.075 + cos(ph4) * 0.0877 * 0.045) * stormAmpN;
+      float dhdz = (cos(ph1) * 0.018 * 0.18 - sin(ph2) * 0.052 * 0.14 + cos(ph3) * 0.088 * 0.075 - cos(ph4) * 0.135 * 0.045) * stormAmpN;
+      objectNormal = normalize(vec3(-dhdx * 2.4, 1.0, -dhdz * 2.4));
       `
     );
 
@@ -880,19 +940,24 @@ export function buildBudaiWorld(
       `
       #include <begin_vertex>
       vec4 wPosPre = modelMatrix * vec4(transformed, 1.0);
-      float w1 = sin(wPosPre.x * 0.042 + wPosPre.z * 0.018 + uTime * 1.45) * 0.18;
-      float w2 = cos(wPosPre.z * 0.052 - wPosPre.x * 0.021 - uTime * 1.18) * 0.14;
-      float w3 = sin((wPosPre.x + wPosPre.z) * 0.088 + uTime * 1.95) * 0.075;
-      float w4 = sin((wPosPre.x * 0.65 - wPosPre.z) * 0.135 - uTime * 2.35) * 0.045;
-      float waveH = w1 + w2 + w3 + w4;
+      float stormAmp = 1.0 + uStormLevel * 1.45;
+      float sp1 = uTime * (1.45 + uStormLevel * 0.65);
+      float sp2 = uTime * (1.18 + uStormLevel * 0.55);
+      float sp3 = uTime * (1.95 + uStormLevel * 0.8);
+      float sp4 = uTime * (2.35 + uStormLevel * 0.9);
+      float w1 = sin(wPosPre.x * 0.042 + wPosPre.z * 0.018 + sp1) * 0.19;
+      float w2 = cos(wPosPre.z * 0.052 - wPosPre.x * 0.021 - sp2) * 0.15;
+      float w3 = sin((wPosPre.x + wPosPre.z) * 0.088 + sp3) * 0.08;
+      float w4 = sin((wPosPre.x * 0.65 - wPosPre.z) * 0.135 - sp4) * 0.05;
+      float waveH = (w1 + w2 + w3 + w4) * stormAmp;
       transformed.y += waveH;
-      vWaveCrest = smoothstep(0.14, 0.38, waveH);
+      vWaveCrest = smoothstep(0.14, 0.42 * stormAmp, waveH);
       vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
       `
     );
 
     shader.fragmentShader =
-      `uniform float uTime;\nuniform float uDetailScale;\nuniform vec3 uSunDir;\nuniform vec3 uSunColor;\nuniform vec3 uDeepColor;\nuniform vec3 uShallowColor;\nvarying vec3 vWaterWorldPos;\nvarying float vWaveCrest;\n` +
+      `uniform float uTime;\nuniform float uDetailScale;\nuniform float uStormLevel;\nuniform vec3 uSunDir;\nuniform vec3 uSunColor;\nuniform vec3 uDeepColor;\nuniform vec3 uShallowColor;\nvarying vec3 vWaterWorldPos;\nvarying float vWaveCrest;\n` +
       shader.fragmentShader;
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -905,7 +970,8 @@ export function buildBudaiWorld(
       float shallowFactor = clamp(max(coastProximity, max(estuaryProx * 0.85, lagoonProx)), 0.0, 1.0);
       vec3 waterTint = mix(uDeepColor, uShallowColor, shallowFactor);
       float swell = sin(vWaterWorldPos.x * 0.045 + vWaterWorldPos.z * 0.032 + uTime * 1.45) * 0.5 + 0.5;
-      waterTint *= (0.9 + 0.16 * swell);
+      float caustic = sin(vWaterWorldPos.x * 0.24 - uTime * 2.1) * sin(vWaterWorldPos.z * 0.27 + uTime * 1.8) * 0.5 + 0.5;
+      waterTint *= (0.88 + 0.16 * swell + 0.10 * shallowFactor * caustic);
 
       float shoreLineD = min(
         abs(vWaterWorldPos.x - (-140.0)),
@@ -913,13 +979,13 @@ export function buildBudaiWorld(
       );
       float estBankD = min(abs(vWaterWorldPos.z - 7400.0), abs(vWaterWorldPos.z - 8300.0));
       shoreLineD = min(shoreLineD, estBankD + step(vWaterWorldPos.x, -160.0) * 60.0);
-      float nearShore = smoothstep(18.0, 0.8, shoreLineD);
+      float nearShore = smoothstep(20.0, 0.8, shoreLineD);
       float surfWave = sin(vWaterWorldPos.x * 0.16 - uTime * 2.4 + sin(vWaterWorldPos.z * 0.08) * 1.6);
       float foamNoise = sin(vWaterWorldPos.z * 0.35 + uTime * 2.2) * cos(vWaterWorldPos.x * 0.32 - uTime * 1.7);
       float foamBand = nearShore * smoothstep(-0.1, 0.72, 0.38 + 0.35 * surfWave + 0.35 * foamNoise);
-      float crestWhitecap = vWaveCrest * 0.28 * smoothstep(0.0, 0.7, foamNoise + 0.4);
+      float crestWhitecap = vWaveCrest * (0.30 + uStormLevel * 0.42) * smoothstep(-0.05, 0.65, foamNoise + 0.42);
 
-      diffuseColor.rgb = mix(waterTint, vec3(0.88, 0.95, 0.99), clamp(foamBand * 0.72 + crestWhitecap, 0.0, 0.78));
+      diffuseColor.rgb = mix(waterTint, vec3(0.90, 0.96, 1.0), clamp(foamBand * 0.74 + crestWhitecap, 0.0, 0.84));
       `
     );
 
@@ -927,25 +993,25 @@ export function buildBudaiWorld(
       '#include <dithering_fragment>',
       `
       vec3 viewDirW = normalize(cameraPosition - vWaterWorldPos);
-      float rippleX = cos(vWaterWorldPos.x * 0.042 + vWaterWorldPos.z * 0.018 + uTime * 1.45) * 0.14 +
-                      sin(vWaterWorldPos.x * 0.38 + uTime * 2.5) * 0.09 * uDetailScale;
-      float rippleZ = cos(vWaterWorldPos.z * 0.052 - vWaterWorldPos.x * 0.021 - uTime * 1.18) * 0.14 +
-                      cos(vWaterWorldPos.z * 0.42 - uTime * 2.1) * 0.09 * uDetailScale;
+      float rippleX = cos(vWaterWorldPos.x * 0.042 + vWaterWorldPos.z * 0.018 + uTime * 1.45) * (0.14 + uStormLevel * 0.12) +
+                      sin(vWaterWorldPos.x * 0.38 + uTime * 2.5) * 0.11 * uDetailScale;
+      float rippleZ = cos(vWaterWorldPos.z * 0.052 - vWaterWorldPos.x * 0.021 - uTime * 1.18) * (0.14 + uStormLevel * 0.12) +
+                      cos(vWaterWorldPos.z * 0.42 - uTime * 2.1) * 0.11 * uDetailScale;
       vec3 waveN = normalize(vec3(-rippleX, 1.0, -rippleZ));
-      float fresnelW = pow(1.0 - max(dot(viewDirW, waveN), 0.0), 4.0);
+      float fresnelW = pow(1.0 - max(dot(viewDirW, waveN), 0.0), 3.6);
       vec3 reflDir = reflect(-viewDirW, waveN);
-      float sunGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 120.0);
-      gl_FragColor.rgb += uSunColor * (sunGlint * 1.05 * uDetailScale + fresnelW * 0.18 * uDetailScale);
+      float sunGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 110.0);
+      gl_FragColor.rgb += uSunColor * (sunGlint * 1.15 * uDetailScale + fresnelW * 0.24 * uDetailScale);
       #include <dithering_fragment>
       `
     );
   };
 
-  const makeOceanPatch = (w: number, d: number, segW: number, segD: number, wx: number, wz: number, receiveShadows = false) => {
+  const makeOceanPatch = (w: number, d: number, segW: number, segD: number, wx: number, wz: number, receiveShadows = false, wy = -1.28) => {
     const geo = track(new THREE.PlaneGeometry(w, d, segW, segD));
     geo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, waterMaterial);
-    mesh.position.set(wx, -1.28, wz);
+    mesh.position.set(wx, wy, wz);
     mesh.receiveShadow = receiveShadows;
     scene.add(mesh);
     return mesh;
@@ -959,6 +1025,10 @@ export function buildBudaiWorld(
   makeOceanPatch(8600, 2600, 20, 10, 4160, -5680, false); // North Sea
   makeOceanPatch(8600, 900, 28, 12, 4160, 7850, false); // Bazhang/Jishui Estuary
   makeOceanPatch(8600, 2500, 18, 10, 4160, 14600, false); // South Beimen Sea
+  // Chiayi County North Coast Sea (Dongshi West Strait) & Puzi River Channel & Zengwen Reservoir
+  makeOceanPatch(4200, 24000, 10, 16, -4520, -16200, false);
+  makeOceanPatch(28420, 160, 48, 4, 11790, -6440, false, -0.58);
+  makeOceanPatch(3700, 3800, 24, 24, 45400, 11500, false, 150.6);
 
   // Small Rural Streams (小河流) + Stone Embankments + Road Crossing Bridges
   BUDAI_SMALL_STREAMS.forEach((st) => {
@@ -4488,54 +4558,54 @@ export function buildBudaiWorld(
 
       const frontFaceZ = houseCenterZ + hDepth * 0.5;
 
-      // Floor slab cornice trims & rooftop parapet
+      // Floor slab cornice trims & rooftop parapet (3.1m per floor)
       for (let fl = 1; fl <= floors; fl++) {
-        const yTrim = Math.min(rh.houseH, fl * 3.4);
-        const trim = new THREE.Mesh(track(new THREE.BoxGeometry(hFront + 0.24, 0.22, hDepth + 0.24)), lowWallMat);
+        const yTrim = Math.min(rh.houseH, fl * 3.1);
+        const trim = new THREE.Mesh(track(new THREE.BoxGeometry(hFront + 0.24, 0.2, hDepth + 0.24)), lowWallMat);
         trim.position.set(0, yTrim, houseCenterZ);
         group.add(trim);
       }
       // Rooftop stair penthouse & sloped tile roof accent
       const penthouseW = hFront * 0.42;
       const penthouseD = hDepth * 0.44;
-      const penthouse = new THREE.Mesh(track(new THREE.BoxGeometry(penthouseW, 2.35, penthouseD)), wallMat);
-      penthouse.position.set(-hFront * 0.16, rh.houseH + 1.15, houseCenterZ - hDepth * 0.12);
+      const penthouse = new THREE.Mesh(track(new THREE.BoxGeometry(penthouseW, 2.25, penthouseD)), wallMat);
+      penthouse.position.set(-hFront * 0.16, rh.houseH + 1.1, houseCenterZ - hDepth * 0.12);
       penthouse.castShadow = true;
-      const penthouseRoof = new THREE.Mesh(track(new THREE.BoxGeometry(penthouseW + 0.4, 0.24, penthouseD + 0.4)), roofMat);
-      penthouseRoof.position.set(-hFront * 0.16, rh.houseH + 2.4, houseCenterZ - hDepth * 0.12);
+      const penthouseRoof = new THREE.Mesh(track(new THREE.BoxGeometry(penthouseW + 0.4, 0.22, penthouseD + 0.4)), roofMat);
+      penthouseRoof.position.set(-hFront * 0.16, rh.houseH + 2.3, houseCenterZ - hDepth * 0.12);
       group.add(penthouse, penthouseRoof);
 
-      // Ground floor canopy, main glass/wood double entry & windows
-      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.82, 0.16, 1.9)), houseCanopyMat);
-      canopy.position.set(0, 3.05, frontFaceZ + 0.95);
-      const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 2.4, 0.1)), ruralDoorMat);
-      door.position.set(0, 1.2, frontFaceZ + 0.04);
-      const winL = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 1.25, 0.09)), ruralWinMat);
-      winL.position.set(-hFront * 0.3, 1.7, frontFaceZ + 0.04);
-      const winR = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 1.25, 0.09)), ruralWinMat);
-      winR.position.set(hFront * 0.3, 1.7, frontFaceZ + 0.04);
+      // Ground floor canopy, main glass/wood double entry (2.15m real door height) & windows
+      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.82, 0.15, 1.85)), houseCanopyMat);
+      canopy.position.set(0, 2.85, frontFaceZ + 0.92);
+      const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.55, 2.15, 0.1)), ruralDoorMat);
+      door.position.set(0, 1.075, frontFaceZ + 0.04);
+      const winL = new THREE.Mesh(track(new THREE.BoxGeometry(1.55, 1.18, 0.09)), ruralWinMat);
+      winL.position.set(-hFront * 0.3, 1.55, frontFaceZ + 0.04);
+      const winR = new THREE.Mesh(track(new THREE.BoxGeometry(1.55, 1.18, 0.09)), ruralWinMat);
+      winR.position.set(hFront * 0.3, 1.55, frontFaceZ + 0.04);
       group.add(canopy, door, winL, winR);
 
       // 2F & 3F upper-floor windows + traditional Taiwanese balcony & black iron balustrade
       for (let fl = 2; fl <= floors; fl++) {
-        const baseY = (fl - 1) * 3.4;
-        const balSlab = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.68, 0.18, 1.35)), lowWallMat);
-        balSlab.position.set(0, baseY + 0.08, frontFaceZ + 0.68);
-        const balRail = buildIronFenceSpan(hFront * 0.66, 0.95);
-        balRail.position.set(0, baseY + 0.18, frontFaceZ + 1.32);
-        const uWinC = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 1.85, 0.09)), ruralWinMat);
-        uWinC.position.set(0, baseY + 1.25, frontFaceZ + 0.04);
-        const uWinL = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.35, 0.09)), ruralWinMat);
-        uWinL.position.set(-hFront * 0.33, baseY + 1.55, frontFaceZ + 0.04);
-        const uWinR = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 1.35, 0.09)), ruralWinMat);
-        uWinR.position.set(hFront * 0.33, baseY + 1.55, frontFaceZ + 0.04);
+        const baseY = (fl - 1) * 3.1;
+        const balSlab = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.68, 0.16, 1.3)), lowWallMat);
+        balSlab.position.set(0, baseY + 0.08, frontFaceZ + 0.65);
+        const balRail = buildIronFenceSpan(hFront * 0.66, 0.92);
+        balRail.position.set(0, baseY + 0.16, frontFaceZ + 1.28);
+        const uWinC = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 1.75, 0.09)), ruralWinMat);
+        uWinC.position.set(0, baseY + 1.15, frontFaceZ + 0.04);
+        const uWinL = new THREE.Mesh(track(new THREE.BoxGeometry(1.45, 1.25, 0.09)), ruralWinMat);
+        uWinL.position.set(-hFront * 0.33, baseY + 1.45, frontFaceZ + 0.04);
+        const uWinR = new THREE.Mesh(track(new THREE.BoxGeometry(1.45, 1.25, 0.09)), ruralWinMat);
+        uWinR.position.set(hFront * 0.33, baseY + 1.45, frontFaceZ + 0.04);
         group.add(balSlab, balRail, uWinC, uWinL, uWinR);
       }
 
-      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.55, 0.55, 1.55, 10)), villageTankMat);
-      tank.position.set(hFront * 0.3, rh.houseH + 0.85, houseCenterZ - hDepth * 0.22);
-      const ac = new THREE.Mesh(track(new THREE.BoxGeometry(0.88, 0.58, 0.38)), houseAcMat);
-      ac.position.set(-hFront * 0.35, 4.35, frontFaceZ + 0.2);
+      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.54, 0.54, 1.5, 10)), villageTankMat);
+      tank.position.set(hFront * 0.3, rh.houseH + 0.82, houseCenterZ - hDepth * 0.22);
+      const ac = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.56, 0.36)), houseAcMat);
+      ac.position.set(-hFront * 0.35, 3.9, frontFaceZ + 0.2);
       group.add(tank, ac);
 
       // 2) Front courtyard slab (透天厝前方大院子 + 花圃植栽)
@@ -4545,19 +4615,19 @@ export function buildBudaiWorld(
       group.add(yardSlab);
 
       [-1, 1].forEach((side) => {
-        const planter = new THREE.Mesh(track(new THREE.BoxGeometry(2.4, 0.38, 1.5)), lowWallMat);
-        planter.position.set(side * (frontW * 0.33), 0.24, yardCenterZ - yDepth * 0.18);
-        const soil = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 0.08, 1.2)), planterSoilMat);
-        soil.position.set(side * (frontW * 0.33), 0.42, yardCenterZ - yDepth * 0.18);
-        const shrub = new THREE.Mesh(track(new THREE.SphereGeometry(0.55, 7, 6)), planterFoliageMat);
-        shrub.position.set(side * (frontW * 0.33), 0.72, yardCenterZ - yDepth * 0.18);
+        const planter = new THREE.Mesh(track(new THREE.BoxGeometry(2.3, 0.36, 1.45)), lowWallMat);
+        planter.position.set(side * (frontW * 0.33), 0.22, yardCenterZ - yDepth * 0.18);
+        const soil = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.08, 1.15)), planterSoilMat);
+        soil.position.set(side * (frontW * 0.33), 0.4, yardCenterZ - yDepth * 0.18);
+        const shrub = new THREE.Mesh(track(new THREE.SphereGeometry(0.5, 7, 6)), planterFoliageMat);
+        shrub.position.set(side * (frontW * 0.33), 0.68, yardCenterZ - yDepth * 0.18);
         group.add(planter, soil, shrub);
       });
 
       // 3) Courtyard perimeter low brick/concrete base walls + black iron grille fences on top (矮牆 + 鐵柵欄圍籬)
-      const wallH = 0.78;
-      const ironFenceH = 0.96;
-      const wallT = 0.26;
+      const wallH = 0.72;
+      const ironFenceH = 0.9;
+      const wallT = 0.24;
       const sideWallL = new THREE.Mesh(track(new THREE.BoxGeometry(wallT, wallH, yDepth)), lowWallMat);
       sideWallL.position.set(-frontW * 0.5 + wallT * 0.5, wallH * 0.5, yardCenterZ);
       const sideWallR = new THREE.Mesh(track(new THREE.BoxGeometry(wallT, wallH, yDepth)), lowWallMat);
@@ -4585,15 +4655,15 @@ export function buildBudaiWorld(
       group.add(frontWallL, frontWallR, frontFenceL, frontFenceR);
 
       // 4) Brick gate pillars + top lantern caps + double wrought-iron grille gate leaves (鐵柵欄大門口)
-      const pillarOffset = rh.gateWidth * 0.5 + 0.28;
+      const pillarOffset = rh.gateWidth * 0.5 + 0.26;
       [-1, 1].forEach((side) => {
-        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.56, 2.08, 0.56)), lowWallMat);
-        pillar.position.set(side * pillarOffset, 1.04, gateEdgeZ - 0.28);
+        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.52, 1.92, 0.52)), lowWallMat);
+        pillar.position.set(side * pillarOffset, 0.96, gateEdgeZ - 0.26);
         pillar.castShadow = true;
-        const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 0.14, 0.68)), pillarCapMat);
-        cap.position.set(side * pillarOffset, 2.15, gateEdgeZ - 0.28);
-        const lamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.24, 0.24)), gateLampMat);
-        lamp.position.set(side * pillarOffset, 2.34, gateEdgeZ - 0.28);
+        const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.64, 0.13, 0.64)), pillarCapMat);
+        cap.position.set(side * pillarOffset, 1.99, gateEdgeZ - 0.26);
+        const lamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 0.22, 0.22)), gateLampMat);
+        lamp.position.set(side * pillarOffset, 2.16, gateEdgeZ - 0.26);
         group.add(pillar, cap, lamp);
       });
 
@@ -4601,15 +4671,15 @@ export function buildBudaiWorld(
         track(new THREE.BoxGeometry(rh.gateWidth + 0.4, 0.04, 0.12)),
         ironGateMat
       );
-      thresholdTrack.position.set(0, 0.15, gateEdgeZ - 0.28);
+      thresholdTrack.position.set(0, 0.15, gateEdgeZ - 0.26);
       group.add(thresholdTrack);
 
       const leafW = rh.gateWidth * 0.46;
-      const leafL = buildIronGateLeaf(leafW, 1.72);
-      leafL.position.set(-rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.28);
+      const leafL = buildIronGateLeaf(leafW, 1.56);
+      leafL.position.set(-rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.26);
       leafL.rotation.y = Math.PI * 0.4; // swung inward into courtyard so entrance is clear & prominent
-      const leafR = buildIronGateLeaf(leafW, 1.72);
-      leafR.position.set(rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.28);
+      const leafR = buildIronGateLeaf(leafW, 1.56);
+      leafR.position.set(rh.gateWidth * 0.5, 0.14, gateEdgeZ - 0.26);
       leafR.rotation.y = Math.PI - Math.PI * 0.4;
       group.add(leafL, leafR);
 
@@ -4778,16 +4848,16 @@ export function buildBudaiWorld(
         instCol.setHex(wallPalette[(dh.styleIdx + i) % wallPalette.length]);
         stdWallInst.setColorAt(i, instCol);
 
-        dummy.position.set(dh.x, 3.45, dh.z);
+        dummy.position.set(dh.x, 3.05, dh.z);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(dh.w + 0.7, 0.34, dh.d + 0.7);
+        dummy.scale.set(dh.w + 0.7, 0.3, dh.d + 0.7);
         dummy.updateMatrix();
         stdCanopyInst.setMatrixAt(i, dummy.matrix);
         instCol.setHex(canopyPalette[i % canopyPalette.length]);
         stdCanopyInst.setColorAt(i, instCol);
 
         const acSide = i % 2 === 0 ? 1 : -1;
-        dummy.position.set(dh.x + acSide * (dh.w / 2 + 0.2), 3.1, dh.z + ((i % 3) - 1) * 1.4);
+        dummy.position.set(dh.x + acSide * (dh.w / 2 + 0.2), 2.85, dh.z + ((i % 3) - 1) * 1.4);
         dummy.rotation.set(0, acSide > 0 ? Math.PI / 2 : -Math.PI / 2, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
@@ -4898,7 +4968,7 @@ export function buildBudaiWorld(
 
         const hallW = dh.w * 0.94;
         const hallD = dh.d * 0.34;
-        const hallH = 4.2;
+        const hallH = 3.8;
         const hallPos = toWorld(0, -dh.d * 0.28);
 
         // Red-brick courtyard pad (稻埕)
@@ -4918,7 +4988,7 @@ export function buildBudaiWorld(
         // 正身 Pitched Roof (ridge running along local X)
         dummy.position.set(hallPos.wx, hallH, hallPos.wz);
         dummy.rotation.set(0, dh.rotY + Math.PI / 2, 0);
-        dummy.scale.set(hallD + 0.8, 3.6, hallW + 0.8);
+        dummy.scale.set(hallD + 0.8, 3.2, hallW + 0.8);
         dummy.updateMatrix();
         syHallRoofInst.setMatrixAt(i, dummy.matrix);
         instCol.setHex(i % 3 === 0 ? 0xc2410c : 0xb91c1c);
@@ -4927,7 +4997,7 @@ export function buildBudaiWorld(
         // 左/右護龍 (Left & Right Flanking Wings)
         const wingW = dh.w * 0.24;
         const wingD = dh.d * 0.56;
-        const wingH = 3.4;
+        const wingH = 3.0;
         [-1, 1].forEach((side, wi) => {
           const wp = toWorld(side * (dh.w * 0.36), dh.d * 0.12);
           const slot = i * 2 + wi;
@@ -7349,7 +7419,7 @@ export function buildBudaiWorld(
   addInteriorAction(bCtx, 'fish_market_pier_fishing', -142, 72, '按 E 在觀光魚市碼頭海釣 (+魚獲收益 $120~240)', 'fishing', 0x0ea5e9);
   addInteriorAction(bCtx, 'haomeili_boardwalk_fishing', -1472, 5120, '按 E 在好美寮潟湖木棧道垂釣 (+紅蟳收益 $160)', 'fishing', 0x14b8a6);
 
-  // --- 12. 8 MISSION TRIGGER RINGS ---
+  // --- 12. 11 MISSION TRIGGER RINGS (Budai + 1:1 Chiayi County Missions) ---
   const missionDefs: Array<{
     id:
       | 'oyster_express'
@@ -7359,7 +7429,10 @@ export function buildBudaiWorld(
       | 'campus_courier'
       | 'beimen_salt_run'
       | 'puppet_delivery'
-      | 'sea_patrol';
+      | 'sea_patrol'
+      | 'dongshi_heist'
+      | 'thsr_intercept'
+      | 'alishan_convoy';
     x: number;
     z: number;
     label: string;
@@ -7373,9 +7446,438 @@ export function buildBudaiWorld(
     { id: 'beimen_salt_run', x: 1056, z: 9920, label: '北門井仔腳鹽田急送布袋魚市 (按 E 接取)', color: 0x38bdf8 },
     { id: 'puppet_delivery', x: 340, z: 48, label: '布袋戲偶急送登台 (按 E 接取)', color: 0xf43f5e },
     { id: 'sea_patrol', x: -348, z: -125, label: '海岸快艇巡航任務 (按 E 接取)', color: 0x0ea5e9 },
+    { id: 'dongshi_heist', x: -2072, z: -8290, label: '【GTA6縣級行動】東石漁人碼頭・台82線金庫截擊 (按 E 接取)', color: 0xf97316 },
+    { id: 'thsr_intercept', x: 16992, z: -9062, label: '【GTA6縣級行動】高鐵嘉義站特快護送至嘉義噴水圓環 (按 E 接取)', color: 0xeab308 },
+    { id: 'alishan_convoy', x: 44978, z: -7245, label: '【GTA6縣級行動】台18線阿里山山門軍武車隊攻頂 (按 E 接取)', color: 0x22c55e },
   ];
 
+  // --- 13. 1:1 CHIAYI COUNTY EXPANSION (全嘉義縣山海地形、10條省縣道、16處城鎮地標、農田魚塭草原、稀疏鐵門透天與7.5m電線桿路燈) ---
+  const buildChiayiRoadRibbons = () => {
+    const roadGeos: THREE.BufferGeometry[] = [];
+    const buildSegmentQuad = (
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      width: number
+    ) => {
+      const dist = Math.hypot(bx - ax, bz - az);
+      if (dist < 1) return;
+      const steps = Math.max(1, Math.ceil(dist / 120));
+      const tx = (bx - ax) / dist;
+      const tz = (bz - az) / dist;
+      const nx = -tz * (width * 0.5);
+      const nz = tx * (width * 0.5);
+
+      const verts: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const px = ax + (bx - ax) * t;
+        const pz = az + (bz - az) * t;
+        let py = getChiayiTerrainHeight(px, pz) + 0.085;
+        if (pz >= -6525 && pz <= -6355) {
+          const bt = (pz - -6525) / 170;
+          py += Math.sin(bt * Math.PI) * 2.8;
+        }
+        verts.push(px - nx, py, pz - nz, px + nx, py, pz + nz);
+        const vCoord = (t * dist) / 18;
+        uvs.push(0, vCoord, 1, vCoord);
+        if (i < steps) {
+          const row = i * 2;
+          indices.push(row, row + 1, row + 2, row + 1, row + 3, row + 2);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      g.setIndex(indices);
+      g.computeVertexNormals();
+      roadGeos.push(g);
+    };
+
+    for (const road of CHIAYI_COUNTY_ROADS) {
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const [ax, az] = road.points[i];
+        const [bx, bz] = road.points[i + 1];
+        buildSegmentQuad(ax, az, bx, bz, road.width);
+      }
+    }
+    if (roadGeos.length > 0) {
+      const merged = mergeGeometries(roadGeos, false);
+      roadGeos.forEach((g) => g.dispose());
+      if (merged) {
+        merged.computeBoundingBox();
+        merged.computeBoundingSphere();
+        const roadMesh = new THREE.Mesh(track(merged), sharedRoadMat);
+        roadMesh.receiveShadow = true;
+        scene.add(roadMesh);
+      }
+    }
+  };
+  buildChiayiRoadRibbons();
+
+  // Displaced 1:1 Chiayi County Mainland Terrain (North Dongshi -> Taibao/Chiayi City -> Foothills -> 860m Alishan)
+  const buildChiayiTerrainBlock = (
+    xMin: number,
+    xMax: number,
+    zMin: number,
+    zMax: number,
+    segX: number,
+    segZ: number
+  ) => {
+    const w = xMax - xMin;
+    const d = zMax - zMin;
+    const geo = track(new THREE.PlaneGeometry(w, d, segX, segZ));
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const col = new THREE.Color();
+    const cx = (xMin + xMax) * 0.5;
+    const cz = (zMin + zMax) * 0.5;
+    for (let i = 0; i < pos.count; i++) {
+      const wx = cx + pos.getX(i);
+      const wz = cz + pos.getZ(i);
+      let wy = getChiayiTerrainHeight(wx, wz) - 0.04;
+      // Carve Puzi River channel depression
+      if (wz >= -6525 && wz <= -6355 && wx <= 26000) {
+        wy = -1.6;
+      }
+      // Carve Zengwen Reservoir lake depression
+      if (wx >= 43400 && wx <= 47400 && wz >= 9500 && wz <= 13500) {
+        const dx = (wx - 45400) / 1850;
+        const dz = (wz - 11500) / 1900;
+        if (dx * dx + dz * dz <= 0.96) wy = 146.0;
+      }
+      pos.setY(i, wy);
+      if (wy < 15) {
+        col.setRGB(0.24, 0.36, 0.20); // 嘉南平原農田草綠
+      } else if (wy < 160) {
+        col.setRGB(0.18, 0.34, 0.19); // 竹崎 / 觸口淺山丘陵
+      } else if (wy < 450) {
+        col.setRGB(0.14, 0.30, 0.17); // 中海拔森林坡面
+      } else {
+        col.setRGB(0.12, 0.25, 0.16); // 阿里山高山紅檜林相
+      }
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const mat = track(
+      new THREE.MeshStandardMaterial({
+        map: coastalGrassTex,
+        vertexColors: true,
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.14,
+      })
+    );
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, 0, cz);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  };
+  // North-West & North Plains (Dongshi / Puzi / Xingang / Taibao / Minxiong / Dalin, above Budai z=-4380)
+  buildChiayiTerrainBlock(-2420, 36000, -28000, -4380, 96, 72);
+  // Central & South-Central Plains (Yizhu / Lucao / Shuishang / Chiayi City, east of Budai x=8500)
+  buildChiayiTerrainBlock(8500, 36000, -4380, 14500, 72, 56);
+  // Eastern Foothills & Alishan Mountain Range (Zhuqi / Chukou / Meishan / Dapu / 2170m Alishan)
+  buildChiayiTerrainBlock(36000, 72000, -28000, 14500, 140, 140);
+
+  // County Grasslands, Fishponds & Paddy Fields (conforming to terrain elevation)
+  if (CHIAYI_COUNTY_GRASSLANDS.length > 0) {
+    const grUnitGeo = track(new THREE.PlaneGeometry(1, 1));
+    grUnitGeo.rotateX(-Math.PI / 2);
+    const grInst = new THREE.InstancedMesh(grUnitGeo, lushGrassMat, CHIAYI_COUNTY_GRASSLANDS.length);
+    grInst.receiveShadow = true;
+    CHIAYI_COUNTY_GRASSLANDS.forEach((gr, idx) => {
+      const gy = getChiayiTerrainHeight(gr.cx, gr.cz) + 0.03;
+      dummy.position.set(gr.cx, gy, gr.cz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(gr.w, 1, gr.d);
+      dummy.updateMatrix();
+      grInst.setMatrixAt(idx, dummy.matrix);
+    });
+    grInst.instanceMatrix.needsUpdate = true;
+    grInst.computeBoundingSphere();
+    scene.add(grInst);
+  }
+  if (CHIAYI_COUNTY_PADDY_FIELDS.length > 0) {
+    const cpGeo = track(new THREE.PlaneGeometry(1, 1));
+    cpGeo.rotateX(-Math.PI / 2);
+    const cpInst = new THREE.InstancedMesh(cpGeo, paddyMat, CHIAYI_COUNTY_PADDY_FIELDS.length);
+    cpInst.receiveShadow = true;
+    CHIAYI_COUNTY_PADDY_FIELDS.forEach(([px, pz, pw, pd], idx) => {
+      const py = getChiayiTerrainHeight(px, pz) + 0.05;
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(pw, 1, pd);
+      dummy.updateMatrix();
+      cpInst.setMatrixAt(idx, dummy.matrix);
+    });
+    cpInst.instanceMatrix.needsUpdate = true;
+    cpInst.computeBoundingSphere();
+    scene.add(cpInst);
+  }
+  if (CHIAYI_COUNTY_FISHPONDS.length > 0) {
+    const cpDikeInst = new THREE.InstancedMesh(pondDikeUnitGeo, dikeMat, CHIAYI_COUNTY_FISHPONDS.length);
+    const cpWaterInst = new THREE.InstancedMesh(pondWaterUnitGeo, pondMat, CHIAYI_COUNTY_FISHPONDS.length);
+    const cpWheelInst = new THREE.InstancedMesh(pondWheelUnitGeo, paddleMat, CHIAYI_COUNTY_FISHPONDS.length);
+    const countySolarCount = CHIAYI_COUNTY_FISHPONDS.filter(([, , , , hs]) => hs).length;
+    const cpSolarInst = countySolarCount > 0 ? new THREE.InstancedMesh(pondSolarUnitGeo, solarMat, countySolarCount) : null;
+    let cSol = 0;
+    CHIAYI_COUNTY_FISHPONDS.forEach(([px, pz, pw, pd, hasSolar], idx) => {
+      const py = getChiayiTerrainHeight(px, pz);
+      dummy.position.set(px, py + 0.14, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(pw + 8, 1, pd + 8);
+      dummy.updateMatrix();
+      cpDikeInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(px, py + 0.32, pz);
+      dummy.scale.set(pw, 1, pd);
+      dummy.updateMatrix();
+      cpWaterInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(px, py + 0.48, pz);
+      dummy.rotation.set(0, 0, Math.PI / 2);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      cpWheelInst.setMatrixAt(idx, dummy.matrix);
+
+      if (hasSolar && cpSolarInst) {
+        dummy.position.set(px, py + 2.8, pz - pd * 0.28);
+        dummy.rotation.set(0.24, 0, 0);
+        dummy.scale.set(pw * 0.72, 1, pd * 0.22);
+        dummy.updateMatrix();
+        cpSolarInst.setMatrixAt(cSol++, dummy.matrix);
+      }
+    });
+    [cpDikeInst, cpWaterInst, cpWheelInst, cpSolarInst].forEach((inst) => {
+      if (!inst) return;
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      scene.add(inst);
+    });
+  }
+
+  // Sparse Chiayi County Rural Homesteads (稀疏台灣鄉下透天厝 + 前院 + 雙開鐵門)
+  if (CHIAYI_RURAL_HOMESTEADS.length > 0) {
+    const cYardFloorMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, normalMap: paverNormalTex, normalScale: new THREE.Vector2(0.42, 0.42), roughness: 0.88 })
+    );
+    const cLowWallMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82 }));
+    const cIronGateMat = track(new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.35 }));
+    const cCapMat = track(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72 }));
+
+    CHIAYI_RURAL_HOMESTEADS.forEach((rh) => {
+      const baseY = getChiayiTerrainHeight(rh.x, rh.z);
+      buildingFootprints.push({ x: rh.x, z: rh.z, w: rh.totalW, d: rh.totalD, color: '#d97706' });
+
+      const nsFacing = rh.doorSide === 'north' || rh.doorSide === 'south';
+      const frontW = nsFacing ? rh.totalW : rh.totalD;
+      const depthD = nsFacing ? rh.totalD : rh.totalW;
+      const hFront = nsFacing ? rh.houseW : rh.houseD;
+      const hDepth = nsFacing ? rh.houseD : rh.houseW;
+      const yDepth = depthD - hDepth;
+      const houseCenterZ = -depthD * 0.5 + hDepth * 0.5;
+      const yardCenterZ = depthD * 0.5 - yDepth * 0.5;
+      const gateEdgeZ = depthD * 0.5;
+
+      const grp = new THREE.Group();
+      grp.position.set(rh.x, baseY, rh.z);
+      grp.rotation.y = rh.rotY;
+
+      const wallMat = villageWallMats[rh.styleIdx % villageWallMats.length];
+      const roofMat = villageRoofMats[rh.styleIdx % villageRoofMats.length];
+      const body = new THREE.Mesh(track(new THREE.BoxGeometry(hFront, rh.houseH, hDepth)), wallMat);
+      body.position.set(0, rh.houseH * 0.5, houseCenterZ);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      grp.add(body);
+
+      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(hFront * 0.8, 0.15, 1.8)), houseCanopyMat);
+      canopy.position.set(0, 2.85, houseCenterZ + hDepth * 0.5 + 0.9);
+      const roof = new THREE.Mesh(track(new THREE.BoxGeometry(hFront + 0.5, 0.3, hDepth + 0.5)), roofMat);
+      roof.position.set(0, rh.houseH + 0.15, houseCenterZ);
+      const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(0.54, 0.54, 1.5, 10)), villageTankMat);
+      tank.position.set(hFront * 0.28, rh.houseH + 0.98, houseCenterZ - hDepth * 0.2);
+      grp.add(canopy, roof, tank);
+
+      // Front Yard + Low Perimeter Walls + Double Iron Gate
+      const yardSlab = new THREE.Mesh(track(new THREE.BoxGeometry(frontW, 0.16, yDepth)), cYardFloorMat);
+      yardSlab.position.set(0, 0.08, yardCenterZ);
+      yardSlab.receiveShadow = true;
+      grp.add(yardSlab);
+
+      const wallH = 0.95;
+      const sideWL = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, wallH, yDepth)), cLowWallMat);
+      sideWL.position.set(-frontW * 0.5 + 0.13, wallH * 0.5, yardCenterZ);
+      const sideWR = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, wallH, yDepth)), cLowWallMat);
+      sideWR.position.set(frontW * 0.5 - 0.13, wallH * 0.5, yardCenterZ);
+      grp.add(sideWL, sideWR);
+
+      const frontSegW = Math.max(1.2, (frontW - rh.gateWidth - 1.2) * 0.5);
+      const frontSegOff = rh.gateWidth * 0.5 + 0.56 + frontSegW * 0.5;
+      [-frontSegOff, frontSegOff].forEach((fx) => {
+        const fw = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, wallH, 0.26)), cLowWallMat);
+        fw.position.set(fx, wallH * 0.5, gateEdgeZ - 0.13);
+        const topRail = new THREE.Mesh(track(new THREE.BoxGeometry(frontSegW, 0.62, 0.08)), cIronGateMat);
+        topRail.position.set(fx, wallH + 0.32, gateEdgeZ - 0.13);
+        grp.add(fw, topRail);
+      });
+
+      [-1, 1].forEach((side) => {
+        const px = side * (rh.gateWidth * 0.5 + 0.26);
+        const pil = new THREE.Mesh(track(new THREE.BoxGeometry(0.52, 1.92, 0.52)), cLowWallMat);
+        pil.position.set(px, 0.96, gateEdgeZ - 0.26);
+        const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.13, 0.62)), cCapMat);
+        cap.position.set(px, 1.99, gateEdgeZ - 0.26);
+        const leaf = new THREE.Mesh(track(new THREE.BoxGeometry(rh.gateWidth * 0.45, 1.54, 0.08)), cIronGateMat);
+        leaf.position.set(side * (rh.gateWidth * 0.5 - 0.15), 0.9, gateEdgeZ - 0.26 - 0.85);
+        leaf.rotation.y = side > 0 ? Math.PI * 0.58 : -Math.PI * 0.58;
+        grp.add(pil, cap, leaf);
+      });
+
+      scene.add(grp);
+      colliders.push({
+        minX: rh.houseX - rh.houseW * 0.5,
+        maxX: rh.houseX + rh.houseW * 0.5,
+        minZ: rh.houseZ - rh.houseD * 0.5,
+        maxZ: rh.houseZ + rh.houseD * 0.5,
+        minY: baseY - 1.0,
+        maxY: baseY + rh.houseH + 2.5,
+      });
+    });
+  }
+
+  // Sparse County Utility-Pole-Mounted Streetlights (11.5m concrete poles + 7.50m height / 1.85m arm streetlights)
+  const countyPoleLamps = getChiayiUtilityPoleStreetlights(320);
+  if (countyPoleLamps.length > 0) {
+    const cPoleInst = new THREE.InstancedMesh(uPoleGeo, uPoleMat, countyPoleLamps.length);
+    const cCollarInst = new THREE.InstancedMesh(uPoleCollarGeo, uPoleReflectMat, countyPoleLamps.length);
+    const cArmGeo = track(new THREE.CylinderGeometry(0.055, 0.075, COUNTY_POLE_LAMP_ARM_M, 6));
+    cArmGeo.rotateZ(Math.PI / 2 - 0.14);
+    cArmGeo.translate(-COUNTY_POLE_LAMP_ARM_M * 0.5, COUNTY_STREETLAMP_HEIGHT_M + 0.12, 0);
+    const cArmInst = new THREE.InstancedMesh(cArmGeo, signalPoleMat, countyPoleLamps.length);
+    const cHeadGeo = track(new THREE.BoxGeometry(0.92, 0.18, 0.42));
+    cHeadGeo.translate(-COUNTY_POLE_LAMP_ARM_M, COUNTY_STREETLAMP_HEIGHT_M + 0.24, 0);
+    const cHeadInst = new THREE.InstancedMesh(cHeadGeo, signalPoleMat, countyPoleLamps.length);
+    const cBulbGeo = track(new THREE.BoxGeometry(0.74, 0.09, 0.3));
+    cBulbGeo.translate(-COUNTY_POLE_LAMP_ARM_M, COUNTY_STREETLAMP_HEIGHT_M + 0.14, 0);
+    const cBulbInst = new THREE.InstancedMesh(cBulbGeo, bulbMat, countyPoleLamps.length);
+
+    countyPoleLamps.forEach((cl, idx) => {
+      dummy.position.set(cl.x, cl.y, cl.z);
+      dummy.rotation.set(0, cl.rotY + Math.PI / 2, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      cPoleInst.setMatrixAt(idx, dummy.matrix);
+      cCollarInst.setMatrixAt(idx, dummy.matrix);
+      cArmInst.setMatrixAt(idx, dummy.matrix);
+      cHeadInst.setMatrixAt(idx, dummy.matrix);
+      cBulbInst.setMatrixAt(idx, dummy.matrix);
+    });
+    [cPoleInst, cCollarInst, cArmInst, cHeadInst, cBulbInst].forEach((inst) => {
+      inst.frustumCulled = false;
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      scene.add(inst);
+    });
+  }
+
+  // 16 Iconic Chiayi County Town Landmarks (Dongshi, Puzi, NPM Southern, THSR, Shuishang, Chiayi Fountain, Minxiong, Dalin, Zhuqi, Chukou, Meishan, Dapu, Alishan)
+  const countyAccentMat = track(new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.4, roughness: 0.35 }));
+  const countyRedRoofMat = track(new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 }));
+  const countyDarkSteelMat = track(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.32 }));
+  const countyCedarTrunkMat = track(new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.92 }));
+  const countyCedarLeafMat = track(new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.86 }));
+
+  CHIAYI_COUNTY_LANDMARKS.forEach((lm) => {
+    const baseY = lm.elevationM;
+    const grp = new THREE.Group();
+    grp.position.set(lm.x, baseY, lm.z);
+
+    // Paved town square plaza pad + glowing signboard
+    const plazaPad = new THREE.Mesh(track(new THREE.BoxGeometry(110, 0.22, 110)), plazaMat);
+    plazaPad.position.set(0, 0.08, 0);
+    plazaPad.receiveShadow = true;
+    grp.add(plazaPad);
+
+    const signTex = track(createSignboardTexture(lm.name, `${lm.township} · ${lm.subtitle}`, '#0f172a', '#ffffff', lm.color, maxAnisotropy));
+    const signMat = track(
+      new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: 0xffffff, emissiveIntensity: 0.5 })
+    );
+    signEmissiveMats.push(signMat);
+    const signBoard = new THREE.Mesh(track(new THREE.BoxGeometry(11, 2.8, 0.4)), signMat);
+    signBoard.position.set(0, 6.4, 34);
+    const postL = new THREE.Mesh(track(new THREE.CylinderGeometry(0.18, 0.22, 6.4, 8)), countyDarkSteelMat);
+    postL.position.set(-4.6, 3.2, 34);
+    const postR = postL.clone();
+    postR.position.set(4.6, 3.2, 34);
+    grp.add(signBoard, postL, postR);
+
+    if (lm.kind === 'temple') {
+      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(24, 6.4, 18)), countyRedRoofMat);
+      hall.position.set(0, 3.2, -16);
+      const lowerRoof = new THREE.Mesh(track(new THREE.ConeGeometry(18, 3.4, 4)), countyAccentMat);
+      lowerRoof.rotation.y = Math.PI / 4;
+      lowerRoof.position.set(0, 7.8, -16);
+      const upperRoof = new THREE.Mesh(track(new THREE.ConeGeometry(12, 3.0, 4)), countyAccentMat);
+      upperRoof.rotation.y = Math.PI / 4;
+      upperRoof.position.set(0, 10.2, -16);
+      grp.add(hall, lowerRoof, upperRoof);
+      colliders.push({ minX: lm.x - 12, maxX: lm.x + 12, minZ: lm.z - 25, maxZ: lm.z - 7, minY: baseY, maxY: baseY + 11 });
+    } else if (lm.kind === 'station' || lm.kind === 'museum') {
+      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(36, 9.5, 22)), lm.id === 'npm_southern' ? countyDarkSteelMat : countyAccentMat);
+      hall.position.set(0, 4.75, -18);
+      const wing = new THREE.Mesh(track(new THREE.CylinderGeometry(14, 16, 28, 12, 1, false, 0, Math.PI)), countyDarkSteelMat);
+      wing.rotation.z = Math.PI / 2;
+      wing.rotation.y = Math.PI / 2;
+      wing.scale.set(1, 0.35, 1.4);
+      wing.position.set(0, 9.8, -18);
+      grp.add(hall, wing);
+      colliders.push({ minX: lm.x - 18, maxX: lm.x + 18, minZ: lm.z - 29, maxZ: lm.z - 7, minY: baseY, maxY: baseY + 14 });
+    } else if (lm.kind === 'alpine' || lm.kind === 'nature') {
+      // Mountain sacred red cedars & wooden torii archway
+      [-14, 14].forEach((tx) => {
+        const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(1.1, 1.6, 22, 8)), countyCedarTrunkMat);
+        trunk.position.set(tx, 11, -18);
+        const crown = new THREE.Mesh(track(new THREE.ConeGeometry(6.8, 15, 8)), countyCedarLeafMat);
+        crown.position.set(tx, 21, -18);
+        grp.add(trunk, crown);
+        colliders.push({ minX: lm.x + tx - 1.8, maxX: lm.x + tx + 1.8, minZ: lm.z - 20, maxZ: lm.z - 16, minY: baseY, maxY: baseY + 24 });
+      });
+      const gateL = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.55, 8.2, 8)), countyRedRoofMat);
+      gateL.position.set(-5.2, 4.1, -4);
+      const gateR = gateL.clone();
+      gateR.position.set(5.2, 4.1, -4);
+      const beam = new THREE.Mesh(track(new THREE.BoxGeometry(13.6, 0.85, 1.1)), countyRedRoofMat);
+      beam.position.set(0, 7.8, -4);
+      grp.add(gateL, gateR, beam);
+    } else {
+      // Civic landmark monument / central fountain / harbor pavilion
+      const basePool = new THREE.Mesh(track(new THREE.CylinderGeometry(12, 13, 1.1, 24)), countyDarkSteelMat);
+      basePool.position.set(0, 0.55, -12);
+      const obelisk = new THREE.Mesh(track(new THREE.CylinderGeometry(1.1, 2.2, 14, 10)), countyAccentMat);
+      obelisk.position.set(0, 7.5, -12);
+      grp.add(basePool, obelisk);
+      colliders.push({ minX: lm.x - 11, maxX: lm.x + 11, minZ: lm.z - 23, maxZ: lm.z - 1, minY: baseY, maxY: baseY + 14 });
+    }
+
+    scene.add(grp);
+    buildingFootprints.push({ x: lm.x, z: lm.z, w: 40, d: 40, color: lm.color });
+  });
+
+  // Chiayi City Cultural Night Market Turkey-Rice Feast Heal Station
+  addInteriorAction(bCtx, 'chiayi_turkey_rice_heal', 30010, -11340, '按 E 品嚐嘉義中央噴水圓環火雞肉飯 ($60 回復滿血)', 'restaurant_heal', 0x38bdf8);
+
   const missionTriggers = missionDefs.map((m) => {
+    const my = groundHeightAt(m.x, m.z);
     const ringMesh = new THREE.Mesh(
       track(new THREE.CylinderGeometry(2.8, 2.8, 2.4, 24, 1, true)),
       track(
@@ -7388,7 +7890,7 @@ export function buildBudaiWorld(
         })
       )
     );
-    ringMesh.position.set(m.x, 1.2, m.z);
+    ringMesh.position.set(m.x, my + 1.2, m.z);
     scene.add(ringMesh);
     return { id: m.id, x: m.x, z: m.z, label: m.label, ringMesh };
   });
@@ -7461,8 +7963,55 @@ export function buildBudaiWorld(
     disposables.length = 0;
   };
 
+  // Spatial Hash Grid (128m cells) for O(1) collision queries across 1:1 Chiayi County
+  const GRID_CELL_M = 128;
+  const colliderGrid = new Map<string, BoxCollider[]>();
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    const gx0 = Math.floor(c.minX / GRID_CELL_M);
+    const gx1 = Math.floor(c.maxX / GRID_CELL_M);
+    const gz0 = Math.floor(c.minZ / GRID_CELL_M);
+    const gz1 = Math.floor(c.maxZ / GRID_CELL_M);
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const k = `${gx}_${gz}`;
+        let bucket = colliderGrid.get(k);
+        if (!bucket) {
+          bucket = [];
+          colliderGrid.set(k, bucket);
+        }
+        bucket.push(c);
+      }
+    }
+  }
+  const _nearbyColliderOut: BoxCollider[] = [];
+  const _nearbyColliderSeen = new Set<BoxCollider>();
+  const queryNearbyColliders = (x: number, z: number, radius = 24): BoxCollider[] => {
+    _nearbyColliderOut.length = 0;
+    _nearbyColliderSeen.clear();
+    const gx0 = Math.floor((x - radius) / GRID_CELL_M);
+    const gx1 = Math.floor((x + radius) / GRID_CELL_M);
+    const gz0 = Math.floor((z - radius) / GRID_CELL_M);
+    const gz1 = Math.floor((z + radius) / GRID_CELL_M);
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const bucket = colliderGrid.get(`${gx}_${gz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const c = bucket[i];
+          if (!_nearbyColliderSeen.has(c)) {
+            _nearbyColliderSeen.add(c);
+            _nearbyColliderOut.push(c);
+          }
+        }
+      }
+    }
+    return _nearbyColliderOut;
+  };
+
   return {
     colliders,
+    queryNearbyColliders,
     ramps,
     collectibles,
     seaSalvageItems,
@@ -7499,7 +8048,7 @@ export function buildBudaiWorld(
     fuelZone: { x: 1018, z: 58.5, radius: 5.5 },
     gunShopZone: { x: 306, z: 118, radius: 11.0 },
     missionTriggers,
-    landmarks: BUDAI_LANDMARKS,
+    landmarks: [...BUDAI_LANDMARKS, ...CHIAYI_COUNTY_LANDMARKS],
     roadAvenuesX: ROAD_AVENUES_X,
     roadStreetsZ: ROAD_STREETS_Z,
     disposables,

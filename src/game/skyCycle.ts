@@ -438,12 +438,21 @@ const WEATHER_NEXT: Record<WeatherState, Array<[WeatherState, number]>> = {
 
 const randRange = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 
+export interface WeatherTransitionSummary {
+  current: WeatherState;
+  currentLabel: string;
+  next: WeatherState | null;
+  nextLabel: string | null;
+  isTransitioning: boolean;
+  stageCountdownSec: number;
+}
+
 export class WeatherDirector {
   state: WeatherState = 'clear';
   readonly levels: WeatherLevels = { cloud: 0, rain: 0, storm: 0, haze: 0, wetness: 0 };
   flash = 0;
   private target: WeatherLevels = { ...WEATHER_TARGET.clear };
-  private stateTimer = randRange(120, 240); // 真實秒數
+  private stateTimer = randRange(58, 98); // 真實秒數（更活躍的動態天氣輪替）
   private thunderTimer = 0;
   private transitionQueue: WeatherState[] = [];
   private stageHoldSec = 14;
@@ -453,12 +462,30 @@ export class WeatherDirector {
     return this.transitionQueue.length;
   }
 
+  /** 查詢目前動態天氣階段過場狀態與濕滑演化摘要 */
+  getTransitionSummary(): WeatherTransitionSummary {
+    const queuedNext = this.transitionQueue.length > 0 ? this.transitionQueue[0] : null;
+    const settling =
+      Math.abs(this.target.cloud - this.levels.cloud) > 0.06 ||
+      Math.abs(this.target.rain - this.levels.rain) > 0.06 ||
+      Math.abs(this.target.wetness - this.levels.wetness) > 0.06 ||
+      Math.abs(this.target.haze - this.levels.haze) > 0.06;
+    return {
+      current: this.state,
+      currentLabel: WEATHER_LABEL[this.state],
+      next: queuedNext,
+      nextLabel: queuedNext ? WEATHER_LABEL[queuedNext] : null,
+      isTransitioning: queuedNext !== null || settling,
+      stageCountdownSec: Math.max(0, Math.ceil(this.stateTimer)),
+    };
+  }
+
   /** 手動切換天氣（測試與選單用）：立即推進大半過渡強度，其餘平滑補齊，讓視覺與抓地力即時有感。 */
   force(next: WeatherState): void {
     this.transitionQueue.length = 0;
     this.state = next;
     this.target = WEATHER_TARGET[next];
-    this.stateTimer = randRange(140, 260);
+    this.stateTimer = randRange(75, 130);
     // Snap 80% immediately on manual toggle so rain, wet asphalt sheen, and haze appear right away
     this.levels.cloud += (this.target.cloud - this.levels.cloud) * 0.8;
     this.levels.rain += (this.target.rain - this.levels.rain) * 0.8;
@@ -515,7 +542,7 @@ export class WeatherDirector {
     if (this.stateTimer <= 0) {
       if (this.transitionQueue.length > 0) {
         const next = this.transitionQueue.shift()!;
-        this.stateTimer = this.transitionQueue.length > 0 ? this.stageHoldSec : randRange(120, 240);
+        this.stateTimer = this.transitionQueue.length > 0 ? this.stageHoldSec : randRange(62, 110);
         if (next !== this.state) {
           this.state = next;
           this.target = WEATHER_TARGET[next];
@@ -525,7 +552,7 @@ export class WeatherDirector {
           }
         }
       } else {
-        this.stateTimer = randRange(120, 240);
+        this.stateTimer = randRange(58, 98);
         let next = this.pickNext();
         // 自然天氣演變：晴朗不直接跳暴雨、暴雨不直接跳晴朗，先經多雲過渡累積雲層／逐漸放晴
         if (
@@ -534,7 +561,7 @@ export class WeatherDirector {
         ) {
           this.transitionQueue.push(next);
           next = 'overcast';
-          this.stageHoldSec = randRange(22, 38);
+          this.stageHoldSec = randRange(14, 24);
           this.stateTimer = this.stageHoldSec;
         }
         if (next !== this.state) {

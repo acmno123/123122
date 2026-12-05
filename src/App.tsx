@@ -120,6 +120,8 @@ const INITIAL_HUD: HudSnapshot = {
   timePhaseLabel: '布袋黃金夕陽',
   weather: 'clear',
   weatherLabel: '晴朗',
+  weatherNextLabel: null,
+  weatherTransitioning: false,
   roadWetness: 0,
   tireGrip: 1,
   surfaceType: 'asphalt',
@@ -165,6 +167,8 @@ const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
   engineRpm: 0,
   currentGear: 1,
+  gearMaxSpeedKmh: 0,
+  revLimiterActive: false,
   transmissionMode: 'auto',
   isShifting: false,
   throttleInput: false,
@@ -204,7 +208,7 @@ const INITIAL_HUD: HudSnapshot = {
   missionCutscene: null,
   story: {
     chapter: 1,
-    totalChapters: 18,
+    totalChapters: 24,
     chapterTitle: '第 1 章：港灣暗流',
     objective: '駕車跨越布新橋，前往「高跟鞋教堂海景公園」北側與線人會合',
     targetX: -220,
@@ -296,8 +300,135 @@ const INITIAL_HUD: HudSnapshot = {
   rainScreenIntensity: 0,
 };
 
+function CollisionShakeVisualManager({
+  active,
+  vehicleDamage,
+  viewportTargetRef,
+}: {
+  active: boolean;
+  vehicleDamage: number;
+  viewportTargetRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const topEdgeRef = useRef<HTMLDivElement | null>(null);
+  const bottomEdgeRef = useRef<HTMLDivElement | null>(null);
+  const leftEdgeRef = useRef<HTMLDivElement | null>(null);
+  const rightEdgeRef = useRef<HTMLDivElement | null>(null);
+  const damageRef = useRef(vehicleDamage);
+  damageRef.current = vehicleDamage;
+
+  useEffect(() => {
+    const viewportEl = viewportTargetRef.current;
+    if (!active) {
+      if (viewportEl) {
+        viewportEl.style.transform = '';
+      }
+      return;
+    }
+
+    let rafId = 0;
+    let lastTick = 0;
+
+    const tick = (now: number) => {
+      rafId = window.requestAnimationFrame(tick);
+      // ~30Hz randomized flicker cadence for gritty physical impact feel without excess layout thrash
+      if (now - lastTick < 32) return;
+      lastTick = now;
+
+      const dmg = Math.max(0.5, Math.min(1, damageRef.current));
+      const severity = Math.max(0, Math.min(1, (dmg - 0.5) * 2));
+      const flickerA = 0.25 + Math.random() * 0.75;
+      const flickerB = 0.2 + Math.random() * 0.8;
+      const strobeSpike = Math.random() < 0.28 + severity * 0.35 ? 1 : 0.45;
+
+      const borderAlpha = Math.min(0.95, (0.32 + severity * 0.52) * flickerA * strobeSpike);
+      const glowAlpha = Math.min(0.72, (0.18 + severity * 0.44) * flickerB);
+      const borderWidthPx = Math.round(3 + severity * 7 * (0.7 + Math.random() * 0.5));
+      const insetSpreadPx = Math.round(28 + severity * 64 * flickerA);
+
+      if (overlayRef.current) {
+        overlayRef.current.style.borderWidth = `${borderWidthPx}px`;
+        overlayRef.current.style.borderColor = `rgba(239, 68, 68, ${borderAlpha.toFixed(3)})`;
+        overlayRef.current.style.boxShadow = [
+          `inset 0 0 ${insetSpreadPx}px rgba(220, 38, 38, ${glowAlpha.toFixed(3)})`,
+          `inset 0 0 ${Math.round(insetSpreadPx * 1.9)}px rgba(153, 27, 27, ${(glowAlpha * 0.55).toFixed(3)})`,
+        ].join(', ');
+      }
+
+      if (topEdgeRef.current) {
+        topEdgeRef.current.style.opacity = String((Math.random() * (0.35 + severity * 0.65)).toFixed(2));
+      }
+      if (bottomEdgeRef.current) {
+        bottomEdgeRef.current.style.opacity = String((Math.random() * (0.35 + severity * 0.65)).toFixed(2));
+      }
+      if (leftEdgeRef.current) {
+        leftEdgeRef.current.style.opacity = String((Math.random() * (0.3 + severity * 0.65)).toFixed(2));
+      }
+      if (rightEdgeRef.current) {
+        rightEdgeRef.current.style.opacity = String((Math.random() * (0.3 + severity * 0.65)).toFixed(2));
+      }
+
+      if (viewportTargetRef.current) {
+        const amp = 1.1 + severity * 3.4;
+        const jx = (Math.random() * 2 - 1) * amp * strobeSpike;
+        const jy = (Math.random() * 2 - 1) * amp * strobeSpike;
+        const rot = (Math.random() * 2 - 1) * (0.08 + severity * 0.24) * strobeSpike;
+        viewportTargetRef.current.style.transform = `translate3d(${jx.toFixed(2)}px, ${jy.toFixed(2)}px, 0) rotate(${rot.toFixed(3)}deg)`;
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (viewportTargetRef.current) {
+        viewportTargetRef.current.style.transform = '';
+      }
+    };
+  }, [active, viewportTargetRef]);
+
+  if (!active) return null;
+
+  const pct = Math.min(100, Math.round(vehicleDamage * 100));
+
+  return (
+    <div
+      ref={overlayRef}
+      aria-hidden="true"
+      data-collision-shake-manager="true"
+      className="fixed inset-0 z-[8] pointer-events-none border-solid will-change-transform"
+      style={{
+        borderWidth: '4px',
+        borderColor: 'rgba(239, 68, 68, 0.65)',
+        boxShadow: 'inset 0 0 42px rgba(220, 38, 38, 0.42)',
+      }}
+    >
+      {/* 隨機閃爍紅光四邊感應條 */}
+      <div
+        ref={topEdgeRef}
+        className="absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-red-600/45 via-rose-500/18 to-transparent"
+      />
+      <div
+        ref={bottomEdgeRef}
+        className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-red-600/45 via-rose-500/18 to-transparent"
+      />
+      <div
+        ref={leftEdgeRef}
+        className="absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-red-600/45 via-rose-500/16 to-transparent"
+      />
+      <div
+        ref={rightEdgeRef}
+        className="absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-red-600/45 via-rose-500/16 to-transparent"
+      />
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded bg-red-950/90 border border-red-400/70 text-[10px] font-black tracking-widest text-red-200 uppercase shadow-[0_0_14px_rgba(239,68,68,0.55)] font-mono-num">
+        CHASSIS IMPACT · 車體劇烈撞擊損傷 {pct}%
+      </div>
+    </div>
+  );
+}
+
 function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void }) {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const viewportShakeRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BudaiEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [showFullMap, setShowFullMap] = useState(false);
@@ -481,7 +612,15 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#060911]">
-      <div ref={canvasMountRef} className="w-full h-full" />
+      <div ref={viewportShakeRef} className="w-full h-full will-change-transform">
+        <div ref={canvasMountRef} className="w-full h-full" />
+      </div>
+
+      <CollisionShakeVisualManager
+        active={hud.phase === 'playing' && hud.inVehicle && hud.vehicleDamage > 0.5}
+        vehicleDamage={hud.vehicleDamage}
+        viewportTargetRef={viewportShakeRef}
+      />
 
       {!hud.loading?.ready && (
         <div
@@ -581,14 +720,10 @@ function BudaiAppContent({ onFatalError }: { onFatalError: (err: Error) => void 
           className="fixed inset-0 z-[6] pointer-events-none transition-opacity duration-150"
           style={{
             opacity: Math.min(0.92, hud.tireSlipIntensity),
-            backdropFilter: `blur(${(1 + hud.tireSlipIntensity * 4).toFixed(2)}px)`,
-            WebkitBackdropFilter: `blur(${(1 + hud.tireSlipIntensity * 4).toFixed(2)}px)`,
-            maskImage: 'radial-gradient(circle at center, transparent 42%, black 88%)',
-            WebkitMaskImage: 'radial-gradient(circle at center, transparent 42%, black 88%)',
             background:
               hud.surfaceType === 'sand'
-                ? `radial-gradient(circle at center, transparent 54%, rgba(217, 159, 76, ${(hud.tireSlipIntensity * 0.24).toFixed(2)}) 100%)`
-                : `radial-gradient(circle at center, transparent 54%, rgba(56, 189, 248, ${(hud.tireSlipIntensity * 0.22).toFixed(2)}) 100%)`,
+                ? `radial-gradient(circle at center, transparent 52%, rgba(217, 159, 76, ${(hud.tireSlipIntensity * 0.28).toFixed(2)}) 100%)`
+                : `radial-gradient(circle at center, transparent 52%, rgba(56, 189, 248, ${(hud.tireSlipIntensity * 0.25).toFixed(2)}) 100%)`,
           }}
         />
       )}

@@ -13,12 +13,22 @@ import {
   BUDAI_PEDESTRIAN_STREETS,
   BUDAI_SCHOOL_CAMPUSES,
   BUDAI_SMALL_STREAMS,
+  CHIAYI_COUNTY_FISHPONDS,
+  CHIAYI_COUNTY_GRASSLANDS,
+  CHIAYI_COUNTY_LANDMARKS,
+  CHIAYI_COUNTY_PADDY_FIELDS,
+  CHIAYI_COUNTY_ROADS,
+  CHIAYI_RURAL_HOMESTEADS,
   classifyDrivingSurface,
   computeHwy61DeckOrRampHeight,
+  COUNTY_POLE_LAMP_ARM_M,
+  COUNTY_STREETLAMP_HEIGHT_M,
   createInitialMultiplayerState,
   evaluatePedestrianSignal,
   evaluateTrafficSignal,
   getAllSignalIntersections,
+  getChiayiTerrainHeight,
+  getChiayiUtilityPoleStreetlights,
   getFourLaneMedianSegments,
   getFourLaneNoScooterMarkings,
   getInterchangeSignalJunctions,
@@ -564,3 +574,45 @@ describe('Taiwan Street Car Catalog & Multiplayer Room State', () => {
     assert.equal(left.room, '');
   });
 });
+
+describe('1:1 Chiayi County Geography, Elevation & Sparse Rural Features', () => {
+  it('covers entire Chiayi County from Dongshi/Budai coast to Chiayi City and Alishan at 1u = 1m', () => {
+    assert.ok(WORLD_BOUNDS.maxX >= 70000);
+    assert.ok(WORLD_BOUNDS.minZ <= -27000);
+    assert.ok(CHIAYI_COUNTY_LANDMARKS.length >= 15);
+
+    const dongshi = CHIAYI_COUNTY_LANDMARKS.find((l) => l.id === 'dongshi_wharf')!;
+    const puzi = CHIAYI_COUNTY_LANDMARKS.find((l) => l.id === 'puzi_temple')!;
+    const thsr = CHIAYI_COUNTY_LANDMARKS.find((l) => l.id === 'thsr_chiayi')!;
+    const chiayi = CHIAYI_COUNTY_LANDMARKS.find((l) => l.id === 'chiayi_fountain')!;
+    const alishan = CHIAYI_COUNTY_LANDMARKS.find((l) => l.id === 'alishan_park')!;
+
+    for (const lm of [dongshi, puzi, thsr, chiayi, alishan]) {
+      assert.equal(isWaterPure(lm.x, lm.z), false, `${lm.id} must be on dry land`);
+      assert.equal(classifyDrivingSurface(lm.x, lm.z, getChiayiTerrainHeight(lm.x, lm.z)), 'asphalt');
+    }
+
+    assert.equal(getChiayiTerrainHeight(dongshi.x, dongshi.z), 0);
+    assert.equal(getChiayiTerrainHeight(thsr.x, thsr.z), 0);
+    assert.ok(getChiayiTerrainHeight(chiayi.x, chiayi.z) >= 15);
+    assert.ok(getChiayiTerrainHeight(alishan.x, alishan.z) >= 800);
+    assert.ok(CHIAYI_COUNTY_ROADS.length >= 9);
+  });
+
+  it('places sparse courtyard+gate rural homesteads, grassland fishponds/paddies, and 7.5m pole streetlights across county plains', () => {
+    assert.ok(CHIAYI_RURAL_HOMESTEADS.length >= 8 && CHIAYI_RURAL_HOMESTEADS.length <= 20);
+    for (const h of CHIAYI_RURAL_HOMESTEADS) {
+      assert.equal(isWaterPure(h.x, h.z), false, `homestead ${h.id} must be dry`);
+      assert.ok(h.gateWidth >= 4.0 && h.yardD > 0 && h.yardW > 0);
+    }
+    assert.ok(CHIAYI_COUNTY_GRASSLANDS.length >= 6);
+    assert.ok(CHIAYI_COUNTY_FISHPONDS.length >= 5);
+    assert.ok(CHIAYI_COUNTY_PADDY_FIELDS.length >= 10);
+
+    const poleLamps = getChiayiUtilityPoleStreetlights(320);
+    assert.ok(poleLamps.length >= 80);
+    assert.equal(COUNTY_STREETLAMP_HEIGHT_M, 7.5);
+    assert.equal(COUNTY_POLE_LAMP_ARM_M, 1.85);
+  });
+});
+

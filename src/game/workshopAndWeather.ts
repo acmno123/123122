@@ -139,6 +139,21 @@ export function getSurfaceFrictionProfile(
       dustColorHex: 0xe0f2fe,
     };
   }
+  if (surface === 'gravel') {
+    const isOffroadFriendly = kind === 'suv' || kind === 'pickup';
+    const isTwoWheel = kind === 'scooter';
+    return {
+      surface: 'gravel',
+      label: '碎石 / 鄉間土路',
+      baseGripMult: isOffroadFriendly ? 0.8 : isTwoWheel ? 0.66 : 0.72,
+      accelTractionMult: isOffroadFriendly ? 0.9 : isTwoWheel ? 0.78 : 0.82,
+      brakeMult: isOffroadFriendly ? 0.85 : 0.76,
+      rollingDrag: isOffroadFriendly ? 0.52 : 0.82,
+      topSpeedMult: isOffroadFriendly ? 0.92 : 0.84,
+      lateralRecoveryMult: isOffroadFriendly ? 0.78 : 0.62,
+      dustColorHex: 0xa8a29e,
+    };
+  }
   if (surface === 'sand') {
     // SUV / pickup retain stronger off-road sand traction than low-slung sports/sedan/scooter
     const isOffroadFriendly = kind === 'suv' || kind === 'pickup';
@@ -201,7 +216,7 @@ export interface TireFrictionState {
 
 /**
  * 即時輪胎摩擦力模擬系統：
- * 依柏油路 vs 沙地、天候濕滑度與改裝操控等級平滑調整抓地力，
+ * 依柏油路 vs 碎石路 vs 沙地、天候濕滑度與改裝操控等級平滑調整抓地力，
  * 並計算輪胎側滑／空轉／鎖死打滑強度 (0..1) 以驅動螢幕震動與過載模糊。
  */
 export function evaluateTireFrictionAndSlip(input: TireFrictionInput): TireFrictionState {
@@ -213,8 +228,8 @@ export function evaluateTireFrictionAndSlip(input: TireFrictionInput): TireFrict
     0.28,
     Math.min(1.05, input.weatherPhys.tireGrip * surf.baseGripMult * handlingBonus)
   );
-  // Real-time rapid grip transition when switching between asphalt and sand
-  const adaptRate = input.surface === 'sand' ? 11.0 : 8.5;
+  // Real-time rapid grip transition when switching between asphalt, gravel, and sand
+  const adaptRate = input.surface === 'sand' ? 11.0 : input.surface === 'gravel' ? 9.8 : 8.5;
   const blend = 1 - Math.exp(-adaptRate * dt);
   const effectiveGrip = input.currentGrip + (targetGrip - input.currentGrip) * blend;
 
@@ -224,28 +239,28 @@ export function evaluateTireFrictionAndSlip(input: TireFrictionInput): TireFrict
   const maxSpd = Math.max(10, input.maxSpeedMs);
 
   let slip = 0;
-  if (input.surface !== 'water' && absSpeed > 2.2) {
-    const speedNorm = Math.min(1, absSpeed / (maxSpd * 0.65));
+  if (input.surface !== 'water' && absSpeed > 2.0) {
+    const speedNorm = Math.min(1, absSpeed / (maxSpd * 0.58));
     // 1. Rear lateral drift slip angle
-    if (absSpeed > 4.2) {
-      slip = Math.max(slip, Math.min(1, absDrift * (1.75 + (1 - effectiveGrip) * 1.45)));
+    if (absSpeed > 3.8) {
+      slip = Math.max(slip, Math.min(1, absDrift * (1.95 + (1 - effectiveGrip) * 1.65)));
     }
-    // 2. Cornering under low grip (sand or wet road)
-    if (absSteer > 0.15 && absSpeed > 6.5) {
-      const lowGripFactor = Math.max(0.06, Math.min(1, (0.92 - effectiveGrip) * 2.15));
+    // 2. Cornering under low grip (sand or wet/damp road)
+    if (absSteer > 0.12 && absSpeed > 5.8) {
+      const lowGripFactor = Math.max(0.08, Math.min(1, (0.94 - effectiveGrip) * 2.4));
       slip = Math.max(slip, absSteer * speedNorm * lowGripFactor);
     }
     // 3. Handbrake slide
-    if (input.handbrake && absSpeed > 5.5) {
-      slip = Math.max(slip, 0.58 * Math.min(1, absSpeed / 16));
+    if (input.handbrake && absSpeed > 5.0) {
+      slip = Math.max(slip, 0.66 * Math.min(1, absSpeed / 15));
     }
     // 4. Acceleration wheelspin on loose sand / soaked asphalt
-    if (input.throttle && effectiveGrip < 0.72 && absSpeed < maxSpd * 0.58) {
-      slip = Math.max(slip, Math.min(0.65, (0.74 - effectiveGrip) * 1.35 * (0.45 + 0.55 * speedNorm)));
+    if (input.throttle && effectiveGrip < 0.76 && absSpeed < maxSpd * 0.64) {
+      slip = Math.max(slip, Math.min(0.72, (0.78 - effectiveGrip) * 1.45 * (0.45 + 0.55 * speedNorm)));
     }
     // 5. Hard braking tire lockup on sand / wet roads
-    if (input.brake && absSpeed > 7.5 && effectiveGrip < 0.78) {
-      slip = Math.max(slip, Math.min(0.75, (0.8 - effectiveGrip) * 1.3 * speedNorm));
+    if (input.brake && absSpeed > 7.0 && effectiveGrip < 0.82) {
+      slip = Math.max(slip, Math.min(0.82, (0.84 - effectiveGrip) * 1.38 * speedNorm));
     }
   }
 

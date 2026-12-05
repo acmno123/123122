@@ -204,7 +204,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
           <div className="bg-[#080d16]/94 border border-white/14 shadow-xl px-4 py-2.5 rounded-xl">
             <div className="flex items-center justify-between gap-3">
               <div className="text-[11px] text-amber-400 font-bold tracking-wider">
-                1:1 真實比例 · 布袋 ↔ 北門
+                1:1 嘉義縣全境 · 布袋 ↔ 阿里山
               </div>
               <span className="text-[11px] font-bold text-rose-300">
                 {hud.protagonistName}
@@ -320,8 +320,8 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
           ) : !hud.story.completed ? (
             <div className="bg-[#0b111c]/92 border border-rose-400/40 px-4 py-2 rounded-xl shadow-lg">
               <div className="flex items-center justify-between gap-2 text-[11px] font-black text-rose-300">
-                <span>主線進度 · {hud.story.chapterTitle}</span>
-                <span className="font-mono-num text-white">{navDistM}m ({navCardinal})</span>
+                <span>主線 {hud.story.chapter}/{hud.story.totalChapters} · {hud.story.chapterTitle}</span>
+                <span className="font-mono-num text-white shrink-0">{navDistM}m ({navCardinal})</span>
               </div>
               <p className="text-[11px] text-slate-300 mt-0.5 leading-snug line-clamp-2">
                 {hud.story.objective}
@@ -408,17 +408,23 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                 }`}
               >
                 <WeatherIcon className="w-3.5 h-3.5 text-sky-400" />
-                <span>{hud.weatherLabel}</span>
+                <span>
+                  {hud.weatherTransitioning && hud.weatherNextLabel
+                    ? `${hud.weatherLabel} → ${hud.weatherNextLabel}`
+                    : hud.weatherLabel}
+                </span>
                 <span
                   className={`text-[10px] font-mono-num border-l border-white/15 pl-1.5 ${
                     hud.tireSlipIntensity >= 0.2
                       ? 'text-rose-300 font-bold'
                       : hud.surfaceType === 'sand'
                         ? 'text-amber-300'
-                        : 'text-slate-400'
+                        : hud.surfaceType === 'gravel'
+                          ? 'text-stone-300'
+                          : 'text-slate-400'
                   }`}
                 >
-                  {hud.surfaceType === 'sand' ? '沙地' : '柏油'} · 抓地 {Math.round(hud.tireGrip * 100)}%
+                  {hud.surfaceType === 'sand' ? '沙地' : hud.surfaceType === 'gravel' ? '碎石' : '柏油'} · 抓地 {Math.round(hud.tireGrip * 100)}%
                 </span>
               </button>
 
@@ -452,14 +458,14 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                     <span>接單差事</span>
                   </button>
                   {jobsOpen && (
-                    <div className="absolute right-0 top-11 z-30 w-56 rounded-xl bg-[#080d16]/98 border border-white/15 shadow-2xl p-2 space-y-1">
+                    <div className="absolute right-0 top-11 z-30 w-64 rounded-xl bg-[#080d16]/98 border border-white/15 shadow-2xl p-2 space-y-1">
                       <button
                         type="button"
                         onClick={() => {
                           setJobsOpen(false);
                           onStartJob('delivery_loop');
                         }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-amber-300">外送快遞</div>
                         <div className="text-[10px] text-slate-400">急件取餐送達 · 推薦機車</div>
@@ -470,7 +476,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('taxi_fare');
                         }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-sky-300">計程車載客</div>
                         <div className="text-[10px] text-slate-400">沿海據點接駁 · 需四輪汽車</div>
@@ -481,10 +487,46 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                           setJobsOpen(false);
                           onStartJob('freight_haul');
                         }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
                       >
                         <div className="font-bold text-emerald-300">貨運運輸</div>
                         <div className="text-[10px] text-slate-400">商港冷鏈直送 · 高額賞金</div>
+                      </button>
+                      <div className="border-t border-white/10 my-1 pt-1 text-[10px] font-black text-rose-300 px-2.5">
+                        GTA6 跨縣大案（多階段）
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJobsOpen(false);
+                          onStartJob('dongshi_heist');
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                      >
+                        <div className="font-bold text-rose-300">東石漁港加密金庫</div>
+                        <div className="text-[10px] text-slate-400">駭客接駁突圍 · 賞金 $8,500</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJobsOpen(false);
+                          onStartJob('thsr_intercept');
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                      >
+                        <div className="font-bold text-violet-300">高鐵嘉義站攔截戰</div>
+                        <div className="text-[10px] text-slate-400">太保站↔嘉義圓環 · $7,800</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJobsOpen(false);
+                          onStartJob('alishan_convoy');
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs cursor-pointer"
+                      >
+                        <div className="font-bold text-amber-200">阿里山神木押運</div>
+                        <div className="text-[10px] text-slate-400">觸口山門登頂 860m · $12,500</div>
                       </button>
                     </div>
                   )}
@@ -886,6 +928,8 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
               speedKmh={hud.speedKmh}
               engineRpm={hud.engineRpm}
               currentGear={hud.currentGear}
+              gearMaxSpeedKmh={hud.gearMaxSpeedKmh}
+              revLimiterActive={hud.revLimiterActive}
               transmissionMode={hud.transmissionMode}
               isShifting={hud.isShifting}
               throttleInput={hud.throttleInput}

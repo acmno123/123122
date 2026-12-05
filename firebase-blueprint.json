@@ -34,7 +34,7 @@
         },
         "storyChapter": {
           "type": "number",
-          "description": "Current story chapter (1 to 18)"
+          "description": "Current story chapter (1 to 24)"
         },
         "cash": {
           "type": "number",

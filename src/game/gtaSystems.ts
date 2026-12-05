@@ -1209,25 +1209,25 @@ export function evaluateVehicleGearAndRpm(
   }
   if (input.stalled) torqueMult = 0;
 
-  // 進退檔引擎煞車阻力模擬：低檔高齒比 + 高轉速 + 退檔超轉時具備顯著壓縮減速阻力
+  // 進退檔引擎煞車阻力模擬：低檔高齒比 + 高轉速 + 退檔超轉時具備顯著壓縮減速阻力（手排與自排皆生效）
   const gearCompressionRatio =
-    gears > 1 ? 1 + ((gears - gear) / Math.max(1, gears - 1)) * 1.45 : 1.0;
+    gears > 1 ? 1 + ((gears - gear) / Math.max(1, gears - 1)) * 1.55 : 1.0;
   const downshiftSurge = downshifted
-    ? 1.45
+    ? 1.5
     : downshiftDragTimer > 0
-      ? 1 + Math.min(0.45, downshiftDragTimer)
+      ? 1 + Math.min(0.5, downshiftDragTimer)
       : 1.0;
   const coastingInGear = !input.throttle && absSpd > 0.4 && !input.isBoat;
-  const isGearOverspeed = isManual && !input.isBoat && overspeedRatio > 1.01;
+  const isGearOverspeed = !input.isBoat && gears > 1 && overspeedRatio > 1.005;
   const engineBrakeMult =
     coastingInGear || isGearOverspeed
-      ? Math.max(0.85, Math.min(3.8, gearCompressionRatio * (0.58 + rpm * 1.05) * downshiftSurge))
+      ? Math.max(0.85, Math.min(4.0, gearCompressionRatio * (0.62 + rpm * 1.08) * downshiftSurge))
       : 0.5;
   let engineBrakeDecelMs2 = coastingInGear
-    ? engineBrakeMult * (input.brake ? 1.65 : 2.55)
+    ? engineBrakeMult * (input.brake ? 1.65 : 2.65)
     : 0;
   if (isGearOverspeed) {
-    const overspeedDrag = (overspeedRatio - 1.0) * 16.5 + gearCompressionRatio * 2.8;
+    const overspeedDrag = (overspeedRatio - 1.0) * 18.0 + gearCompressionRatio * 3.1;
     engineBrakeDecelMs2 = Math.max(engineBrakeDecelMs2, overspeedDrag);
   }
 
@@ -1512,9 +1512,16 @@ export const BUDAI_SPATIAL_AUDIO_EMITTERS: SpatialEmitterDef[] = [
   { id: 'boat_ferry_berth', channel: 'boat', x: -1880, z: 365, maxRange: 220, weight: 0.95 },
 
   // 布袋觀光魚市場攤商／海產市集／碼頭人聲
-  { id: 'market_hall_center', channel: 'market', x: -68, z: -7, maxRange: 160, weight: 1.0 },
-  { id: 'market_seafood_stalls', channel: 'market', x: -106, z: 24, maxRange: 135, weight: 0.9 },
-  { id: 'market_harbor_plaza', channel: 'market', x: -132, z: 58, maxRange: 125, weight: 0.78 },
+  { id: 'market_hall_center', channel: 'market', x: -68, z: -7, maxRange: 170, weight: 1.0 },
+  { id: 'market_seafood_stalls', channel: 'market', x: -106, z: 24, maxRange: 145, weight: 0.92 },
+  { id: 'market_harbor_plaza', channel: 'market', x: -132, z: 58, maxRange: 135, weight: 0.82 },
+
+  // 東石漁人碼頭、朴子溪口、大埔曾文水庫與嘉義市文化路夜市空間音源
+  { id: 'ocean_dongshi_wharf', channel: 'ocean', x: -2140, z: -8310, maxRange: 320, weight: 0.96 },
+  { id: 'boat_dongshi_harbor', channel: 'boat', x: -2160, z: -8350, maxRange: 185, weight: 0.92 },
+  { id: 'market_dongshi_wharf', channel: 'market', x: -2060, z: -8290, maxRange: 165, weight: 0.86 },
+  { id: 'ocean_zengwen_dam', channel: 'ocean', x: 45120, z: 8840, maxRange: 340, weight: 0.85 },
+  { id: 'market_chiayi_nightmarket', channel: 'market', x: 29980, z: -11360, maxRange: 210, weight: 0.95 },
 ];
 
 /**
@@ -1896,7 +1903,13 @@ export function computeExplosionBlastFactor(distanceMeters: number, blastRadiusM
   return Math.max(0, Math.min(1, falloff * falloff));
 }
 
-export type RepeatableJobId = 'delivery_loop' | 'taxi_fare' | 'freight_haul';
+export type RepeatableJobId =
+  | 'delivery_loop'
+  | 'taxi_fare'
+  | 'freight_haul'
+  | 'dongshi_heist'
+  | 'thsr_intercept'
+  | 'alishan_convoy';
 
 export interface RepeatableJobTemplate {
   id: RepeatableJobId;
@@ -2101,6 +2114,52 @@ export function resolveMissionTaskConfig(
         holdKeyLabel: '長按 E 卸櫃簽收',
         durationSec: 2.2,
       };
+    case 'dongshi_heist':
+      return stage === 'dropoff'
+        ? {
+            kind: 'cargo_unload',
+            prompt: '進入太保秘倉後停車長按 [E] 拆封海巡加密金庫並分贓 ($8,500)',
+            holdKeyLabel: '長按 E 拆封金庫',
+            durationSec: 2.6,
+            triggerPoliceAmbush: true,
+          }
+        : {
+            kind: 'decrypt_signal',
+            prompt: '抵達東石碼頭暗樁或縣168線接應點，長按 [E] 駭入海巡押運鎖並裝載金庫',
+            holdKeyLabel: '長按 E 駭入載貨',
+            durationSec: 2.4,
+            triggerPoliceAmbush: true,
+          };
+    case 'thsr_intercept':
+      return stage === 'dropoff'
+        ? {
+            kind: 'honk_signal',
+            prompt: '衝抵嘉義中央噴水圓環夜市側線，按 [H] 鳴笛兩聲完成交接 ($7,800)',
+            holdKeyLabel: '按 H 鳴笛交接',
+            durationSec: 0.25,
+          }
+        : {
+            kind: 'cargo_load',
+            prompt: '停靠高鐵嘉義站特快車道旁，長按 [E] 搶收晶片箱並突圍警網',
+            holdKeyLabel: '長按 E 搶收晶片箱',
+            durationSec: 2.1,
+            triggerPoliceAmbush: true,
+          };
+    case 'alishan_convoy':
+      return stage === 'dropoff'
+        ? {
+            kind: 'photo_evidence',
+            prompt: '全速攻頂至阿里山 860m 神木觀景台，按 [E] 拍下衛星接應信號完成傳奇劫案 ($12,500)',
+            holdKeyLabel: '按 E 發送衛星訊號',
+            durationSec: 0.25,
+          }
+        : {
+            kind: 'decrypt_signal',
+            prompt: '於觸口山門或奮起湖中繼站長按 [E] 干擾山區軍警通訊車後繼續上山',
+            holdKeyLabel: '長按 E 干擾軍警頻道',
+            durationSec: 2.4,
+            triggerPoliceAmbush: true,
+          };
     default:
       return {
         kind: 'waypoint',
@@ -2599,12 +2658,12 @@ export interface VehicleHalfExtents {
 }
 
 export const VEHICLE_HALF_EXTENTS: Record<VehicleKind, VehicleHalfExtents> = {
-  sedan: { halfW: 0.95, halfL: 2.31 },
-  police: { halfW: 0.96, halfL: 2.32 },
-  sports: { halfW: 0.99, halfL: 2.28 },
-  suv: { halfW: 1.0, halfL: 2.36 },
-  pickup: { halfW: 1.02, halfL: 2.48 },
-  scooter: { halfW: 0.38, halfL: 0.86 },
+  sedan: { halfW: 0.92, halfL: 2.32 },
+  police: { halfW: 0.92, halfL: 2.36 },
+  sports: { halfW: 0.93, halfL: 2.28 },
+  suv: { halfW: 0.93, halfL: 2.34 },
+  pickup: { halfW: 0.93, halfL: 2.63 },
+  scooter: { halfW: 0.35, halfL: 0.93 },
   boat: { halfW: 1.06, halfL: 2.74 },
 };
 

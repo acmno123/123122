@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PaintFinish, ProtagonistId, SpoilerStyle, VehicleKind, WeaponId, WheelRimStyle } from '../types/game';
 import type { TaiwanStreetCarVariant } from './worldLayout';
@@ -114,6 +115,7 @@ export interface VehicleVisual {
   glassMeshes: THREE.Mesh[];
   glassMat: THREE.MeshPhysicalMaterial;
   glassBroken: boolean;
+  gltfRimMat?: THREE.MeshStandardMaterial;
 }
 
 let cachedTireTex: THREE.CanvasTexture | null = null;
@@ -456,12 +458,17 @@ export function applyVehicleWorkshopAppearance(
   visual.paintMat.color.setHex(paintHex);
   visual.rimStyle = rimStyle;
   visual.rimColorHex = rimColorHex;
-  const rimMat = getWheelRimMaterial(rimColorHex);
-  for (let i = 0; i < visual.rimMeshes.length; i++) {
-    const dim = visual.wheelDims[i];
-    if (!dim) continue;
-    visual.rimMeshes[i].geometry = getRimGeo(dim.radius, dim.width, rimStyle);
-    visual.rimMeshes[i].material = rimMat;
+  if (visual.gltfRimMat) {
+    visual.gltfRimMat.color.setHex(rimColorHex);
+    visual.gltfRimMat.needsUpdate = true;
+  } else {
+    const rimMat = getWheelRimMaterial(rimColorHex);
+    for (let i = 0; i < visual.rimMeshes.length; i++) {
+      const dim = visual.wheelDims[i];
+      if (!dim) continue;
+      visual.rimMeshes[i].geometry = getRimGeo(dim.radius, dim.width, rimStyle);
+      visual.rimMeshes[i].material = rimMat;
+    }
   }
 
   if (paintFinish) {
@@ -2527,6 +2534,403 @@ export function createVehicleMesh(
     glassMat,
     glassBroken: false,
   };
+}
+
+// --- GLTF / GLB SUPERCAR LOADER (/public/model/scene.gltf) ---
+
+const GLTF_SUPERCAR_URL = '/model/scene.gltf';
+let gltfSupercarTemplate: THREE.Group | null = null;
+let gltfSupercarPromise: Promise<THREE.Group | null> | null = null;
+
+function isPurpleBodyPaintMaterial(mat: THREE.Material): boolean {
+  const name = mat.name || '';
+  if (
+    name === '.014' ||
+    name === '.005' ||
+    name === '.008' ||
+    name === '.024' ||
+    name === '.016' ||
+    name === 'Material.014' ||
+    name === 'Material.012' ||
+    name === '.038' ||
+    name === '.040'
+  ) {
+    return true;
+  }
+  const std = mat as THREE.MeshStandardMaterial;
+  if (std.color && !std.map) {
+    const c = std.color;
+    // Detect the signature purple baseColor ~ [0.3, 0, 0.7]
+    if (c.b > 0.36 && c.r > 0.14 && c.g < 0.14 && c.b > c.r * 1.35) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isInvisibleBackdropMaterial(mat: THREE.Material): boolean {
+  const name = mat.name || '';
+  if (name === 'material' || name === 'material_1' || name === 'material_2' || name === 'material_3') {
+    return true;
+  }
+  return Boolean(mat.transparent && typeof mat.opacity === 'number' && mat.opacity <= 0.02);
+}
+
+function prepareCleanGltfTemplate(rawScene: THREE.Group): THREE.Group {
+  const wrapper = new THREE.Group();
+  wrapper.add(rawScene);
+
+  // Strip zero-alpha studio backdrop planes (node_3 / Circle / studio shadow cards)
+  const toRemove: THREE.Object3D[] = [];
+  rawScene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const allInvisible = mats.length > 0 && mats.every((m) => m && isInvisibleBackdropMaterial(m));
+    if (allInvisible) {
+      toRemove.push(mesh);
+    }
+  });
+  for (const obj of toRemove) {
+    obj.parent?.remove(obj);
+  }
+
+  rawScene.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(rawScene);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  bounds.getSize(size);
+  bounds.getCenter(center);
+
+  // Target realistic 4.62m supercar length; forward is +Z in scene.gltf
+  const targetLength = 4.62;
+  const scale = size.z > 0.01 ? targetLength / size.z : 0.00494;
+  rawScene.scale.setScalar(scale);
+  rawScene.position.set(
+    -center.x * scale,
+    -bounds.min.y * scale,
+    -center.z * scale
+  );
+  wrapper.updateMatrixWorld(true);
+  return wrapper;
+}
+
+export function preloadGltfSupercarAssets(): Promise<THREE.Group | null> {
+  if (gltfSupercarTemplate) {
+    return Promise.resolve(gltfSupercarTemplate);
+  }
+  if (gltfSupercarPromise) {
+    return gltfSupercarPromise;
+  }
+  if (typeof window === 'undefined') {
+    return Promise.resolve(null);
+  }
+  gltfSupercarPromise = new Promise((resolve) => {
+    const loader = new GLTFLoader();
+    loader.load(
+      GLTF_SUPERCAR_URL,
+      (gltf) => {
+        try {
+          gltfSupercarTemplate = prepareCleanGltfTemplate(gltf.scene);
+          resolve(gltfSupercarTemplate);
+        } catch (err) {
+          console.warn('Failed preparing GLTF supercar template:', err);
+          resolve(null);
+        }
+      },
+      undefined,
+      (err) => {
+        console.warn('GLTF supercar preload fallback:', err);
+        resolve(null);
+      }
+    );
+  });
+  return gltfSupercarPromise;
+}
+
+export type GltfSupercarVariant = 'obsidian_gt' | 'apex_rs';
+
+export function createGltfSupercarVisual(
+  variant: GltfSupercarVariant,
+  primaryHex: number,
+  shadowTex: THREE.Texture,
+  isSoftwareGl: boolean
+): VehicleVisual {
+  const isApex = variant === 'apex_rs';
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  const driverAnchor = new THREE.Group();
+  const passengerAnchor = new THREE.Group();
+  driverAnchor.position.set(0.37, 0.34, -0.08);
+  passengerAnchor.position.set(-0.37, 0.34, -0.08);
+  bodyPivot.add(driverAnchor, passengerAnchor);
+
+  const contactShadow = createContactShadowPlane(2.45, 5.25, shadowTex);
+  root.add(contactShadow);
+
+  const defaultRimHex = isApex ? 0xfbbf24 : 0x64748b;
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: primaryHex,
+    normalMap: isSoftwareGl ? null : getFlakeNormal(),
+    normalScale: new THREE.Vector2(isApex ? 0.09 : 0.04, isApex ? 0.09 : 0.04),
+    metalness: isApex ? 0.52 : 0.36,
+    roughness: isApex ? 0.18 : 0.22,
+    clearcoat: isSoftwareGl ? 0.24 : 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.18,
+  });
+
+  const gltfRimMat = new THREE.MeshStandardMaterial({
+    color: defaultRimHex,
+    metalness: 0.88,
+    roughness: 0.22,
+    envMapIntensity: 1.1,
+  });
+
+  const trimAccentMat = new THREE.MeshStandardMaterial({
+    color: isApex ? 0xd97706 : 0x181c24,
+    metalness: isApex ? 0.78 : 0.45,
+    roughness: isApex ? 0.24 : 0.38,
+    envMapIntensity: 0.85,
+  });
+
+  const { carbonMat, glassMat: sharedGlassMat } = getSharedCarMaterials();
+  const glassMat = sharedGlassMat.clone();
+  glassMat.opacity = 0.28;
+  glassMat.color.setHex(isApex ? 0x0b1628 : 0x111827);
+  const glassMeshes: THREE.Mesh[] = [];
+
+  const headlightMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xe0f2fe,
+    emissiveIntensity: 1.25,
+    roughness: 0.14,
+  });
+
+  const taillightMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.05,
+    roughness: 0.18,
+  });
+
+  const wheels: THREE.Group[] = [];
+  const frontSteerPivots: THREE.Group[] = [];
+  const rimMeshes: THREE.Mesh[] = [];
+  const wheelDims: Array<{ radius: number; width: number }> = [];
+  const shadowCasters: THREE.Mesh[] = [];
+
+  // Workshop customizable aero & neon layer compatible with GLTF supercars
+  const deckY = 0.78;
+  const deckZ = -2.02;
+  const lipSpoilerMesh = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.075, 0.19), trimAccentMat);
+  lipSpoilerMesh.position.set(0, deckY + 0.04, deckZ);
+  lipSpoilerMesh.rotation.x = 0.18;
+
+  const gtSpoilerGroup = new THREE.Group();
+  const gtWingMesh = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.055, 0.34), trimAccentMat);
+  gtWingMesh.position.set(0, deckY + 0.26, deckZ);
+  gtWingMesh.rotation.x = 0.08;
+  const strutGeo = new THREE.BoxGeometry(0.06, 0.24, 0.2);
+  const strutL = new THREE.Mesh(strutGeo, carbonMat);
+  strutL.position.set(-0.56, deckY + 0.13, deckZ + 0.02);
+  const strutR = new THREE.Mesh(strutGeo, carbonMat);
+  strutR.position.set(0.56, deckY + 0.13, deckZ + 0.02);
+  const endplateGeo = new THREE.BoxGeometry(0.04, 0.16, 0.38);
+  const plateL = new THREE.Mesh(endplateGeo, paintMat);
+  plateL.position.set(-0.94, deckY + 0.26, deckZ);
+  const plateR = new THREE.Mesh(endplateGeo, paintMat);
+  plateR.position.set(0.94, deckY + 0.26, deckZ);
+  gtSpoilerGroup.add(gtWingMesh, strutL, strutR, plateL, plateR);
+
+  const defaultSpoiler: SpoilerStyle = isApex ? 'gt_wing' : 'lip';
+  lipSpoilerMesh.visible = defaultSpoiler === 'lip';
+  gtSpoilerGroup.visible = defaultSpoiler === 'gt_wing';
+  bodyPivot.add(lipSpoilerMesh, gtSpoilerGroup);
+
+  // License plate so both GLTF cars integrate cleanly in Taiwan coastal streets
+  const plateMat = getPlateMat(isApex ? 'BDX-9902' : 'BDX-9901', '#f8fafc', '#0f172a');
+  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.03), plateMat);
+  rearPlate.position.set(0, 0.42, -2.31);
+  bodyPivot.add(rearPlate);
+
+  const neonMat = new THREE.MeshBasicMaterial({
+    map: getUnderglowTex(),
+    color: isApex ? 0xf59e0b : 0x38bdf8,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const neonGeo = new THREE.PlaneGeometry(3.0, 5.7);
+  neonGeo.rotateX(-Math.PI / 2);
+  const neonMesh = new THREE.Mesh(neonGeo, neonMat);
+  neonMesh.position.set(0, 0.036, 0);
+  neonMesh.visible = isApex;
+  root.add(neonMesh);
+
+  // Lightweight fallback silhouette removed automatically once GLTF hydrates
+  const fallbackGroup = new THREE.Group();
+  const fallbackBody = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.68, 4.46), paintMat);
+  fallbackBody.position.set(0, 0.56, 0);
+  fallbackBody.castShadow = true;
+  const fallbackCabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.42, 1.95), glassMat);
+  fallbackCabin.position.set(0, 1.0, -0.1);
+  fallbackGroup.add(fallbackBody, fallbackCabin);
+  bodyPivot.add(fallbackGroup);
+
+  const visual: VehicleVisual = {
+    root,
+    bodyPivot,
+    contactShadow,
+    shadowCasters,
+    driverAnchor,
+    passengerAnchor,
+    cockpitEyeOffset: { x: 0.36, y: 0.96, z: 0.08 },
+    wheels,
+    frontSteerPivots,
+    rimMeshes,
+    wheelDims,
+    rimStyle: isApex ? 'mesh_10spoke' : 'aero_turbine',
+    rimColorHex: defaultRimHex,
+    paintFinish: isApex ? 'metallic' : 'gloss',
+    spoilerStyle: defaultSpoiler,
+    neonColorHex: isApex ? 0xf59e0b : null,
+    paintMat,
+    taillightMat,
+    headlightMat,
+    lipSpoilerMesh,
+    gtSpoilerGroup,
+    neonMesh,
+    neonMat,
+    glassMeshes,
+    glassMat,
+    glassBroken: false,
+    gltfRimMat,
+  };
+
+  const hydrate = (template: THREE.Group) => {
+    bodyPivot.remove(fallbackGroup);
+    const clone = template.clone(true);
+    clone.updateMatrixWorld(true);
+
+    // Extract & center all 4 GLTF wheels before parenting clone under bodyPivot
+    const wheelNodes: THREE.Object3D[] = [];
+    const seenWheelNames = new Set<string>();
+    const preferredRoots = new Set(['OBJECTS.004', 'OBJECTS.001', 'OBJECTS.002', 'OBJECTS.003']);
+    clone.traverse((obj) => {
+      if (preferredRoots.has(obj.name) && !seenWheelNames.has(obj.name)) {
+        seenWheelNames.add(obj.name);
+        wheelNodes.push(obj);
+      }
+    });
+    if (wheelNodes.length < 4) {
+      clone.traverse((obj) => {
+        if (
+          (obj.name === 'Object_35' || obj.name.startsWith('Object_35.')) &&
+          !seenWheelNames.has(obj.name)
+        ) {
+          seenWheelNames.add(obj.name);
+          wheelNodes.push(obj);
+        }
+      });
+    }
+
+    const wheelBox = new THREE.Box3();
+    const wheelCenter = new THREE.Vector3();
+    const wheelSize = new THREE.Vector3();
+
+    for (const wNode of wheelNodes) {
+      wheelBox.setFromObject(wNode);
+      if (wheelBox.isEmpty()) continue;
+      wheelBox.getCenter(wheelCenter);
+      wheelBox.getSize(wheelSize);
+
+      const wheelGroup = new THREE.Group();
+      wheelGroup.position.copy(wheelCenter);
+      wheelGroup.updateMatrixWorld(true);
+      wheelGroup.attach(wNode);
+
+      const isFront = wheelCenter.z > 0;
+      if (isFront) {
+        const steerPivot = new THREE.Group();
+        steerPivot.position.copy(wheelCenter);
+        wheelGroup.position.set(0, 0, 0);
+        steerPivot.add(wheelGroup);
+        root.add(steerPivot);
+        frontSteerPivots.push(steerPivot);
+      } else {
+        root.add(wheelGroup);
+      }
+      wheels.push(wheelGroup);
+      wheelDims.push({
+        radius: Math.max(0.28, wheelSize.y * 0.5),
+        width: Math.max(0.2, wheelSize.x),
+      });
+    }
+
+    bodyPivot.add(clone);
+
+    const remapMaterial = (mat: THREE.Material, mesh: THREE.Mesh): THREE.Material => {
+      const mName = mat.name || '';
+      if (isPurpleBodyPaintMaterial(mat)) {
+        return paintMat;
+      }
+      if (mName === '.030') {
+        return taillightMat;
+      }
+      if (mName === '.031' || mName === '.033') {
+        return headlightMat;
+      }
+      if (mName === '.004') {
+        if (!glassMeshes.includes(mesh)) {
+          mesh.renderOrder = 3;
+          glassMeshes.push(mesh);
+        }
+        return glassMat;
+      }
+      if (mName.includes('CRBN_JANTE')) {
+        return gltfRimMat;
+      }
+      if (mName.includes('Material.005') || mName.includes('Material.009')) {
+        return isApex ? gltfRimMat : trimAccentMat;
+      }
+      if (mName === '.015' || mName === '.012') {
+        return trimAccentMat;
+      }
+      return mat;
+    };
+
+    const allParts: THREE.Object3D[] = [clone, ...wheels];
+    for (const partRoot of allParts) {
+      partRoot.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        shadowCasters.push(mesh);
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map((m) => (m ? remapMaterial(m, mesh) : m));
+        } else if (mesh.material) {
+          mesh.material = remapMaterial(mesh.material, mesh);
+        }
+      });
+    }
+  };
+
+  if (gltfSupercarTemplate) {
+    hydrate(gltfSupercarTemplate);
+  } else {
+    void preloadGltfSupercarAssets().then((tpl) => {
+      if (tpl) {
+        hydrate(tpl);
+      }
+    });
+  }
+
+  return visual;
 }
 
 // --- SCULPTED ARTICULATED REALISTIC HUMAN CHARACTER (ZERO BOXES & SHARED GEOMETRIES FOR 60FPS) ---

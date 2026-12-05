@@ -1471,13 +1471,13 @@ export function buildEnterableTownHouse(
 
   const wallH =
     kind === 'shophouse' || kind === 'apartment' || kind === 'townhouse'
-      ? 3.8
+      ? 3.2
       : kind === 'shed'
-        ? Math.min(4.2, h)
-        : 3.6;
-  const wallThick = 0.36;
-  const doorW = 3.0;
-  const doorH = 2.95;
+        ? Math.min(3.8, h)
+        : 3.0;
+  const wallThick = 0.32;
+  const doorW = 2.2;
+  const doorH = 2.25;
 
   const groundWallMat = kind === 'shed' ? cache.shedWallMat : cache.wallMats[styleIdx % cache.wallMats.length];
   const upperWallMat =
@@ -1714,24 +1714,42 @@ export function buildEnterableTownHouse(
     const upperH = Math.max(3.5, h - wallH);
     addExteriorBox(w, upperH, d, 0, wallH + upperH / 2, 0, upperWallMat, true, true);
 
+    // 2nd Floor Taiwanese Balcony Slab + Side Guards + Iron Grille Railings
+    const balW = isEW ? w + 0.4 : 1.55;
+    const balD = isEW ? 1.55 : d + 0.4;
+    const balX = isEW ? 0 : doorDir * (w / 2 + 0.68);
+    const balZ = isEW ? doorDir * (d / 2 + 0.68) : 0;
+    addExteriorBox(balW, 0.24, balD, balX, wallH, balZ, cache.canopyMat);
     addExteriorBox(
-      isEW ? w + 0.4 : 1.5,
-      0.24,
-      isEW ? 1.5 : d + 0.4,
-      isEW ? 0 : doorDir * (w / 2 + 0.65),
-      wallH,
-      isEW ? doorDir * (d / 2 + 0.65) : 0,
-      cache.canopyMat
+      isEW ? balW : 0.14,
+      0.92,
+      isEW ? 0.14 : balD,
+      isEW ? 0 : doorDir * (w / 2 + 1.38),
+      wallH + 0.54,
+      isEW ? doorDir * (d / 2 + 1.38) : 0,
+      cache.trimMat
     );
+    // Side cornice band wrapping building at 2F floor height
+    addExteriorBox(w + 0.28, 0.2, d + 0.28, 0, wallH, 0, cache.parapetMat);
+
     if (kind === 'apartment') {
       addExteriorBox(
-        isEW ? w + 0.35 : 1.35,
+        isEW ? w + 0.35 : 1.4,
         0.22,
-        isEW ? 1.35 : d + 0.35,
-        isEW ? 0 : doorDir * (w / 2 + 0.55),
+        isEW ? 1.4 : d + 0.35,
+        isEW ? 0 : doorDir * (w / 2 + 0.6),
         wallH + upperH * 0.5,
-        isEW ? doorDir * (d / 2 + 0.55) : 0,
+        isEW ? doorDir * (d / 2 + 0.6) : 0,
         cache.parapetMat
+      );
+      addExteriorBox(
+        isEW ? w + 0.3 : 0.12,
+        0.88,
+        isEW ? 0.12 : d + 0.3,
+        isEW ? 0 : doorDir * (w / 2 + 1.24),
+        wallH + upperH * 0.5 + 0.52,
+        isEW ? doorDir * (d / 2 + 1.24) : 0,
+        cache.trimMat
       );
       addExteriorBox(w * 0.32, 2.2, d * 0.32, -w * 0.2, wallH + upperH + 1.1, d * 0.16, groundWallMat);
     }
@@ -1761,6 +1779,7 @@ export function buildEnterableTownHouse(
   } else {
     const upperH = Math.max(2.6, h - wallH);
     addExteriorBox(w, upperH, d, 0, wallH + upperH / 2, 0, upperWallMat, true, true);
+    addExteriorBox(w + 0.24, 0.18, d + 0.24, 0, wallH, 0, cache.parapetMat);
     const topY = wallH + upperH;
 
     const hw = w / 2 + 0.55;

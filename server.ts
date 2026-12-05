@@ -626,9 +626,9 @@ async function startServer() {
           const s = msg.state;
           if (s.name) player.name = sanitizeName(s.name, clientId);
           player.protagonist = s.protagonist === 'xiaolan' ? 'xiaolan' : 'ahhai';
-          player.x = clampNum(s.x, -2650, 4300, player.x);
-          player.y = clampNum(s.y, -5, 85, player.y);
-          player.z = clampNum(s.z, -4500, 13500, player.z);
+          player.x = clampNum(s.x, -5500, 73000, player.x);
+          player.y = clampNum(s.y, -10, 1300, player.y);
+          player.z = clampNum(s.z, -29000, 15000, player.z);
           player.yaw = clampNum(s.yaw, -Math.PI * 4, Math.PI * 4, player.yaw);
           player.speed = clampNum(s.speed, -90, 110, 0);
           player.inVehicle = Boolean(s.inVehicle);

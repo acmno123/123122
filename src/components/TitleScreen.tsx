@@ -67,7 +67,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Top Location Line (Zero-pill clean typography) */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="text-xs sm:text-sm font-medium tracking-wider text-amber-400">
-          嘉義縣布袋鎮 ↔ 台南市北門區 · 高跟鞋教堂 · 觀光魚市 · 洲南鹽場 · 水晶教堂 · 井仔腳鹽田
+          嘉義縣 1:1 全境 (77.2 × 42.5km) · 布袋魚市 · 東石碼頭 · 故宮南院 · 太保高鐵 · 嘉義噴水圓環 · 曾文水庫 · 阿里山 860m
         </div>
         <div className="flex items-center gap-1.5 bg-[#0b111c]/92 border border-white/15 p-1 rounded-lg">
           {(['sunset', 'noon', 'night'] as TimeOfDay[]).map((tod) => (
@@ -138,7 +138,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </text>
             </svg>
             <p className="text-sm sm:text-base text-slate-200 mt-3 max-w-xl leading-relaxed">
-              扮演「阿海」與「小嵐」雙主角，體驗 1:1 真實比例嘉義布袋 ↔ 台南北門海岸世界。穿梭四線道分隔島幹道、台61線雙側單線交流道、雙面紅綠燈路口與路緣街屋，還能隨時點開連線大廳創建好友專屬飆車房間。
+              扮演「阿海」與「小嵐」雙主角，駕馭 GLTF V8/V10 超跑縱橫 1:1 嘉義縣全境。從海平面魚塭、台灣鄉村鐵門透天聚落到海拔 860 公尺阿里山神木，體驗真實進退檔極速與打滑、動態晴雨轉場反射與海港 3D 空間音場，推進全 24 章 GTA6 式主線物語。
             </p>
           </div>
 

@@ -99,6 +99,7 @@ import {
   attachPedestrianPhoneProp,
   attachPedestrianTrashProp,
   attachUmbrella,
+  createGltfSupercarVisual,
   createPedestrianSpeechBubble,
   createPlayerNameplate,
   createProtagonistMesh,
@@ -107,9 +108,11 @@ import {
   disposePedestrianPhoneProp,
   disposePedestrianSpeechBubble,
   disposePedestrianTrashProp,
+  GltfSupercarVariant,
   HumanPose,
   HumanVisual,
   populateVehicleWithNpcCrew,
+  preloadGltfSupercarAssets,
   syncHumanWeaponVisual,
   VehicleVisual,
 } from './models';
@@ -371,6 +374,8 @@ interface VehicleEntity {
   nitroRegenMult: number;
   driftAngle: number;
   streetVariant?: TaiwanStreetCarVariant;
+  gltfModelVariant?: GltfSupercarVariant;
+  customEngineProfile?: EngineSoundProfileId;
   visual: VehicleVisual;
   x: number;
   y: number;
@@ -832,9 +837,107 @@ const BUDAI_STORY_CHAPTERS: StoryChapterDef[] = [
     clearWantedOnComplete: true,
     dialogue: {
       speaker: '阿海 & 小嵐',
-      role: '南瀛終極收網',
+      role: '南瀛收網・轉戰全縣',
       accentColor: '#34d399',
-      line: '日落灑在井仔腳瓦盤鹽田的七彩鹽堆上——只要奪下這座鹽倉，整個嘉南西濱從布袋到北門徹底洗牌！',
+      line: '日落灑在井仔腳瓦盤鹽田的七彩鹽堆上——拿下這座鹽倉後，更大的幕後集團正沿台82與阿里山線撤退！',
+    },
+  },
+  {
+    chapter: 19,
+    title: '第 19 章：東石漁人截擊',
+    objective: '沿台17線北衝「東石漁人碼頭・彩霞海堤」，截獲外港洗錢貨輪的加密衛星鑰匙',
+    targetX: -2090,
+    targetZ: -8310,
+    triggerRadius: 24,
+    reward: 8500,
+    wantedGain: 1,
+    dialogue: {
+      speaker: '小嵐 Xiao-Lan',
+      role: '全縣主線追擊',
+      accentColor: '#fb7185',
+      line: '東石漁人碼頭外海停著接應母船！沿台17線一路北飆過鰲鼓前緣，把甲板上的衛星金鑰搶下來！',
+    },
+  },
+  {
+    chapter: 20,
+    title: '第 20 章：朴子配天暗樁',
+    objective: '沿縣道168線東進「朴子配天宮・海通路商圈」，於廟埕巷口破解資金流向帳簿',
+    targetX: 9245,
+    targetZ: -9695,
+    triggerRadius: 24,
+    reward: 9000,
+    wantedGain: 0,
+    dialogue: {
+      speaker: '阿海 Ah-Hai',
+      role: '行動主導',
+      accentColor: '#38bdf8',
+      line: '金流線索指向朴子配天宮後街當鋪！沿 168 線直進朴子市區，切進巷口把總帳搶在銷毀前拷貝出來。',
+    },
+  },
+  {
+    chapter: 21,
+    title: '第 21 章：高鐵太保風暴',
+    objective: '全速進駐「高鐵嘉義站・太保特區」外環道，攔截準備搭高鐵北逃的核心財務長',
+    targetX: 17010,
+    targetZ: -9080,
+    triggerRadius: 28,
+    reward: 10500,
+    wantedGain: 2,
+    dialogue: {
+      speaker: '小嵐 Xiao-Lan',
+      role: '搭檔通訊',
+      accentColor: '#fb7185',
+      line: '目標已刷卡進高鐵嘉義站接駁道！油門踩到底切過故宮南院大道，把車橫在站前攔下這班特快！',
+    },
+  },
+  {
+    chapter: 22,
+    title: '第 22 章：噴水圓環狂飆',
+    objective: '殺入「嘉義中央噴水圓環・文化路夜市」，甩開市區警網並在圓環前宣告主權',
+    targetX: 29980,
+    targetZ: -11360,
+    triggerRadius: 28,
+    reward: 12000,
+    wantedGain: 1,
+    clearWantedOnComplete: true,
+    dialogue: {
+      speaker: '阿海 Ah-Hai',
+      role: '行動主導',
+      accentColor: '#38bdf8',
+      line: '整座嘉義市區的霓虹都在閃爍！繞進中央噴水圓環，在文化路夜市眾目睽睽下把幕後名單公開！',
+    },
+  },
+  {
+    chapter: 23,
+    title: '第 23 章：曾文湖畔對決',
+    objective: '沿台3線與山區聯絡道抵達「大埔曾文水庫・湖濱觀景壩」，攔阻走私直升機補給車隊',
+    targetX: 44890,
+    targetZ: 8795,
+    triggerRadius: 32,
+    reward: 14000,
+    wantedGain: 1,
+    dialogue: {
+      speaker: '小嵐 Xiao-Lan',
+      role: '搭檔通訊',
+      accentColor: '#fb7185',
+      line: '他們棄車改走大埔曾文水庫大壩想從水上機場撤離！過觸口後沿大埔山道壓下去，截斷後勤車隊！',
+    },
+  },
+  {
+    chapter: 24,
+    title: '第 24 章：阿里山雲海終戰',
+    objective: '沿台18線阿里山公路攀升至海拔 860m「阿里山神木站」雲海之巔，奪回全部加密核心！',
+    targetX: 66040,
+    targetZ: -14735,
+    triggerRadius: 34,
+    reward: 25000,
+    wantedGain: 0,
+    clearWantedOnComplete: true,
+    dialogue: {
+      speaker: '阿海 & 小嵐',
+      role: '嘉義全境傳奇終章',
+      accentColor: '#34d399',
+      line: '從布袋港海平面一路攀上 860 公尺阿里山神木車站——退低檔補滿扭力衝過雲海彎道，整座嘉義縣山海都將銘記今晚！',
     },
   },
 ];
@@ -1357,6 +1460,8 @@ export class BudaiEngine {
   // Vehicle Gear / RPM / Pedal / Stall Audio & Dashboard Sync Telemetry
   private currentVehicleGearRpm = 0;
   private currentVehicleGear = 1;
+  private currentGearMaxSpeedKmh = 60;
+  private currentRevLimiterActive = false;
   private currentThrottleInput = false;
   private currentBrakeInput = false;
   private currentVehicleStalled = false;
@@ -1718,7 +1823,8 @@ export class BudaiEngine {
       this.aaaStreamer.registerPlacement(p);
     }
 
-    this.emitLoadingProgress(88, '部署雙主角模型、街頭車流與海港行人...');
+    this.emitLoadingProgress(86, '載入 GLTF 旗艦跑車、雙主角模型與海港行人...');
+    await preloadGltfSupercarAssets();
     await this.yieldFrame();
     if (this.disposed) return;
 
@@ -1889,6 +1995,8 @@ export class BudaiEngine {
       z: number;
       yaw: number;
       variant?: TaiwanStreetCarVariant;
+      gltfVariant?: GltfSupercarVariant;
+      customEngineProfile?: EngineSoundProfileId;
     }> = [
       {
         kind: 'sports',
@@ -1910,6 +2018,26 @@ export class BudaiEngine {
         variant: pickVariant(2),
       },
       { kind: 'scooter', name: '台式白牌 125 機車', color: 0xdc2626, x: -80, z: 12, yaw: Math.PI / 2 },
+      {
+        kind: 'sports',
+        name: 'Obsidian GT 碳纖特仕版 (V8)',
+        color: 0x1e293b,
+        x: -66,
+        z: 24,
+        yaw: Math.PI / 2,
+        gltfVariant: 'obsidian_gt',
+        customEngineProfile: 'gltf_gt_v8',
+      },
+      {
+        kind: 'sports',
+        name: 'Apex RS 賽道版 (V10)',
+        color: 0xdc2626,
+        x: -755,
+        z: -220,
+        yaw: Math.PI / 2,
+        gltfVariant: 'apex_rs',
+        customEngineProfile: 'gltf_apex_v10',
+      },
       {
         kind: 'sedan',
         name: pickVariant(5).name,
@@ -1974,13 +2102,15 @@ export class BudaiEngine {
 
     let idCounter = 1;
     starterList.forEach((s) => {
-      const visual = createVehicleMesh(
-        s.kind,
-        s.color,
-        this.contactShadowTex,
-        this.isSoftwareGl,
-        s.variant
-      );
+      const visual = s.gltfVariant
+        ? createGltfSupercarVisual(s.gltfVariant, s.color, this.contactShadowTex, this.isSoftwareGl)
+        : createVehicleMesh(
+            s.kind,
+            s.color,
+            this.contactShadowTex,
+            this.isSoftwareGl,
+            s.variant
+          );
       const yHint = Math.abs(s.x - HWY61_X) <= 24 ? 11.5 : 0;
       const y = s.kind === 'boat' || this.world.isWaterAt(s.x, s.z)
         ? -0.35
@@ -1990,6 +2120,8 @@ export class BudaiEngine {
       this.scene.add(visual.root);
 
       const specs = computeUpgradedSpecs(s.kind, 0, 0, 0, 0);
+      const gltfSpeedBoost = s.gltfVariant === 'apex_rs' ? 1.24 : s.gltfVariant === 'obsidian_gt' ? 1.16 : 1.0;
+      const gltfAccelBoost = s.gltfVariant === 'apex_rs' ? 1.26 : s.gltfVariant === 'obsidian_gt' ? 1.18 : 1.0;
       this.vehicles.push({
         id: idCounter++,
         kind: s.kind,
@@ -2010,6 +2142,8 @@ export class BudaiEngine {
         nitroRegenMult: specs.nitroRegenMult,
         driftAngle: 0,
         streetVariant: s.variant,
+        gltfModelVariant: s.gltfVariant,
+        customEngineProfile: s.customEngineProfile,
         visual,
         x: s.x,
         y,
@@ -2018,8 +2152,8 @@ export class BudaiEngine {
         yaw: s.yaw,
         speed: 0,
         steerAngle: 0,
-        maxSpeed: specs.maxSpeed,
-        accel: specs.accel,
+        maxSpeed: Number((specs.maxSpeed * gltfSpeedBoost).toFixed(2)),
+        accel: Number((specs.accel * gltfAccelBoost).toFixed(2)),
         turnSpeed: specs.turnSpeed,
         radius: specs.radius,
         isPolice: false,
@@ -2465,6 +2599,7 @@ export class BudaiEngine {
 
   private resolveVehicleAudioProfile(v: VehicleEntity | null): EngineSoundProfileId {
     if (!v) return 'sedan';
+    if (v.customEngineProfile) return v.customEngineProfile;
     const sv = v.streetVariant?.id;
     if (sv) {
       if (sv.startsWith('altis_')) return 'toyota_altis';
@@ -2766,8 +2901,8 @@ export class BudaiEngine {
         v.neonColorHex !== null ||
         v.spoilerStyle !== 'none' ||
         v.paintFinish !== 'gloss' ||
-        v.id <= 4 ||
-        (v.kind === 'boat' && v.id <= 23)
+        v.id <= 6 ||
+        (v.kind === 'boat' && v.id <= 26)
       ) {
         pushVehicle(v);
       }
@@ -3363,9 +3498,9 @@ export class BudaiEngine {
       this.audio.playMissionComplete();
       this.triggerDialogue({
         speaker: '阿海 & 小嵐',
-        role: '主線全 18 章破關',
+        role: '主線全 24 章破關',
         accentColor: '#34d399',
-        line: '從嘉義布袋漁港一路南征至台南北門井仔腳瓦盤鹽田，整條嘉南西濱海岸已經完全由我們掌控！自由模式、曬鹽賺錢與特技挑戰持續開放！',
+        line: '從嘉義布袋漁港、東石漁人碼頭、嘉義中央噴水圓環一路挺進阿里山 860m 神木車站與台南北門鹽田，整個嘉義縣山海已經盡在掌握！',
       });
       if (withCutscene) {
         this.triggerMissionCutscene(
@@ -4020,6 +4155,7 @@ export class BudaiEngine {
     this.world.waterUniforms.uSunColor.value.copy(f.waterSun);
     this.world.waterUniforms.uDeepColor.value.copy(f.waterDeep);
     this.world.waterUniforms.uShallowColor.value.copy(f.waterShallow);
+    this.world.waterUniforms.uStormLevel.value = this.weather.levels.storm;
 
     const visualAtmo = this.gtaFlags.visualAtmosphere;
     const lampsLit = f.lampEmissive > 0.08;
@@ -4258,6 +4394,96 @@ export class BudaiEngine {
     }
     if (this.mission.active) {
       this.showToast('目前已有進行中的任務，請先完成或取消再接新單');
+      return;
+    }
+
+    if (jobId === 'dongshi_heist' || jobId === 'thsr_intercept' || jobId === 'alishan_convoy') {
+      this.activeRepeatableJob = null;
+      this.jobOffVehicleTimer = 0;
+      this.missionTaskProgress = 0;
+      if (jobId === 'dongshi_heist') {
+        this.mission = {
+          active: true,
+          id: 'dongshi_heist',
+          title: '東石漁人碼頭・金庫截擊',
+          objective: '於東石漁人碼頭長按 [E] 駭入海巡押運鎖載貨，再送往太保秘倉 ($8,500)',
+          timeLeft: 240,
+          targetX: -2072,
+          targetZ: -8290,
+          progress: 0,
+          total: 2,
+          missionStage: 'pickup',
+        };
+        this.missionWaypointMesh.position.set(-2072, 14, -8290);
+        this.missionWaypointMesh.visible = true;
+        this.audio.playPickup();
+        this.showToast('縣級行動啟動：東石碼頭長按 E 駭入金庫後突圍送往太保！');
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_start', {
+            title: '東石漁人碼頭・金庫截擊',
+            targetX: -2072,
+            targetZ: -8290,
+            speaker: '東石暗網主事者',
+            subtitle: '海岸貨輪已經卸下加密金庫，長按 E 裝貨後沿縣 168 線一路奔向太保領取 $8,500！',
+          })
+        );
+      } else if (jobId === 'thsr_intercept') {
+        this.mission = {
+          active: true,
+          id: 'thsr_intercept',
+          title: '高鐵嘉義站・特快攔截',
+          objective: '停靠高鐵嘉義站旁長按 [E] 搶收晶片箱，再狂飆送達嘉義噴水圓環 ($7,800)',
+          timeLeft: 230,
+          targetX: 16992,
+          targetZ: -9062,
+          progress: 0,
+          total: 2,
+          missionStage: 'pickup',
+        };
+        this.missionWaypointMesh.position.set(16992, 14, -9062);
+        this.missionWaypointMesh.visible = true;
+        this.audio.playPickup();
+        this.showToast('縣級行動啟動：高鐵嘉義站長按 E 搶收晶片箱並送往嘉義噴水圓環！');
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_start', {
+            title: '高鐵嘉義站・特快攔截',
+            targetX: 16992,
+            targetZ: -9062,
+            speaker: '太保站前情報員',
+            subtitle: '晶片押運車正停在太保特區北側車道！拿貨後一路衝向嘉義市噴水圓環！',
+          })
+        );
+      } else {
+        this.mission = {
+          active: true,
+          id: 'alishan_convoy',
+          title: '台18線・阿里山山道攻頂',
+          objective: '於觸口山門長按 [E] 干擾軍警通訊車，再一路攻頂阿里山 860m 神木站 ($12,500)',
+          timeLeft: 320,
+          targetX: 44978,
+          targetZ: -7245,
+          progress: 0,
+          total: 2,
+          missionStage: 'pickup',
+        };
+        this.missionWaypointMesh.position.set(
+          44978,
+          this.world.groundHeightAt(44978, -7245, 175) + 14,
+          -7245
+        );
+        this.missionWaypointMesh.visible = true;
+        this.audio.playPickup();
+        this.showToast('縣級傳奇行動：觸口山門長按 E 干擾後攀升阿里山神木車站！');
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_start', {
+            title: '台18線・阿里山山道攻頂',
+            targetX: 44978,
+            targetZ: -7245,
+            speaker: '雲海無線電中樞',
+            subtitle: '山區攔截網已架設，在觸口山門切斷頻道後，駕駛愛車爬上 860m 阿里山神木站！',
+          })
+        );
+      }
       return;
     }
 
@@ -5622,6 +5848,8 @@ export class BudaiEngine {
     } else {
       this.currentVehicleGearRpm = 0;
       this.currentVehicleGear = 1;
+      this.currentGearMaxSpeedKmh = 0;
+      this.currentRevLimiterActive = false;
       this.currentThrottleInput = false;
       this.currentBrakeInput = false;
       this.currentVehicleStalled = false;
@@ -5857,6 +6085,7 @@ export class BudaiEngine {
             startupCranking: this.currentVehicleStartupCranking,
             isShifting: this.currentVehicleShifting,
             surface: this.currentSurfaceType,
+            revLimiterActive: this.currentRevLimiterActive,
           }
         : undefined
     );
@@ -5919,7 +6148,10 @@ export class BudaiEngine {
       Math.hypot(px - 525, pz - -195) < 90 ||
       Math.hypot(px - 1260, pz - -4055) < 110 ||
       Math.hypot(px - -1620, pz - 4415) < 95 ||
-      Math.hypot(px - -1375, pz - 10105) < 160
+      Math.hypot(px - -1375, pz - 10105) < 160 ||
+      Math.hypot(px - 9245, pz - -9695) < 260 ||
+      Math.hypot(px - 19560, pz - -19770) < 260 ||
+      Math.hypot(px - 15170, pz - -3940) < 220
     ) {
       return 'temple';
     }
@@ -5928,11 +6160,16 @@ export class BudaiEngine {
       (px < -140 && pz >= -340 && pz < -80) ||
       (pz > 4640 && pz < 5400 && px < -1150) ||
       pz > 11700 ||
-      (pz < -350 && px >= 450 && px <= 980)
+      (pz < -350 && px >= 450 && px <= 980) ||
+      px > 42000
     ) {
       return 'scenic';
     }
-    if ((px < -140 && pz >= 220 && pz <= 580) || (px >= -140 && px <= 40 && pz >= -20 && pz <= 80)) {
+    if (
+      (px < -140 && pz >= 220 && pz <= 580) ||
+      (px >= -140 && px <= 40 && pz >= -20 && pz <= 80) ||
+      Math.hypot(px - -2090, pz - -8310) < 420
+    ) {
       return 'harbor';
     }
     return 'town';
@@ -6783,9 +7020,10 @@ export class BudaiEngine {
 
     const stalledBeforeEval = (v.stallTimer ?? 0) > 0;
     const audioProfile = this.resolveVehicleAudioProfile(v);
+    const overallTopSpeed = v.maxSpeed * tireState.topSpeedFactor * boostMult * damageFactor;
     const rpmState = evaluateVehicleGearAndRpm({
       speedMs: v.speed,
-      maxSpeedMs: v.maxSpeed * boostMult,
+      maxSpeedMs: overallTopSpeed,
       gears: getEngineGearCount(audioProfile),
       prevGear: v.currentGear ?? 1,
       prevThrottle: v.prevThrottle ?? false,
@@ -6936,17 +7174,26 @@ export class BudaiEngine {
     }
 
     const prevSpeedForPitch = v.speed;
-    const useManualGearCap =
-      this.transmissionMode === 'manual' && v.kind !== 'boat' && v.kind !== 'scooter';
-    const overallTopSpeed = v.maxSpeed * tireState.topSpeedFactor * boostMult * damageFactor;
-    const gearMaxSpeed = useManualGearCap
-      ? Math.min(overallTopSpeed, rpmState.gearTopSpeedMs * tireState.topSpeedFactor * damageFactor)
+    // 進退檔嚴格綁定該檔位能達到的最高速度（自排與手排皆適用）；退檔超速觸發引擎壓縮減速
+    const useGearCap = v.kind !== 'boat' && v.kind !== 'scooter';
+    const gearMaxSpeed = useGearCap
+      ? Math.min(overallTopSpeed, rpmState.gearTopSpeedMs)
       : overallTopSpeed;
+    this.currentGearMaxSpeedKmh = Math.round(gearMaxSpeed * 3.8);
+    this.currentRevLimiterActive = useGearCap && rpmState.atGearSpeedCap;
 
     if (effectiveThrottle) {
-      if (!useManualGearCap || v.speed < gearMaxSpeed) {
-        v.speed += v.accel * accelMult * rpmState.torqueMult * tireState.accelTraction * boostMult * dt;
-        if (useManualGearCap && v.speed > gearMaxSpeed) {
+      if (!useGearCap || v.speed < gearMaxSpeed) {
+        const slipTractionLoss = v.kind === 'boat' ? 1 : Math.max(0.58, 1 - this.currentTireSlip * 0.42);
+        v.speed +=
+          v.accel *
+          accelMult *
+          rpmState.torqueMult *
+          tireState.accelTraction *
+          slipTractionLoss *
+          boostMult *
+          dt;
+        if (useGearCap && v.speed > gearMaxSpeed) {
           v.speed = gearMaxSpeed;
         }
       }
@@ -6967,9 +7214,9 @@ export class BudaiEngine {
       if (Math.abs(v.speed) < 0.15) v.speed = 0;
     }
 
-    if (useManualGearCap && v.speed > gearMaxSpeed) {
+    if (useGearCap && v.speed > gearMaxSpeed) {
       // 退檔超速或觸及該檔位極速：引擎壓縮煞車平滑把車速拉回檔位極速內
-      const overspeedDecel = Math.max(rpmState.engineBrakeDecelMs2, 6.2);
+      const overspeedDecel = Math.max(rpmState.engineBrakeDecelMs2, 6.8);
       v.speed = Math.max(gearMaxSpeed, v.speed - overspeedDecel * dt);
     }
 
@@ -6984,20 +7231,20 @@ export class BudaiEngine {
     v.speed = THREE.MathUtils.clamp(
       v.speed,
       -14,
-      useManualGearCap ? Math.max(gearMaxSpeed, v.speed) : overallTopSpeed
+      useGearCap ? Math.max(gearMaxSpeed, v.speed) : overallTopSpeed
     );
 
     const longAccelGs = THREE.MathUtils.clamp((v.speed - prevSpeedForPitch) / Math.max(0.008, dt) / 18, -1.0, 1.0);
 
-    // 速度感應漸進式轉向曲線：低速靈活調頭、高速沉穩可控，兼顧過彎貼地手感
+    // 速度感應漸進式轉向曲線：低速靈活調頭、高速沉穩可控，兼顧過彎貼地手感與真實濕滑側滑反饋
     const absSpeedNow = Math.abs(v.speed);
     const highSpeedSteerDamp = v.kind === 'scooter' ? 0.52 + 0.48 * Math.exp(-absSpeedNow / 34) : 0.42 + 0.58 * Math.exp(-absSpeedNow / 42);
     const progressiveSteer = steerInput * highSpeedSteerDamp;
     v.steerAngle = THREE.MathUtils.damp(v.steerAngle, progressiveSteer * 0.48, 12 * steerResp, dt);
     const speedFactor = THREE.MathUtils.clamp(absSpeedNow / 8.5, 0.18, 1.0);
     const dirSign = v.speed >= -0.2 ? 1 : -1;
-    const driftBoost = handbrake ? 1.48 : 1.0;
-    const gripTurnScale = 0.68 + Math.min(1.15, tireState.effectiveGrip * gripMult) * 0.32;
+    const driftBoost = handbrake ? 1.54 : 1.0;
+    const gripTurnScale = 0.62 + Math.min(1.15, tireState.effectiveGrip * gripMult) * 0.38;
     if (absSpeedNow > 0.5) {
       v.yaw +=
         progressiveSteer *
@@ -7010,20 +7257,21 @@ export class BudaiEngine {
         dt;
     }
 
-    // Surface + weather lateral slip angle: sand / wet asphalt induces noticeable rear drift
-    const speedNorm = THREE.MathUtils.clamp(absSpeedNow / 28, 0, 1);
+    // Surface + weather lateral slip angle: wet asphalt / sand / handbrake triggers genuine rear drift & tail swing
+    const speedNorm = THREE.MathUtils.clamp(absSpeedNow / 24, 0, 1);
+    const gripLoss = Math.max(0.06, 1 - Math.min(0.98, tireState.effectiveGrip));
     const targetDrift =
-      absSpeedNow > 6.5 && Math.abs(steerInput) > 0.1
-        ? steerInput *
-          (1 - Math.min(0.98, tireState.effectiveGrip)) *
+      absSpeedNow > 5.2 && (Math.abs(steerInput) > 0.08 || handbrake)
+        ? (Math.abs(steerInput) > 0.08 ? steerInput : Math.sign(v.driftAngle || 1) * 0.45) *
+          gripLoss *
           wetSlip *
           speedNorm *
-          (handbrake ? 0.86 : 0.56)
+          (handbrake ? 1.12 : 0.82)
         : 0;
     v.driftAngle = THREE.MathUtils.damp(
       v.driftAngle,
-      targetDrift,
-      3.0 + tireState.lateralRecovery * gripMult * 8.0,
+      THREE.MathUtils.clamp(targetDrift, -0.78, 0.78),
+      2.2 + tireState.lateralRecovery * gripMult * 6.8,
       dt
     );
     const moveYaw = v.yaw - v.driftAngle;
@@ -8607,6 +8855,9 @@ export class BudaiEngine {
 
   private getMissionZoneRadius(missionId: string | null): number {
     if (missionId === 'sea_patrol') return 18;
+    if (missionId === 'dongshi_heist' || missionId === 'thsr_intercept' || missionId === 'alishan_convoy') {
+      return 24;
+    }
     if (missionId === 'campus_courier' || missionId === 'puppet_delivery') return 15;
     if (
       missionId === 'beimen_salt_run' ||
@@ -8798,6 +9049,105 @@ export class BudaiEngine {
           job.rewardCash,
           `${job.title} 完成！獲得報酬 +$${job.rewardCash.toLocaleString()}`,
           `已於「${job.dropoffLabel}」完成現場點交簽收！`
+        );
+      }
+      return;
+    }
+
+    if (id === 'dongshi_heist') {
+      if (this.mission.missionStage === 'pickup') {
+        this.mission.missionStage = 'dropoff';
+        this.mission.progress = 1;
+        this.mission.targetX = 16990;
+        this.mission.targetZ = -9060;
+        this.mission.timeLeft = 280;
+        this.mission.objective = '沿縣168線高速擺脫海巡警網，前往「太保高鐵特區秘倉」長按 [E] 拆封金庫';
+        this.missionWaypointMesh.position.set(16990, 14, -9060);
+        this.audio.playPickup();
+        this.raiseWanted(2);
+        this.showToast('加密金庫已上車！警網出動追緝，全速沿縣168線奔往太保！');
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: 16990,
+            targetZ: -9060,
+            speaker: '東石海港內應',
+            subtitle: '金庫安全載入後車廂！沿縣道 168 線殺出朴子切往太保秘倉，甩開兩星警車封鎖！',
+          })
+        );
+      } else {
+        this.wantedLevel = 0;
+        this.wantedCooldown = 0;
+        this.completeMission(
+          8500,
+          '東石海港金庫劫案成功分贓！獲得賞金 $8,500',
+          '外港走私金庫已於太保秘倉全數拆封變現，全縣地下勢力重新洗牌！'
+        );
+      }
+      return;
+    }
+
+    if (id === 'thsr_intercept') {
+      if (this.mission.missionStage === 'pickup') {
+        this.mission.missionStage = 'dropoff';
+        this.mission.progress = 1;
+        this.mission.targetX = 29980;
+        this.mission.targetZ = -11360;
+        this.mission.timeLeft = 240;
+        this.mission.objective = '甩開警車沿縣168與台18線突入「嘉義中央噴水圓環」，按 [H] 鳴笛兩聲交接';
+        this.missionWaypointMesh.position.set(29980, 32, -11360);
+        this.audio.playPickup();
+        this.raiseWanted(2);
+        this.showToast('高鐵特快晶片箱奪取成功！飆往嘉義中央噴水圓環夜市側線交接！');
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: 29980,
+            targetZ: -11360,
+            speaker: '嘉義市接應車手',
+            subtitle: '貨箱在手！油門踩滿切入嘉義市區文化路圓環，按 H 鳴笛讓接應部隊混進夜市車陣！',
+          })
+        );
+      } else {
+        this.wantedLevel = 0;
+        this.wantedCooldown = 0;
+        this.completeMission(
+          7800,
+          '高鐵晶片箱於嘉義中央噴水圓環成功交接！獲得賞金 $7,800',
+          '文化路夜市霓虹掩護下完成完美交接，特快任務圓滿收官！'
+        );
+      }
+      return;
+    }
+
+    if (id === 'alishan_convoy') {
+      if (this.mission.missionStage === 'pickup') {
+        this.mission.missionStage = 'dropoff';
+        this.mission.progress = 1;
+        this.mission.targetX = 66040;
+        this.mission.targetZ = -14735;
+        this.mission.timeLeft = 340;
+        this.mission.objective = '沿台18線阿里山山路全速攻頂至 860m「阿里山神木觀景台」，按 [E] 發送衛星信號';
+        this.missionWaypointMesh.position.set(66040, this.world.groundHeightAt(66040, -14735, 860) + 14, -14735);
+        this.audio.playPickup();
+        this.raiseWanted(2);
+        this.showToast('軍警頻道已干擾！全力攻頂海拔 860m 阿里山神木車站！');
+        this.triggerMissionCutscene(
+          buildMissionCutscenePreset('mission_stage', {
+            title: this.mission.title,
+            targetX: 66040,
+            targetZ: -14735,
+            speaker: '阿里山聯絡站',
+            subtitle: '山門攔檢線已癱瘓！善用進退檔扭力攀升台 18 線阿里山公路，攻上 860m 雲海終點！',
+          })
+        );
+      } else {
+        this.wantedLevel = 0;
+        this.wantedCooldown = 0;
+        this.completeMission(
+          12500,
+          '台18線阿里山攻頂衛星攔截完成！獲得傳奇賞金 $12,500',
+          '海拔 860 公尺雲海之上，加密訊號已完全接管，嘉義山海大行動大獲全勝！'
         );
       }
     }
@@ -9123,6 +9473,81 @@ export class BudaiEngine {
               targetZ: pt[1],
               speaker: '布袋海巡分隊',
               subtitle: `海上警戒升起，依序巡航 4 座海域浮標並按 E 拍下現場回報！`,
+            })
+          );
+        } else if (m.id === 'dongshi_heist') {
+          this.mission = {
+            active: true,
+            id: 'dongshi_heist',
+            title: '東石漁人碼頭・金庫截擊',
+            objective: '於東石漁人碼頭長按 [E] 駭入海巡押運鎖載貨，再送往太保秘倉 ($8,500)',
+            timeLeft: 240,
+            targetX: -2072,
+            targetZ: -8290,
+            progress: 0,
+            total: 2,
+            missionStage: 'pickup',
+          };
+          this.missionWaypointMesh.position.set(-2072, 14, -8290);
+          this.missionWaypointMesh.visible = true;
+          this.showToast('縣級行動啟動：東石碼頭長按 E 駭入金庫後突圍送往太保！');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '東石漁人碼頭・金庫截擊',
+              targetX: -2072,
+              targetZ: -8290,
+              speaker: '東石暗網主事者',
+              subtitle: '海岸貨輪已經卸下加密金庫，長按 E 裝貨後沿縣 168 線一路奔向太保領取 $8,500！',
+            })
+          );
+        } else if (m.id === 'thsr_intercept') {
+          this.mission = {
+            active: true,
+            id: 'thsr_intercept',
+            title: '高鐵嘉義站・特快攔截',
+            objective: '停靠高鐵嘉義站旁長按 [E] 搶收晶片箱，再狂飆送達嘉義噴水圓環 ($7,800)',
+            timeLeft: 230,
+            targetX: 16992,
+            targetZ: -9062,
+            progress: 0,
+            total: 2,
+            missionStage: 'pickup',
+          };
+          this.missionWaypointMesh.position.set(16992, 14, -9062);
+          this.missionWaypointMesh.visible = true;
+          this.showToast('縣級行動啟動：高鐵嘉義站長按 E 搶收晶片箱並送往嘉義噴水圓環！');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '高鐵嘉義站・特快攔截',
+              targetX: 16992,
+              targetZ: -9062,
+              speaker: '太保站前情報員',
+              subtitle: '晶片押運車正停在太保特區北側車道！拿貨後一路衝向嘉義市噴水圓環！',
+            })
+          );
+        } else if (m.id === 'alishan_convoy') {
+          this.mission = {
+            active: true,
+            id: 'alishan_convoy',
+            title: '台18線・阿里山山道攻頂',
+            objective: '於觸口山門長按 [E] 干擾軍警通訊車，再一路攻頂阿里山 860m 神木站 ($12,500)',
+            timeLeft: 320,
+            targetX: 44978,
+            targetZ: -7245,
+            progress: 0,
+            total: 2,
+            missionStage: 'pickup',
+          };
+          this.missionWaypointMesh.position.set(44978, this.world.groundHeightAt(44978, -7245, 175) + 14, -7245);
+          this.missionWaypointMesh.visible = true;
+          this.showToast('縣級傳奇行動：觸口山門長按 E 干擾後攀升阿里山神木車站！');
+          this.triggerMissionCutscene(
+            buildMissionCutscenePreset('mission_start', {
+              title: '台18線・阿里山山道攻頂',
+              targetX: 44978,
+              targetZ: -7245,
+              speaker: '雲海無線電中樞',
+              subtitle: '山區攔截網已架設，在觸口山門切斷頻道後，駕駛愛車爬上 860m 阿里山神木站！',
             })
           );
         }
@@ -10071,7 +10496,9 @@ export class BudaiEngine {
   }
 
   private collidesWithBuildings(x: number, z: number, radius: number, entityY = 0): boolean {
-    for (const c of this.world.colliders) {
+    const nearby = this.world.queryNearbyColliders(x, z, radius + 24);
+    for (let i = 0; i < nearby.length; i++) {
+      const c = nearby[i];
       const minY = c.minY ?? 0;
       if (entityY >= c.maxY - 0.5 || entityY + 1.8 <= minY) continue;
       if (
@@ -10094,7 +10521,9 @@ export class BudaiEngine {
     entityY = 0
   ): boolean {
     const ext = getVehicleHalfExtents(kind);
-    for (const c of this.world.colliders) {
+    const nearby = this.world.queryNearbyColliders(x, z, Math.max(ext.halfW, ext.halfL) + 28);
+    for (let i = 0; i < nearby.length; i++) {
+      const c = nearby[i];
       const minY = c.minY ?? 0;
       if (entityY >= c.maxY - 0.5 || entityY + 1.8 <= minY) continue;
       if (checkVehicleObbVsAabb(x, z, yaw, ext.halfW, ext.halfL, c.minX, c.maxX, c.minZ, c.maxZ)) {
@@ -10599,6 +11028,8 @@ export class BudaiEngine {
         timePhaseLabel: formatTimePhaseLabel(this.worldHour),
         weather: this.weather.state,
         weatherLabel: WEATHER_LABEL[this.weather.state],
+        weatherNextLabel: null,
+        weatherTransitioning: false,
         roadWetness: 0,
         tireGrip: 1,
         surfaceType: 'asphalt',
@@ -10640,6 +11071,8 @@ export class BudaiEngine {
         speedKmh: 0,
         engineRpm: 0,
         currentGear: 1,
+        gearMaxSpeedKmh: 0,
+        revLimiterActive: false,
         transmissionMode: this.transmissionMode,
         isShifting: false,
         throttleInput: false,
@@ -10995,6 +11428,7 @@ export class BudaiEngine {
           effectiveTurnSpeed: 0,
         };
 
+    const weatherSummary = this.weather.getTransitionSummary();
     this.onHudUpdate({
       loading: { ...this.loadingState },
       phase: this.phase,
@@ -11007,6 +11441,8 @@ export class BudaiEngine {
       timePhaseLabel: formatTimePhaseLabel(this.worldHour),
       weather: this.weather.state,
       weatherLabel: WEATHER_LABEL[this.weather.state],
+      weatherNextLabel: weatherSummary.isTransitioning ? weatherSummary.nextLabel : null,
+      weatherTransitioning: weatherSummary.isTransitioning,
       roadWetness: phys.roadWetness,
       tireGrip: Number(this.currentTireGrip.toFixed(2)),
       surfaceType: this.currentSurfaceType,
@@ -11051,6 +11487,8 @@ export class BudaiEngine {
       speedKmh: this.currentVehicle ? Math.round(Math.abs(this.currentVehicle.speed) * 3.8) : 0,
       engineRpm: this.currentVehicle ? Number(this.currentVehicleGearRpm.toFixed(3)) : 0,
       currentGear: this.currentVehicle ? this.currentVehicleGear : 1,
+      gearMaxSpeedKmh: this.currentVehicle ? this.currentGearMaxSpeedKmh : 0,
+      revLimiterActive: this.currentVehicle ? this.currentRevLimiterActive : false,
       transmissionMode: this.transmissionMode,
       isShifting: this.currentVehicle ? this.currentVehicleShifting : false,
       throttleInput: this.currentVehicle ? this.currentThrottleInput : false,

@@ -100,16 +100,16 @@ service cloud.firestore {
         && m.worldHour is number && m.worldHour >= 0 && m.worldHour <= 24
         && m.weather in ['clear', 'overcast', 'thunderstorm', 'haze']
         && m.activeProtagonist in ['ahhai', 'xiaolan']
-        && m.playerX is number && m.playerX >= -5000 && m.playerX <= 6000
-        && m.playerY is number && m.playerY >= -50 && m.playerY <= 500
-        && m.playerZ is number && m.playerZ >= -6000 && m.playerZ <= 15000
+        && m.playerX is number && m.playerX >= -6000 && m.playerX <= 75000
+        && m.playerY is number && m.playerY >= -50 && m.playerY <= 1500
+        && m.playerZ is number && m.playerZ >= -30000 && m.playerZ <= 16000
         && m.playerYaw is number
         && m.cash is number && m.cash >= 0 && m.cash <= 999999999
         && m.health is number && m.health >= 0 && m.health <= 100
         && m.armor is number && m.armor >= 0 && m.armor <= 100
         && m.nitro is number && m.nitro >= 0 && m.nitro <= 100
         && m.saltBags is int && m.saltBags >= 0 && m.saltBags <= 9999
-        && m.storyChapterIndex is int && m.storyChapterIndex >= 0 && m.storyChapterIndex <= 18
+        && m.storyChapterIndex is int && m.storyChapterIndex >= 0 && m.storyChapterIndex <= 24
         && m.storyCompleted is bool
         && m.activeTool in ['unarmed', 'flashlight', 'camera', 'lockpick_kit', 'oyster_meal']
         && m.flashlightOn is bool
@@ -167,7 +167,7 @@ service cloud.firestore {
         && data.slotLabel is string && data.slotLabel.size() >= 1 && data.slotLabel.size() <= 40
         && data.protagonist in ['ahhai', 'xiaolan']
         && data.district is string && data.district.size() >= 1 && data.district.size() <= 64
-        && data.storyChapter is int && data.storyChapter >= 1 && data.storyChapter <= 18
+        && data.storyChapter is int && data.storyChapter >= 1 && data.storyChapter <= 24
         && data.cash is number && data.cash >= 0 && data.cash <= 999999999
         && data.packagesFound is int && data.packagesFound >= 0 && data.packagesFound <= 30
         && data.salvageFound is int && data.salvageFound >= 0 && data.salvageFound <= 20

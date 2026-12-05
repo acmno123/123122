@@ -158,6 +158,9 @@ export interface MissionState {
     | 'beimen_salt_run'
     | 'puppet_delivery'
     | 'sea_patrol'
+    | 'dongshi_heist'
+    | 'thsr_intercept'
+    | 'alishan_convoy'
     | 'delivery_loop'
     | 'taxi_fare'
     | 'freight_haul'
@@ -317,7 +320,7 @@ export interface PoliceAlertState {
   lastKnownZ: number;
 }
 
-export type DrivingSurfaceKind = 'asphalt' | 'sand' | 'water';
+export type DrivingSurfaceKind = 'asphalt' | 'gravel' | 'sand' | 'water';
 
 export interface HudSnapshot {
   loading: EngineLoadingState;
@@ -331,6 +334,8 @@ export interface HudSnapshot {
   timePhaseLabel: string;
   weather: WeatherState;
   weatherLabel: string;
+  weatherNextLabel?: string | null;
+  weatherTransitioning?: boolean;
   roadWetness: number;
   tireGrip: number;
   surfaceType: DrivingSurfaceKind;
@@ -360,6 +365,8 @@ export interface HudSnapshot {
   speedKmh: number;
   engineRpm: number;
   currentGear: number;
+  gearMaxSpeedKmh?: number;
+  revLimiterActive?: boolean;
   transmissionMode: TransmissionMode;
   isShifting: boolean;
   throttleInput: boolean;

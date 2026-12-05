@@ -8,6 +8,8 @@ interface VehicleDashboardGaugeProps {
   speedKmh: number;
   engineRpm: number;
   currentGear: number;
+  gearMaxSpeedKmh?: number;
+  revLimiterActive?: boolean;
   transmissionMode?: TransmissionMode;
   isShifting?: boolean;
   onToggleTransmission?: () => void;
@@ -52,6 +54,8 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
   speedKmh,
   engineRpm,
   currentGear,
+  gearMaxSpeedKmh = 0,
+  revLimiterActive = false,
   transmissionMode = 'auto',
   isShifting = false,
   onToggleTransmission,
@@ -228,6 +232,19 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
               </span>
               <span className="text-[9px] font-bold text-slate-400">KM/H</span>
             </div>
+
+            {vehicleKind !== 'boat' && gearMaxSpeedKmh > 0 && !isBlackedOut && (
+              <div className="w-full flex items-center justify-between gap-1 text-[9px] font-mono-num">
+                <span className={revLimiterActive ? 'text-rose-400 font-black' : 'text-slate-400'}>
+                  {revLimiterActive ? 'CUT-OFF 斷油' : `極限 ${gearMaxSpeedKmh}`}
+                </span>
+                {tireSlipIntensity >= 0.16 && (
+                  <span className="text-amber-300 font-black">
+                    滑移 {Math.round(Math.min(1, tireSlipIntensity) * 100)}%
+                  </span>
+                )}
+              </div>
+            )}
 
             {transmissionMode === 'manual' && onShiftDown && onShiftUp && vehicleKind !== 'scooter' && vehicleKind !== 'boat' && (
               <div className="w-full grid grid-cols-2 gap-1">
@@ -485,7 +502,19 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
               >
                 {speedKmh}
               </div>
-              <div className="text-[10px] font-bold text-amber-400 mt-0.5">KM/H</div>
+              <div className="flex items-center justify-end gap-1 mt-0.5">
+                {revLimiterActive && !isBlackedOut && (
+                  <span className="px-1 py-0.5 rounded bg-rose-500/25 border border-rose-400/75 text-[8px] font-black text-rose-200 leading-none font-mono-num">
+                    斷油
+                  </span>
+                )}
+                <span className="text-[10px] font-bold text-amber-400">KM/H</span>
+              </div>
+              {vehicleKind !== 'boat' && gearMaxSpeedKmh > 0 && !isBlackedOut && (
+                <div className={`text-[9px] font-mono-num mt-0.5 ${revLimiterActive ? 'text-rose-300 font-black' : 'text-slate-400'}`}>
+                  {gearLabel}檔極限 {gearMaxSpeedKmh}
+                </div>
+              )}
             </div>
           </div>
 
@@ -536,15 +565,39 @@ export const VehicleDashboardGauge: React.FC<VehicleDashboardGaugeProps> = React
       </div>
 
       {vehicleKind !== 'boat' && (
-        <div className="mt-2 flex items-center justify-between gap-2 text-[10px] font-mono-num">
-          <span className={surfaceType === 'sand' ? 'text-amber-300 font-bold' : 'text-slate-400'}>
-            {surfaceType === 'sand' ? '沙地路面' : '柏油路面'}
-          </span>
-          <span className={tireSlipIntensity >= 0.2 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
-            {tireSlipIntensity >= 0.2
-              ? `打滑中 · 抓地 ${Math.round(tireGrip * 100)}%`
-              : `抓地 ${Math.round(tireGrip * 100)}%`}
-          </span>
+        <div className="mt-2 space-y-1">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
+            <span
+              className={
+                surfaceType === 'sand'
+                  ? 'text-amber-300 font-bold'
+                  : surfaceType === 'gravel'
+                    ? 'text-stone-300 font-bold'
+                    : 'text-slate-400'
+              }
+            >
+              {surfaceType === 'sand' ? '沙地路面' : surfaceType === 'gravel' ? '碎石土路' : '柏油路面'}
+            </span>
+            <span className={tireSlipIntensity >= 0.18 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
+              {tireSlipIntensity >= 0.18
+                ? `打滑 ${Math.round(Math.min(1, tireSlipIntensity) * 100)}% · 抓地 ${Math.round(tireGrip * 100)}%`
+                : `抓地 ${Math.round(tireGrip * 100)}%`}
+            </span>
+          </div>
+          <div className="h-1 w-full rounded-xs bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full transition-[width] duration-75 ${
+                tireSlipIntensity >= 0.45
+                  ? 'bg-rose-500'
+                  : tireSlipIntensity >= 0.18
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400'
+              }`}
+              style={{
+                width: `${Math.max(8, Math.round((tireSlipIntensity >= 0.18 ? Math.min(1, tireSlipIntensity) : tireGrip) * 100))}%`,
+              }}
+            />
+          </div>
         </div>
       )}
 

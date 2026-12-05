@@ -33,6 +33,7 @@ export interface InteriorZone {
   maxX: number;
   minZ: number;
   maxZ: number;
+  minY?: number;
   ceilingY: number;
 }
 
@@ -40,6 +41,7 @@ export interface InteriorActionZone {
   id: string;
   x: number;
   z: number;
+  y?: number;
   radius: number;
   prompt: string;
   actionType:
@@ -50,6 +52,7 @@ export interface InteriorActionZone {
     | 'temple_pray'
     | 'police_armor'
     | 'store_heal'
+    | 'dept_mall'
     | 'salt_info'
     | 'salt_dry'
     | 'salt_sell'
@@ -93,6 +96,7 @@ export interface TownHouseBatcher {
 export interface ActionRingBatchEntry {
   x: number;
   z: number;
+  y?: number;
   color: number;
 }
 
@@ -189,7 +193,7 @@ export function flushActionRings(ctx: BuildingBuildContext): THREE.InstancedMesh
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
   for (let i = 0; i < entries.length; i++) {
-    dummy.position.set(entries[i].x, 0.14, entries[i].z);
+    dummy.position.set(entries[i].x, (entries[i].y ?? 0) + 0.14, entries[i].z);
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
     col.setHex(entries[i].color);
@@ -197,6 +201,8 @@ export function flushActionRings(ctx: BuildingBuildContext): THREE.InstancedMesh
   }
   inst.instanceMatrix.needsUpdate = true;
   if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  inst.computeBoundingSphere();
+  inst.frustumCulled = false;
   ctx.scene.add(inst);
   return inst;
 }
@@ -725,11 +731,12 @@ export function addInteriorAction(
   z: number,
   prompt: string,
   actionType: InteriorActionZone['actionType'],
-  color: number
+  color: number,
+  y = 0
 ): void {
   if (ctx.actionRingBatch) {
-    ctx.actionRingBatch.push({ x, z, color });
-    ctx.interiorActions.push({ id, x, z, radius: 2.6, prompt, actionType, ringMesh: null });
+    ctx.actionRingBatch.push({ x, z, y, color });
+    ctx.interiorActions.push({ id, x, z, y, radius: 2.6, prompt, actionType, ringMesh: null });
     return;
   }
   const ringMesh = new THREE.Mesh(
@@ -737,9 +744,9 @@ export function addInteriorAction(
     ctx.track(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }))
   );
   ringMesh.rotation.x = -Math.PI / 2;
-  ringMesh.position.set(x, 0.14, z);
+  ringMesh.position.set(x, y + 0.14, z);
   ctx.scene.add(ringMesh);
-  ctx.interiorActions.push({ id, x, z, radius: 2.6, prompt, actionType, ringMesh });
+  ctx.interiorActions.push({ id, x, z, y, radius: 2.6, prompt, actionType, ringMesh });
 }
 
 function registerInteriorPropsGroup(
@@ -1439,6 +1446,7 @@ export interface TownHouseOpts {
   name: string;
   x: number;
   z: number;
+  baseY?: number;
   w: number;
   d: number;
   h: number;
@@ -1447,6 +1455,9 @@ export interface TownHouseOpts {
   styleIdx: number;
   isMobileProfile: boolean;
   withRestAction?: boolean;
+  customActionType?: InteriorActionZone['actionType'];
+  customActionPrompt?: string;
+  customActionColor?: number;
 }
 
 /**
@@ -1461,13 +1472,14 @@ export function buildEnterableTownHouse(
 ): void {
   const { scene, colliders, interiorZones, townHouseBatcher, interiorCullGroups, track } = ctx;
   const { x, z, w, d, h, kind, doorSide, styleIdx, isMobileProfile } = opts;
+  const baseY = opts.baseY ?? 0;
 
   const interiorGroup = new THREE.Group();
-  interiorGroup.position.set(x, 0, z);
+  interiorGroup.position.set(x, baseY, z);
   interiorGroup.visible = false;
   // 若未使用批處理器才需要建立外殼 Group；使用批處理器時外觀全由 InstancedMesh 統一繪製
   const exteriorGroup = townHouseBatcher ? null : new THREE.Group();
-  if (exteriorGroup) exteriorGroup.position.set(x, 0, z);
+  if (exteriorGroup) exteriorGroup.position.set(x, baseY, z);
 
   const wallH =
     kind === 'shophouse' || kind === 'apartment' || kind === 'townhouse'
@@ -1500,7 +1512,7 @@ export function buildEnterableTownHouse(
   ) => {
     const canCast = cast && !isMobileProfile;
     if (townHouseBatcher) {
-      townHouseBatcher.pushBox(mat, sx, sy, sz, x + px, py, z + pz, canCast, receive, rotZ);
+      townHouseBatcher.pushBox(mat, sx, sy, sz, x + px, baseY + py, z + pz, canCast, receive, rotZ);
       return;
     }
     const m = new THREE.Mesh(cache.unitBoxGeo, mat);
@@ -1562,8 +1574,8 @@ export function buildEnterableTownHouse(
           maxX: x + wx + sx / 2,
           minZ: z + wz - sz / 2,
           maxZ: z + wz + sz / 2,
-          minY: 0,
-          maxY: wallH,
+          minY: baseY,
+          maxY: baseY + wallH,
         });
       });
 
@@ -1579,8 +1591,8 @@ export function buildEnterableTownHouse(
           maxX: x + wx + sx / 2,
           minZ: z + wz - sz / 2,
           maxZ: z + wz + sz / 2,
-          minY: doorH,
-          maxY: wallH,
+          minY: baseY + doorH,
+          maxY: baseY + wallH,
         });
       }
 
@@ -1638,8 +1650,8 @@ export function buildEnterableTownHouse(
         maxX: x + wx + sx / 2,
         minZ: z + wz - sz / 2,
         maxZ: z + wz + sz / 2,
-        minY: 0,
-        maxY: wallH,
+        minY: baseY,
+        maxY: baseY + wallH,
       });
 
       if (len > 4.5) {
@@ -1685,8 +1697,8 @@ export function buildEnterableTownHouse(
     maxX: x + rugX + 0.95,
     minZ: z + rugZ - 0.6,
     maxZ: z + rugZ + 0.6,
-    minY: 0,
-    maxY: 1.0,
+    minY: baseY,
+    maxY: baseY + 1.0,
   });
 
   const sofaX = isEW ? 0 : oppOff;
@@ -1699,8 +1711,8 @@ export function buildEnterableTownHouse(
     maxX: x + sofaX + sofaW / 2,
     minZ: z + sofaZ - sofaD / 2,
     maxZ: z + sofaZ + sofaD / 2,
-    minY: 0,
-    maxY: 1.1,
+    minY: baseY,
+    maxY: baseY + 1.1,
   });
 
   const cabX = isEW ? -w * 0.34 : 0;
@@ -1757,7 +1769,7 @@ export function buildEnterableTownHouse(
     const topY = wallH + upperH;
     addExteriorBox(w + 0.35, 0.55, d + 0.35, 0, topY + 0.25, 0, cache.parapetMat);
     if (townHouseBatcher) {
-      townHouseBatcher.pushTank(x + w * 0.25, topY + 1.15, z - d * 0.22);
+      townHouseBatcher.pushTank(x + w * 0.25, baseY + topY + 1.15, z - d * 0.22);
     } else {
       const tank = new THREE.Mesh(cache.tankGeo, cache.tankMat);
       tank.position.set(w * 0.25, topY + 1.15, -d * 0.22);
@@ -1802,7 +1814,7 @@ export function buildEnterableTownHouse(
     });
 
     if (townHouseBatcher) {
-      townHouseBatcher.pushTank(x + w * 0.26, topY + 1.1, z - d * 0.25);
+      townHouseBatcher.pushTank(x + w * 0.26, baseY + topY + 1.1, z - d * 0.25);
     } else {
       const tank = new THREE.Mesh(cache.tankGeo, cache.tankMat);
       tank.position.set(w * 0.26, topY + 1.1, -d * 0.25);
@@ -1831,7 +1843,8 @@ export function buildEnterableTownHouse(
     maxX: x + w / 2 - 0.25,
     minZ: z - d / 2 + 0.25,
     maxZ: z + d / 2 - 0.25,
-    ceilingY: wallH,
+    minY: baseY - 0.5,
+    ceilingY: baseY + wallH,
   });
 
   colliders.push({
@@ -1839,8 +1852,8 @@ export function buildEnterableTownHouse(
     maxX: x + w / 2,
     minZ: z - d / 2,
     maxZ: z + d / 2,
-    minY: wallH - 0.15,
-    maxY: roofBaseY + 1.8,
+    minY: baseY + wallH - 0.15,
+    maxY: baseY + roofBaseY + 1.8,
   });
 
   if (opts.withRestAction) {
@@ -1849,9 +1862,10 @@ export function buildEnterableTownHouse(
       `${opts.id}_rest`,
       x + (isEW ? 0 : doorDir * 0.6),
       z + (isEW ? doorDir * 0.6 : 0),
-      `按 E 進入「${opts.name}」屋內歇息喝茶 (+35 生命值)`,
-      'house_rest',
-      0x38bdf8
+      opts.customActionPrompt ?? `按 E 進入「${opts.name}」屋內歇息喝茶 (+35 生命值)`,
+      opts.customActionType ?? 'house_rest',
+      opts.customActionColor ?? 0x38bdf8,
+      baseY
     );
   }
 

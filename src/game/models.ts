@@ -123,6 +123,7 @@ export interface VehicleVisual {
   glassMat: THREE.MeshPhysicalMaterial;
   glassBroken: boolean;
   gltfRimMat?: THREE.MeshStandardMaterial;
+  gltfRimTexturedMat?: THREE.MeshStandardMaterial;
 }
 
 let cachedTireTex: THREE.CanvasTexture | null = null;
@@ -131,6 +132,38 @@ function getTireTex(): THREE.CanvasTexture {
     cachedTireTex = createTireTreadTexture();
   }
   return cachedTireTex;
+}
+
+let cachedGltfSidewallTex: THREE.CanvasTexture | null = null;
+function getGltfSidewallTex(): THREE.CanvasTexture {
+  if (!cachedGltfSidewallTex) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#1b1f26';
+      ctx.fillRect(0, 0, 256, 256);
+      // Tire tread & sidewall ribs so rolling rotation is clearly visible on any GLTF tire
+      for (let y = 0; y < 256; y += 16) {
+        ctx.fillStyle = y % 32 === 0 ? '#111419' : '#282e38';
+        ctx.fillRect(0, y, 256, 6);
+        ctx.fillStyle = '#333b48';
+        ctx.fillRect((y * 3) % 220, y + 6, 36, 4);
+      }
+      ctx.fillStyle = '#475569';
+      for (let i = 0; i < 8; i++) {
+        ctx.fillRect(16 + i * 30, 8, 12, 5);
+        ctx.fillRect(8 + i * 30, 128, 14, 5);
+      }
+    }
+    cachedGltfSidewallTex = new THREE.CanvasTexture(canvas);
+    cachedGltfSidewallTex.wrapS = THREE.RepeatWrapping;
+    cachedGltfSidewallTex.wrapT = THREE.RepeatWrapping;
+    cachedGltfSidewallTex.repeat.set(3, 3);
+    cachedGltfSidewallTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return cachedGltfSidewallTex;
 }
 
 let cachedFabricNormal: THREE.Texture | null = null;
@@ -468,6 +501,10 @@ export function applyVehicleWorkshopAppearance(
   if (visual.gltfRimMat) {
     visual.gltfRimMat.color.setHex(rimColorHex);
     visual.gltfRimMat.needsUpdate = true;
+    if (visual.gltfRimTexturedMat) {
+      visual.gltfRimTexturedMat.color.setHex(rimColorHex);
+      visual.gltfRimTexturedMat.needsUpdate = true;
+    }
   } else {
     const rimMat = getWheelRimMaterial(rimColorHex);
     for (let i = 0; i < visual.rimMeshes.length; i++) {
@@ -2704,6 +2741,28 @@ export function createGltfSupercarVisual(
     envMapIntensity: 1.1,
   });
 
+  const gltfRimTexturedMat = new THREE.MeshStandardMaterial({
+    color: defaultRimHex,
+    metalness: 0.78,
+    roughness: 0.26,
+    envMapIntensity: 1.0,
+  });
+
+  const gltfTireRubberMat = new THREE.MeshStandardMaterial({
+    map: getGltfSidewallTex(),
+    color: 0x2a303a,
+    roughness: 0.84,
+    metalness: 0.05,
+    envMapIntensity: 0.22,
+  });
+
+  const gltfCaliperMat = new THREE.MeshStandardMaterial({
+    color: isApex ? 0xf59e0b : 0xef4444,
+    metalness: 0.56,
+    roughness: 0.28,
+    envMapIntensity: 0.75,
+  });
+
   const trimAccentMat = new THREE.MeshStandardMaterial({
     color: isApex ? 0xd97706 : 0x181c24,
     metalness: isApex ? 0.78 : 0.45,
@@ -2711,9 +2770,20 @@ export function createGltfSupercarVisual(
     envMapIntensity: 0.85,
   });
 
-  const { carbonMat, glassMat: sharedGlassMat } = getSharedCarMaterials();
+  const {
+    trimMat,
+    dashTrimMat,
+    seatMat,
+    alloyAccentMat,
+    carbonMat,
+    glassMat: sharedGlassMat,
+    mirrorGlassMat,
+    gaugeClusterMat,
+    infotainmentMat,
+    needleMat,
+  } = getSharedCarMaterials();
   const glassMat = sharedGlassMat.clone();
-  glassMat.opacity = 0.28;
+  glassMat.opacity = 0.24;
   glassMat.color.setHex(isApex ? 0x0b1628 : 0x111827);
   const glassMeshes: THREE.Mesh[] = [];
 
@@ -2736,6 +2806,155 @@ export function createGltfSupercarVisual(
   const rimMeshes: THREE.Mesh[] = [];
   const wheelDims: Array<{ radius: number; width: number }> = [];
   const shadowCasters: THREE.Mesh[] = [];
+
+  // Complete 3D Supercar Interior Cabin (aligned inside GLTF greenhouse shell & cockpitEyeOffset)
+  const interiorY = 0.28;
+  const seatZ = -0.18;
+  const dashZ = 0.42;
+  const dashY = 0.68;
+  const cabinW = 1.44;
+  const roofH = 1.22;
+
+  const seatL = createContouredSeat(seatMat);
+  seatL.scale.set(0.92, 0.88, 0.92);
+  seatL.position.set(0.34, interiorY, seatZ);
+  const seatR = createContouredSeat(seatMat);
+  seatR.scale.set(0.92, 0.88, 0.92);
+  seatR.position.set(-0.34, interiorY, seatZ);
+  bodyPivot.add(seatL, seatR);
+  driverAnchor.position.set(0.34, interiorY - 0.05, seatZ);
+  passengerAnchor.position.set(-0.34, interiorY - 0.05, seatZ);
+
+  const cabinDarkParts: THREE.BufferGeometry[] = [];
+  const cabinAlloyParts: THREE.BufferGeometry[] = [];
+  const addCabinBox = (
+    list: THREE.BufferGeometry[],
+    w: number,
+    h: number,
+    d: number,
+    px: number,
+    py: number,
+    pz: number,
+    rx = 0
+  ) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rx !== 0) g.rotateX(rx);
+    g.translate(px, py, pz);
+    list.push(g);
+  };
+
+  // Floor tub, footwells, front bulkhead, rear firewall shelf & center spine tunnel
+  addCabinBox(cabinDarkParts, cabinW, 0.06, 1.32, 0, interiorY - 0.02, -0.02);
+  addCabinBox(cabinDarkParts, cabinW * 0.96, 0.42, 0.08, 0, interiorY + 0.24, -0.66);
+  addCabinBox(cabinDarkParts, cabinW * 0.92, 0.22, 0.4, 0, dashY, dashZ);
+  addCabinBox(cabinDarkParts, 0.44, 0.17, 0.22, 0.34, dashY + 0.12, dashZ - 0.08);
+  // Center stack + console tunnel + armrest
+  addCabinBox(cabinDarkParts, 0.26, 0.4, 0.92, 0, interiorY + 0.16, seatZ + 0.14);
+  addCabinBox(cabinDarkParts, 0.22, 0.1, 0.32, 0, interiorY + 0.36, seatZ - 0.08);
+  // Inner door cards & armrests (tucked neatly inside ±0.72m greenhouse shell)
+  addCabinBox(cabinDarkParts, 0.065, 0.28, 0.92, 0.64, interiorY + 0.26, seatZ + 0.04);
+  addCabinBox(cabinDarkParts, 0.065, 0.28, 0.92, -0.64, interiorY + 0.26, seatZ + 0.04);
+  // Dark headliner, angled A-pillars, rearview mirror & steering column shroud
+  addCabinBox(cabinDarkParts, 1.06, 0.028, 0.78, 0, roofH - 0.02, seatZ + 0.02);
+  addCabinBox(cabinDarkParts, 0.045, 0.42, 0.065, 0.56, dashY + 0.3, dashZ - 0.06, -0.78);
+  addCabinBox(cabinDarkParts, 0.045, 0.42, 0.065, -0.56, dashY + 0.3, dashZ - 0.06, -0.78);
+  addCabinBox(cabinDarkParts, 0.18, 0.055, 0.032, 0, roofH - 0.08, dashZ - 0.14, 0.15);
+  addCabinBox(cabinDarkParts, 0.1, 0.09, 0.24, 0.34, dashY + 0.05, dashZ - 0.16, -0.32);
+
+  // Brushed alloy air vents, shifter trim, door handles & aluminum sport pedals
+  addCabinBox(cabinAlloyParts, 0.1, 0.048, 0.018, -0.09, dashY + 0.08, dashZ - 0.2);
+  addCabinBox(cabinAlloyParts, 0.1, 0.048, 0.018, 0.09, dashY + 0.08, dashZ - 0.2);
+  addCabinBox(cabinAlloyParts, 0.15, 0.016, 0.24, 0, interiorY + 0.365, seatZ + 0.18);
+  addCabinBox(cabinAlloyParts, 0.016, 0.028, 0.11, 0.6, interiorY + 0.32, seatZ + 0.2);
+  addCabinBox(cabinAlloyParts, 0.016, 0.028, 0.11, -0.6, interiorY + 0.32, seatZ + 0.2);
+  addCabinBox(cabinAlloyParts, 0.044, 0.11, 0.018, 0.27, interiorY + 0.05, dashZ - 0.08, -0.42);
+  addCabinBox(cabinAlloyParts, 0.072, 0.08, 0.018, 0.38, interiorY + 0.06, dashZ - 0.08, -0.35);
+
+  const mergedCabinMesh = new THREE.Mesh(mergeSimpleParts(cabinDarkParts), dashTrimMat);
+  const mergedAlloyMesh = new THREE.Mesh(mergeSimpleParts(cabinAlloyParts), alloyAccentMat);
+  cabinDarkParts.forEach((g) => g.dispose());
+  cabinAlloyParts.forEach((g) => g.dispose());
+
+  const interiorMirrorFace = new THREE.Mesh(new THREE.PlaneGeometry(0.155, 0.042), mirrorGlassMat);
+  interiorMirrorFace.position.set(0, roofH - 0.082, dashZ - 0.16);
+  interiorMirrorFace.rotation.y = Math.PI;
+  interiorMirrorFace.rotation.x = -0.15;
+  bodyPivot.add(mergedCabinMesh, mergedAlloyMesh, interiorMirrorFace);
+
+  // Illuminated Gauge Cluster + Live Tachometer & Speedometer Needles
+  const clusterTiltGroup = new THREE.Group();
+  clusterTiltGroup.position.set(0.34, dashY + 0.125, dashZ - 0.195);
+  clusterTiltGroup.rotation.x = -0.18;
+  const clusterFaceGroup = new THREE.Group();
+  clusterFaceGroup.rotation.y = Math.PI;
+  const clusterBezel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.148, 0.016), dashTrimMat);
+  clusterBezel.position.set(0, 0, -0.01);
+  const gaugePanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.135), gaugeClusterMat);
+  const needleGeo = new THREE.PlaneGeometry(0.007, 0.044);
+  needleGeo.translate(0, 0.016, 0);
+  const hubGeo = new THREE.CircleGeometry(0.01, 10);
+  const tachNeedleMesh = new THREE.Mesh(needleGeo, needleMat);
+  tachNeedleMesh.position.set(-0.09, -0.002, 0.004);
+  tachNeedleMesh.rotation.z = 2.25;
+  const tachHub = new THREE.Mesh(hubGeo, carbonMat);
+  tachHub.position.set(-0.09, -0.002, 0.005);
+  const speedNeedleMesh = new THREE.Mesh(needleGeo, needleMat);
+  speedNeedleMesh.position.set(0.09, -0.002, 0.004);
+  speedNeedleMesh.rotation.z = 2.25;
+  const speedHub = new THREE.Mesh(hubGeo, carbonMat);
+  speedHub.position.set(0.09, -0.002, 0.005);
+  clusterFaceGroup.add(clusterBezel, gaugePanel, tachNeedleMesh, tachHub, speedNeedleMesh, speedHub);
+  clusterTiltGroup.add(clusterFaceGroup);
+  bodyPivot.add(clusterTiltGroup);
+
+  // Center Infotainment Screen + Animated Shifter
+  const gpsScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.11), infotainmentMat);
+  gpsScreen.position.set(0, dashY + 0.135, dashZ - 0.19);
+  gpsScreen.rotation.y = Math.PI;
+  gpsScreen.rotation.x = -0.14;
+  bodyPivot.add(gpsScreen);
+
+  const shifterGroup = new THREE.Group();
+  shifterGroup.position.set(0, interiorY + 0.36, seatZ + 0.19);
+  const stalkGeo = new THREE.CylinderGeometry(0.011, 0.015, 0.12, 8);
+  stalkGeo.translate(0, 0.06, 0);
+  const knobGeo = new THREE.SphereGeometry(0.024, 8, 8);
+  knobGeo.translate(0, 0.125, 0);
+  const gearShifterMesh = new THREE.Mesh(stalkGeo, alloyAccentMat);
+  gearShifterMesh.add(new THREE.Mesh(knobGeo, carbonMat));
+  shifterGroup.add(gearShifterMesh);
+  bodyPivot.add(shifterGroup);
+
+  // 3-Spoke Sport Supercar Steering Wheel with 12-o'clock Marker & Paddle Shifters
+  const steeringWheel = new THREE.Group();
+  steeringWheel.position.set(0.34, dashY + 0.09, dashZ - 0.25);
+  steeringWheel.rotation.x = -0.34;
+  const wheelRimMesh = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.0175, 10, 24), trimMat);
+  const wheelTopStripe = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.038), needleMat);
+  wheelTopStripe.position.set(0, 0.13, 0);
+  const wheelCenter = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.034, 12), carbonMat);
+  wheelCenter.rotation.x = Math.PI / 2;
+  const hornCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.038, 10), alloyAccentMat);
+  hornCrest.rotation.x = Math.PI / 2;
+  const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.232, 0.022, 0.018), alloyAccentMat);
+  spokeH.position.y = -0.011;
+  const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.118, 0.018), alloyAccentMat);
+  spokeV.position.y = -0.062;
+  const paddleL = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.082, 0.01), alloyAccentMat);
+  paddleL.position.set(0.082, 0.01, 0.022);
+  const paddleR = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.082, 0.01), alloyAccentMat);
+  paddleR.position.set(-0.082, 0.01, 0.022);
+  steeringWheel.add(
+    wheelRimMesh,
+    wheelTopStripe,
+    wheelCenter,
+    hornCrest,
+    spokeH,
+    spokeV,
+    paddleL,
+    paddleR
+  );
+  bodyPivot.add(steeringWheel);
 
   // Workshop customizable aero & neon layer compatible with GLTF supercars
   const deckY = 0.78;
@@ -2803,7 +3022,11 @@ export function createGltfSupercarVisual(
     shadowCasters,
     driverAnchor,
     passengerAnchor,
-    cockpitEyeOffset: { x: 0.36, y: 1.02, z: 0.08 },
+    steeringWheel,
+    tachNeedleMesh,
+    speedNeedleMesh,
+    gearShifterMesh,
+    cockpitEyeOffset: { x: 0.34, y: 0.96, z: 0.02 },
     wheels,
     frontSteerPivots,
     rimMeshes,
@@ -2824,6 +3047,7 @@ export function createGltfSupercarVisual(
     glassMat,
     glassBroken: false,
     gltfRimMat,
+    gltfRimTexturedMat,
   };
 
   const hydrate = (template: THREE.Group) => {
@@ -2831,7 +3055,7 @@ export function createGltfSupercarVisual(
     const clone = template.clone(true);
     clone.updateMatrixWorld(true);
 
-    // Extract & center all 4 GLTF wheels before parenting clone under bodyPivot
+    // 1. Find all 4 tire/rim nodes, sibling brake-disc rotor nodes, and brake caliper nodes
     const wheelNodes: THREE.Object3D[] = [];
     const seenWheelNames = new Set<string>();
     const preferredRoots = new Set(['OBJECTS.004', 'OBJECTS.001', 'OBJECTS.002', 'OBJECTS.003']);
@@ -2853,20 +3077,88 @@ export function createGltfSupercarVisual(
       });
     }
 
+    const wheelNodeSet = new Set<THREE.Object3D>();
+    for (const wn of wheelNodes) {
+      wn.traverse((child) => wheelNodeSet.add(child));
+    }
+
+    const caliperNodes: THREE.Object3D[] = [];
+    const caliperSet = new Set<THREE.Object3D>();
+    clone.traverse((obj) => {
+      if (
+        (obj.name === 'Object_37' || obj.name.startsWith('Object_37.')) &&
+        !wheelNodeSet.has(obj)
+      ) {
+        caliperNodes.push(obj);
+        obj.traverse((c) => caliperSet.add(c));
+      }
+    });
+
+    const rotorMeshes: THREE.Mesh[] = [];
+    const rotorBox = new THREE.Box3();
+    const rotorCenter = new THREE.Vector3();
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || wheelNodeSet.has(obj) || caliperSet.has(obj)) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const isRotorPart = mats.some((m) => {
+        const mn = m?.name || '';
+        return mn === '.015' || mn === '.019' || mn === '.021';
+      });
+      if (isRotorPart) {
+        rotorMeshes.push(mesh);
+      }
+    });
+
+    const caliperBox = new THREE.Box3();
+    const caliperCenter = new THREE.Vector3();
     const wheelBox = new THREE.Box3();
     const wheelCenter = new THREE.Vector3();
     const wheelSize = new THREE.Vector3();
+    const attachedRotors = new Set<THREE.Mesh>();
+    const attachedCalipers = new Set<THREE.Object3D>();
 
     for (const wNode of wheelNodes) {
       wheelBox.setFromObject(wNode);
       if (wheelBox.isEmpty()) continue;
       wheelBox.getCenter(wheelCenter);
       wheelBox.getSize(wheelSize);
+      const wheelRadius = Math.max(0.28, wheelSize.y * 0.5);
+      const wheelWidth = Math.max(0.2, wheelSize.x);
 
       const wheelGroup = new THREE.Group();
       wheelGroup.position.copy(wheelCenter);
       wheelGroup.updateMatrixWorld(true);
       wheelGroup.attach(wNode);
+
+      // Attach concentric brake disc / hub parts so discs spin smoothly without staying static inside spokes
+      for (const rMesh of rotorMeshes) {
+        if (attachedRotors.has(rMesh)) continue;
+        rotorBox.setFromObject(rMesh);
+        if (rotorBox.isEmpty()) continue;
+        rotorBox.getCenter(rotorCenter);
+        if (Math.hypot(rotorCenter.x - wheelCenter.x, rotorCenter.z - wheelCenter.z) < 0.65) {
+          attachedRotors.add(rMesh);
+          wheelGroup.attach(rMesh);
+        }
+      }
+
+      // Add subtle forged 5-lug center hub & metallic outer spoke contrast markers so rolling motion is unmistakable
+      const outSign = wheelCenter.x >= 0 ? 1 : -1;
+      const spokeMarkerGeo = new THREE.BoxGeometry(0.016, wheelRadius * 0.88, 0.036);
+      for (let si = 0; si < 5; si++) {
+        const spokeAccent = new THREE.Mesh(spokeMarkerGeo, gltfRimMat);
+        spokeAccent.position.set(outSign * (wheelWidth * 0.43), 0, 0);
+        spokeAccent.rotation.x = (si * Math.PI) / 5;
+        wheelGroup.add(spokeAccent);
+      }
+      const centerCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(wheelRadius * 0.14, wheelRadius * 0.14, 0.022, 12),
+        gltfRimMat
+      );
+      centerCap.rotation.z = Math.PI / 2;
+      centerCap.position.set(outSign * (wheelWidth * 0.44), 0, 0);
+      wheelGroup.add(centerCap);
 
       const isFront = wheelCenter.z > 0;
       if (isFront) {
@@ -2874,6 +3166,19 @@ export function createGltfSupercarVisual(
         steerPivot.position.copy(wheelCenter);
         wheelGroup.position.set(0, 0, 0);
         steerPivot.add(wheelGroup);
+        steerPivot.updateMatrixWorld(true);
+
+        // Attach front brake caliper onto steerPivot so calipers turn with front wheels without spinning
+        for (const cNode of caliperNodes) {
+          if (attachedCalipers.has(cNode)) continue;
+          caliperBox.setFromObject(cNode);
+          if (caliperBox.isEmpty()) continue;
+          caliperBox.getCenter(caliperCenter);
+          if (Math.hypot(caliperCenter.x - wheelCenter.x, caliperCenter.z - wheelCenter.z) < 0.65) {
+            attachedCalipers.add(cNode);
+            steerPivot.attach(cNode);
+          }
+        }
         root.add(steerPivot);
         frontSteerPivots.push(steerPivot);
       } else {
@@ -2881,15 +3186,30 @@ export function createGltfSupercarVisual(
       }
       wheels.push(wheelGroup);
       wheelDims.push({
-        radius: Math.max(0.28, wheelSize.y * 0.5),
-        width: Math.max(0.2, wheelSize.x),
+        radius: wheelRadius,
+        width: wheelWidth,
       });
     }
 
     bodyPivot.add(clone);
 
-    const remapMaterial = (mat: THREE.Material, mesh: THREE.Mesh): THREE.Material => {
+    let capturedTexMap: THREE.Texture | null = null;
+    const remapMaterial = (
+      mat: THREE.Material,
+      mesh: THREE.Mesh,
+      inCaliper: boolean,
+      inWheel: boolean
+    ): THREE.Material => {
       const mName = mat.name || '';
+      if (inCaliper) {
+        if (mName.includes('Material.014') || mName.includes('Material.012')) {
+          return gltfCaliperMat;
+        }
+        if (mName.includes('CRBN_JANTE')) {
+          return gltfRimMat;
+        }
+        return carbonMat;
+      }
       if (isPurpleBodyPaintMaterial(mat)) {
         return paintMat;
       }
@@ -2906,30 +3226,47 @@ export function createGltfSupercarVisual(
         }
         return glassMat;
       }
+      if (mName.includes('Material.007')) {
+        return gltfTireRubberMat;
+      }
+      if (mName.includes('Material.006') || mName.includes('Material.005')) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.map && !capturedTexMap && mName.includes('Material.005')) {
+          capturedTexMap = std.map;
+          gltfRimTexturedMat.map = std.map;
+          gltfRimTexturedMat.needsUpdate = true;
+        }
+        return std.map ? (mName.includes('Material.005') ? gltfRimTexturedMat : gltfRimMat) : gltfRimMat;
+      }
       if (mName.includes('CRBN_JANTE')) {
         return gltfRimMat;
       }
-      if (mName.includes('Material.005') || mName.includes('Material.009')) {
-        return isApex ? gltfRimMat : trimAccentMat;
+      if (mName.includes('Material.009')) {
+        return inWheel ? gltfRimMat : trimAccentMat;
       }
-      if (mName === '.015' || mName === '.012') {
+      if (mName === '.015' || mName === '.019' || mName === '.021') {
+        return sharedRotorMat ?? alloyAccentMat;
+      }
+      if (mName === '.012') {
         return trimAccentMat;
       }
       return mat;
     };
 
-    const allParts: THREE.Object3D[] = [clone, ...wheels];
+    const allParts: THREE.Object3D[] = [clone, ...wheels, ...frontSteerPivots];
     for (const partRoot of allParts) {
       partRoot.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
+        const inCaliper = caliperSet.has(obj);
+        const inWheel = wheelNodeSet.has(obj);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         shadowCasters.push(mesh);
         if (Array.isArray(mesh.material)) {
-          mesh.material = mesh.material.map((m) => (m ? remapMaterial(m, mesh) : m));
+          mesh.material = mesh.material.map((m) => (m ? remapMaterial(m, mesh, inCaliper, inWheel) : m));
         } else if (mesh.material) {
-          mesh.material = remapMaterial(mesh.material, mesh);
+          mesh.material = remapMaterial(mesh.material, mesh, inCaliper, inWheel);
         }
       });
     }

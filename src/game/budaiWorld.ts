@@ -103,7 +103,11 @@ import {
   CHIAYI_COUNTY_LANDMARKS,
   CHIAYI_COUNTY_PADDY_FIELDS,
   CHIAYI_COUNTY_ROADS,
+  CHIAYI_EXPRESSWAYS,
+  CHIAYI_EXPRESSWAY_RAMPS,
   CHIAYI_RURAL_HOMESTEADS,
+  CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES,
+  computeChiayiExpresswayHeight,
   computeHwy61DeckOrRampHeight,
   COUNTY_POLE_LAMP_ARM_M,
   COUNTY_STREETLAMP_HEIGHT_M,
@@ -127,6 +131,7 @@ import {
   HWY61_RAMPS,
   HWY61_X,
   isOnChiayiCountyRoad,
+  isOnChiayiExpresswayDeckOrRamp,
   isSparseRuralStreetZone,
   isWaterPure,
   MEDIAN_TIRE_HEIGHT,
@@ -476,8 +481,11 @@ export function buildBudaiWorld(
     // Haomeiliao Wetland Wooden Boardwalk
     if (Math.abs(x - -1480) <= 8 && z >= 4640 && z <= 5260) return true;
     if (Math.abs(x - -1480) <= 120 && z >= 5100 && z <= 5140) return true;
-    // Puzi River county highway bridges stay dry
+    // Puzi River county highway bridges & elevated expressways stay dry
     if ((x > 4300 || z < -4380) && z >= -6525 && z <= -6355 && isOnChiayiCountyRoad(x, z)) {
+      return true;
+    }
+    if (isOnChiayiExpresswayDeckOrRamp(x, z)) {
       return true;
     }
     return false;
@@ -491,6 +499,8 @@ export function buildBudaiWorld(
   const groundHeightAt = (x: number, z: number, currentY = 0): number => {
     const hwyH = computeHwy61DeckOrRampHeight(x, z, currentY);
     if (hwyH !== null) return hwyH;
+    const expH = computeChiayiExpresswayHeight(x, z, currentY);
+    if (expH !== null) return expH;
 
     // 布新跨港大橋 arched deck at x = -210 (z: -82..-18 arch + -18..226 causeway)
     if (Math.abs(x - -210) <= 7.2 && z >= -82 && z <= -18) {
@@ -559,12 +569,21 @@ export function buildBudaiWorld(
     if (x >= HWY61_X - HWY61_DECK_HALF_W && x <= HWY61_X + HWY61_DECK_HALF_W && z >= -4420 && z <= 13200) {
       return HWY61_DECK_Y;
     }
+    const expH = computeChiayiExpresswayHeight(x, z, getChiayiTerrainHeight(x, z) + 12);
+    if (expH !== null) return expH;
     return groundHeightAt(x, z, HWY61_DECK_Y);
   };
 
   const getDistrictAt = (x: number, z: number, currentY = 0): string => {
     for (const iz of interiorZones) {
-      if (x >= iz.minX && x <= iz.maxX && z >= iz.minZ && z <= iz.maxZ && currentY < iz.ceilingY) {
+      if (
+        x >= iz.minX &&
+        x <= iz.maxX &&
+        z >= iz.minZ &&
+        z <= iz.maxZ &&
+        (iz.minY === undefined || currentY >= iz.minY) &&
+        currentY < iz.ceilingY
+      ) {
         return `${iz.name}（室內）`;
       }
     }
@@ -575,6 +594,18 @@ export function buildBudaiWorld(
     }
     if (currentY >= 4.2 && Math.abs(x - HWY61_X) <= 32 && z >= -4420 && z <= 13200) {
       return '台61線西濱快速公路高架橋';
+    }
+    if (currentY >= getChiayiTerrainHeight(x, z) + 4.5 && computeChiayiExpresswayHeight(x, z, currentY) !== null) {
+      if (Math.abs(x - 22600) <= 32 && z >= -26500 && z <= -3500) {
+        return '國道一號中山高速公路（嘉義高架段）';
+      }
+      if (Math.abs(z - -7600) <= 32 && x >= 11200 && x <= 31800) {
+        return '台82線東西向快速公路（太保高鐵—嘉義高架段）';
+      }
+      if (Math.abs(x - 1056) <= 32 && z >= -8600 && z <= -4300) {
+        return '台61線西濱快速公路北延東石高架段';
+      }
+      return '嘉義縣高架快速道路交流道';
     }
 
     // Outside Budai/Beimen inner township -> resolve 1:1 Chiayi County landmarks & regions
@@ -4517,7 +4548,25 @@ if (budaiPuddleMask > 0.01) {
       doorSide: rh.doorSide,
       styleIdx: idx % houseStyles.length,
       isMobileProfile,
-      withRestAction: idx % 10 === 0,
+      withRestAction: idx % 6 !== 5,
+      customActionType:
+        rh.kind === 'shophouse' && idx % 5 === 0
+          ? 'store_heal'
+          : rh.kind === 'shophouse' && idx % 5 === 3
+            ? 'restaurant_heal'
+            : 'house_rest',
+      customActionPrompt:
+        rh.kind === 'shophouse' && idx % 5 === 0
+          ? `按 E 進入「${rh.roadName}轉角商店」補給 ($50 回復滿血與滿氮氣)`
+          : rh.kind === 'shophouse' && idx % 5 === 3
+            ? `按 E 進入「${rh.roadName}古早味食堂」補充元氣 ($65 回復滿血)`
+            : undefined,
+      customActionColor:
+        rh.kind === 'shophouse' && idx % 5 === 0
+          ? 0xf97316
+          : rh.kind === 'shophouse' && idx % 5 === 3
+            ? 0x22c55e
+            : 0x38bdf8,
     });
   });
 
@@ -4797,9 +4846,15 @@ if (budaiPuddleMask > 0.01) {
         });
       });
 
-      if (idx % 3 === 0) {
-        addInteriorAction(bCtx, `${rh.id}_yard`, rh.yardX, rh.yardZ, `造訪${rh.name}前院（鐵柵欄透天）`, 'house_rest', 0xf59e0b);
-      }
+      addInteriorAction(
+        bCtx,
+        `${rh.id}_yard`,
+        rh.yardX,
+        rh.yardZ,
+        `按 E 造訪「${rh.name}」前院歇息 (+35 生命值)`,
+        'house_rest',
+        0xf59e0b
+      );
     });
   }
 
@@ -7644,6 +7699,179 @@ if (budaiPuddleMask > 0.01) {
   };
   buildChiayiRoadRibbons();
 
+  // Elevated Inter-Township Expressways & Bidirectional Ramps (國道1號 / 台82線東西向快速公路 / 台61北延東石)
+  const buildChiayiExpresswaysAndRamps = () => {
+    const expRoadTex = track(createHighwayAsphaltTexture(maxAnisotropy));
+    expRoadTex.wrapS = THREE.RepeatWrapping;
+    expRoadTex.wrapT = THREE.RepeatWrapping;
+    const expRoadMat = track(
+      new THREE.MeshPhysicalMaterial({
+        map: expRoadTex,
+        normalMap: asphaltNormalTex,
+        normalScale: new THREE.Vector2(0.24, 0.24),
+        roughnessMap: asphaltRoughTex,
+        roughness: 0.84,
+        metalness: 0.0,
+        clearcoat: 0,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 0.24,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    attachRoadPuddleShader(expRoadMat);
+
+    const expSurfaceGeos: THREE.BufferGeometry[] = [];
+    const buildElevatedQuadRibbon = (
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      width: number,
+      hStart: number,
+      hEnd: number,
+      withPiers: boolean
+    ) => {
+      const dist = Math.hypot(bx - ax, bz - az);
+      if (dist < 2) return;
+      const steps = Math.max(2, Math.ceil(dist / 85));
+      const tx = (bx - ax) / dist;
+      const tz = (bz - az) / dist;
+      const nx = -tz * (width * 0.5);
+      const nz = tx * (width * 0.5);
+      const yaw = Math.atan2(tx, tz);
+
+      const verts: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const px = ax + (bx - ax) * t;
+        const pz = az + (bz - az) * t;
+        const hAbove = hStart + (hEnd - hStart) * t;
+        const py = getChiayiTerrainHeight(px, pz) + hAbove + 0.04;
+        verts.push(px - nx, py, pz - nz, px + nx, py, pz + nz);
+        const vCoord = (t * dist) / 22;
+        uvs.push(0, vCoord, 1, vCoord);
+        if (i < steps) {
+          const row = i * 2;
+          indices.push(row, row + 1, row + 2, row + 1, row + 3, row + 2);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      g.setIndex(indices);
+      g.computeVertexNormals();
+      expSurfaceGeos.push(g);
+
+      // Subdivide structural box girder underside, median, piers & guardrails
+      const boxChunks = Math.max(1, Math.ceil(dist / 160));
+      for (let ci = 0; ci < boxChunks; ci++) {
+        const t0 = ci / boxChunks;
+        const t1 = (ci + 1) / boxChunks;
+        const tm = (t0 + t1) * 0.5;
+        const mx = ax + (bx - ax) * tm;
+        const mz = az + (bz - az) * tm;
+        const chunkLen = dist * (t1 - t0);
+        const hA = getChiayiTerrainHeight(ax + (bx - ax) * t0, az + (bz - az) * t0) + hStart + (hEnd - hStart) * t0;
+        const hB = getChiayiTerrainHeight(ax + (bx - ax) * t1, az + (bz - az) * t1) + hStart + (hEnd - hStart) * t1;
+        const midDeckY = (hA + hB) * 0.5;
+        const pitch = -Math.atan2(hB - hA, chunkLen);
+        const hyp = Math.hypot(chunkLen, hB - hA);
+
+        pushStaticBox(hwy61DeckMat, width + 0.8, 0.88, hyp + 0.4, mx, midDeckY - 0.46, mz, pitch, yaw, 0, true, false);
+        if (withPiers) {
+          // Center New Jersey divider on multi-lane expressway viaducts
+          pushStaticBox(railMat, 0.68, 0.84, hyp + 0.2, mx, midDeckY + 0.42, mz, pitch, yaw, 0);
+        }
+
+        // Guardrails along both sides (skip within 22m of any ramp merge endpoint so traffic merges cleanly)
+        const nearMerge = CHIAYI_EXPRESSWAY_RAMPS.some(
+          (rm) => Math.hypot(mx - rm.bx, mz - rm.bz) < Math.max(24, chunkLen * 0.48)
+        );
+        if (!nearMerge || !withPiers) {
+          for (const side of [-1, 1] as const) {
+            const gx = mx - tz * (side * (width * 0.5 + 0.16));
+            const gz = mz + tx * (side * (width * 0.5 + 0.16));
+            pushStaticBox(railMat, 0.42, 0.92, hyp + 0.2, gx, midDeckY + 0.46, gz, pitch, yaw, 0);
+          }
+        }
+      }
+
+      if (withPiers) {
+        const pierCount = Math.max(2, Math.floor(dist / 105));
+        for (let pi = 0; pi <= pierCount; pi++) {
+          const t = pi / pierCount;
+          const px = ax + (bx - ax) * t;
+          const pz = az + (bz - az) * t;
+          const terr = getChiayiTerrainHeight(px, pz);
+          const deckH = terr + hStart + (hEnd - hStart) * t;
+          const pierH = Math.max(2.0, deckH - terr + 1.8);
+          pushStaticBox(hwy61DeckMat, 2.8, pierH, 2.8, px, terr + pierH * 0.5 - 1.5, pz);
+        }
+      }
+    };
+
+    for (const exp of CHIAYI_EXPRESSWAYS) {
+      for (let i = 0; i < exp.points.length - 1; i++) {
+        const [ax, az] = exp.points[i];
+        const [bx, bz] = exp.points[i + 1];
+        buildElevatedQuadRibbon(ax, az, bx, bz, exp.width, exp.heightAboveTerrain, exp.heightAboveTerrain, true);
+      }
+    }
+    for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
+      buildElevatedQuadRibbon(r.ax, r.az, r.bx, r.bz, r.width, 0.06, r.mergeHeightAboveTerrain, false);
+    }
+
+    if (expSurfaceGeos.length > 0) {
+      const mergedExp = mergeGeometries(expSurfaceGeos, false);
+      expSurfaceGeos.forEach((g) => g.dispose());
+      if (mergedExp) {
+        mergedExp.computeBoundingBox();
+        mergedExp.computeBoundingSphere();
+        const expMesh = new THREE.Mesh(track(mergedExp), expRoadMat);
+        expMesh.receiveShadow = true;
+        scene.add(expMesh);
+      }
+    }
+
+    // Green Expressway Overhead Gantry Signs
+    const gantrySpecs = [
+      { x: 22600, z: -16800, title: '國道 1 號 中山高', sub: '民雄 · 嘉義 · 水上交流道', rotY: 0, h: 10.2 },
+      { x: 17010, z: -7600, title: '台 82 線 快速公路', sub: '東石 · 朴子 · 高鐵太保站', rotY: Math.PI / 2, h: 9.4 },
+      { x: 1056, z: -6300, title: '台 61 線 北延東石', sub: '過溝 ↔ 東石漁人碼頭', rotY: 0, h: 8.8 },
+      { x: 22600, z: -7600, title: '嘉義系統交流道', sub: '國1 ⇄ 台82 雙向立體互通', rotY: Math.PI / 2, h: 10.2 },
+    ];
+    for (const gs of gantrySpecs) {
+      const baseY = getChiayiTerrainHeight(gs.x, gs.z) + gs.h;
+      const signTex = track(createSignboardTexture(gs.title, gs.sub, '#064e3b', '#ffffff', '#6ee7b7', maxAnisotropy));
+      const signMat = track(
+        new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: 0xffffff, emissiveIntensity: 0.48 })
+      );
+      signEmissiveMats.push(signMat);
+      const grp = new THREE.Group();
+      grp.position.set(gs.x, baseY, gs.z);
+      grp.rotation.y = gs.rotY;
+      const postL = new THREE.Mesh(track(new THREE.CylinderGeometry(0.24, 0.28, 7.6, 8)), railMat);
+      postL.position.set(-12.2, 3.8, 0);
+      const postR = postL.clone();
+      postR.position.set(12.2, 3.8, 0);
+      const beam = new THREE.Mesh(track(new THREE.BoxGeometry(25.2, 0.45, 0.45)), railMat);
+      beam.position.set(0, 7.4, 0);
+      const board = new THREE.Mesh(track(new THREE.BoxGeometry(12.8, 2.7, 0.36)), signMat);
+      board.position.set(0, 6.9, 0);
+      grp.add(postL, postR, beam, board);
+      grp.traverse((o) => {
+        o.updateMatrix();
+        o.matrixAutoUpdate = false;
+      });
+      scene.add(grp);
+    }
+  };
+  buildChiayiExpresswaysAndRamps();
+
   // Displaced 1:1 Chiayi County Mainland Terrain (North Dongshi -> Taibao/Chiayi City -> Foothills -> 860m Alishan)
   const buildChiayiTerrainBlock = (
     xMin: number,
@@ -7891,6 +8119,17 @@ if (budaiPuddleMask > 0.01) {
         minY: baseY - 1.0,
         maxY: baseY + rh.houseH + 2.5,
       });
+
+      addInteriorAction(
+        bCtx,
+        `${rh.id}_yard`,
+        rh.yardX,
+        rh.yardZ,
+        `按 E 造訪「${rh.name}」前院歇息 (+35 生命值)`,
+        'house_rest',
+        0xf59e0b,
+        baseY
+      );
     });
 
     ruralTankInst.updateMatrix();
@@ -7898,6 +8137,103 @@ if (budaiPuddleMask > 0.01) {
     ruralTankInst.instanceMatrix.needsUpdate = true;
     ruralTankInst.computeBoundingSphere();
     scene.add(ruralTankInst);
+  }
+
+  // --- 13B. TAI-BAO / PU-ZI / XINGANG / DONGSHI 1:1 TOWN BLOCKS & INTER-TOWN ROADSIDE STORES/MALLS/HOUSES ---
+  if (CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES.length > 0) {
+    CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES.forEach((st, idx) => {
+      const isMall = st.category === 'mall';
+      const isStore = st.category === 'store';
+      const isRest = st.category === 'restaurant';
+      const isCivic = st.category === 'civic';
+      const mappedKind =
+        isStore || isRest || st.category === 'shophouse'
+          ? 'shophouse'
+          : isMall || isCivic || st.category === 'apartment'
+            ? 'apartment'
+            : st.category === 'gable'
+              ? 'gable'
+              : 'townhouse';
+
+      const customActionType = isStore
+        ? 'store_heal'
+        : isMall
+          ? 'dept_mall'
+          : isRest
+            ? 'restaurant_heal'
+            : 'house_rest';
+
+      const customActionPrompt = isStore
+        ? `按 E 進入「${st.name}」補給 ($50 回復滿血與滿氮氣)`
+        : isMall
+          ? `按 E 進入「${st.name}」百貨商場購物補給 ($95 滿血 + 護甲 +40 & 滿氮氣)`
+          : isRest
+            ? `按 E 進入「${st.name}」品嚐在地美食 ($65 回復滿血)`
+            : isCivic
+              ? `按 E 進入「${st.name}」服務大廳休息 (+35 生命值)`
+              : `按 E 進入「${st.name}」屋內歇息喝茶 (+35 生命值)`;
+
+      const customActionColor = isMall
+        ? 0xa855f7
+        : isStore
+          ? 0xf97316
+          : isRest
+            ? 0x22c55e
+            : 0x38bdf8;
+
+      buildingFootprints.push({
+        x: st.x,
+        z: st.z,
+        w: st.w,
+        d: st.d,
+        color: isMall ? '#a855f7' : isStore ? '#f97316' : isRest ? '#10b981' : isCivic ? '#38bdf8' : '#cbd5e1',
+      });
+
+      buildEnterableTownHouse(bCtx, townHouseCache, {
+        id: st.id,
+        name: st.name,
+        x: st.x,
+        z: st.z,
+        baseY: st.baseY,
+        w: st.w,
+        d: st.d,
+        h: st.h,
+        kind: mappedKind,
+        doorSide: st.doorSide,
+        styleIdx: (st.styleIdx + idx) % houseStyles.length,
+        isMobileProfile,
+        withRestAction: true,
+        customActionType,
+        customActionPrompt,
+        customActionColor,
+      });
+
+      if (st.signTitle) {
+        const bgHex = isMall ? '#3b0764' : isStore ? '#064e3b' : '#451a03';
+        const sTex = track(
+          createSignboardTexture(st.signTitle, st.signSubtitle ?? st.township, bgHex, '#ffffff', st.signAccent ?? '#fde047', maxAnisotropy)
+        );
+        const sMat = track(
+          new THREE.MeshStandardMaterial({ map: sTex, emissiveMap: sTex, emissive: 0xffffff, emissiveIntensity: 0.45 })
+        );
+        signEmissiveMats.push(sMat);
+        const isEW = st.doorSide === 'north' || st.doorSide === 'south';
+        const dir = st.doorSide === 'south' || st.doorSide === 'east' ? 1 : -1;
+        const signSpan = Math.min(11, (isEW ? st.w : st.d) * 0.72);
+        const signMesh = new THREE.Mesh(
+          track(new THREE.BoxGeometry(isEW ? signSpan : 0.32, isMall ? 2.6 : 1.7, isEW ? 0.32 : signSpan)),
+          sMat
+        );
+        signMesh.position.set(
+          st.x + (isEW ? 0 : dir * (st.w * 0.5 + 0.55)),
+          st.baseY + (isMall ? st.h - 1.4 : 4.2),
+          st.z + (isEW ? dir * (st.d * 0.5 + 0.55) : 0)
+        );
+        signMesh.updateMatrix();
+        signMesh.matrixAutoUpdate = false;
+        scene.add(signMesh);
+      }
+    });
   }
 
   // Sparse County Utility-Pole-Mounted Streetlights (11.5m concrete poles + 7.50m height / 1.85m arm streetlights)
@@ -7966,19 +8302,148 @@ if (budaiPuddleMask > 0.01) {
     postR.position.set(4.6, 3.2, 34);
     grp.add(signBoard, postL, postR);
 
-    if (lm.kind === 'temple') {
-      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(24, 6.4, 18)), countyRedRoofMat);
-      hall.position.set(0, 3.2, -16);
-      const lowerRoof = new THREE.Mesh(track(new THREE.ConeGeometry(18, 3.4, 4)), countyAccentMat);
+    if (lm.id === 'taibao_civic') {
+      // 1:1 嘉義縣政府主樓雙翼官署建築＋前階迴廊＋旗桿廣場＋可用室內服務大廳
+      const whiteCivicMat = track(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.68 }));
+      const mainHall = new THREE.Mesh(track(new THREE.BoxGeometry(36, 11.5, 18)), whiteCivicMat);
+      mainHall.position.set(0, 5.75, -18);
+      const wingL = new THREE.Mesh(track(new THREE.BoxGeometry(14, 8.8, 22)), whiteCivicMat);
+      wingL.position.set(-25, 4.4, -14);
+      const wingR = new THREE.Mesh(track(new THREE.BoxGeometry(14, 8.8, 22)), whiteCivicMat);
+      wingR.position.set(25, 4.4, -14);
+      const steps = new THREE.Mesh(track(new THREE.BoxGeometry(26, 0.9, 6.5)), plazaMat);
+      steps.position.set(0, 0.45, -6.2);
+      const roofCrown = new THREE.Mesh(track(new THREE.BoxGeometry(38, 0.9, 19.5)), countyDarkSteelMat);
+      roofCrown.position.set(0, 11.95, -18);
+      grp.add(mainHall, wingL, wingR, steps, roofCrown);
+      for (let ci = -3; ci <= 3; ci++) {
+        const col = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.5, 8.8, 10)), whiteCivicMat);
+        col.position.set(ci * 3.8, 4.4, -8.8);
+        grp.add(col);
+      }
+      for (const fx of [-8, 0, 8]) {
+        const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.1, 0.14, 11, 8)), countyDarkSteelMat);
+        pole.position.set(fx, 5.5, 10);
+        const flag = new THREE.Mesh(track(new THREE.BoxGeometry(2.4, 1.4, 0.08)), countyAccentMat);
+        flag.position.set(fx + 1.2, 9.8, 10);
+        grp.add(pole, flag);
+      }
+      colliders.push({ minX: lm.x - 18, maxX: lm.x + 18, minZ: lm.z - 27, maxZ: lm.z - 9, minY: baseY, maxY: baseY + 13 });
+      colliders.push({ minX: lm.x - 32, maxX: lm.x - 18, minZ: lm.z - 25, maxZ: lm.z - 3, minY: baseY, maxY: baseY + 10 });
+      colliders.push({ minX: lm.x + 18, maxX: lm.x + 32, minZ: lm.z - 25, maxZ: lm.z - 3, minY: baseY, maxY: baseY + 10 });
+      addInteriorAction(
+        bCtx,
+        'taibao_civic_hall_action',
+        lm.x,
+        lm.z - 4,
+        '按 E 進入嘉義縣政府行政服務大廳休憩補給 (+35 生命值)',
+        'house_rest',
+        0x38bdf8,
+        baseY
+      );
+    } else if (lm.kind === 'temple') {
+      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(26, 6.8, 19)), countyRedRoofMat);
+      hall.position.set(0, 3.4, -18);
+      const lowerRoof = new THREE.Mesh(track(new THREE.ConeGeometry(20, 3.6, 4)), countyAccentMat);
       lowerRoof.rotation.y = Math.PI / 4;
-      lowerRoof.position.set(0, 7.8, -16);
-      const upperRoof = new THREE.Mesh(track(new THREE.ConeGeometry(12, 3.0, 4)), countyAccentMat);
+      lowerRoof.position.set(0, 8.2, -18);
+      const upperRoof = new THREE.Mesh(track(new THREE.ConeGeometry(13, 3.2, 4)), countyAccentMat);
       upperRoof.rotation.y = Math.PI / 4;
-      upperRoof.position.set(0, 10.2, -16);
+      upperRoof.position.set(0, 10.8, -18);
       grp.add(hall, lowerRoof, upperRoof);
-      colliders.push({ minX: lm.x - 12, maxX: lm.x + 12, minZ: lm.z - 25, maxZ: lm.z - 7, minY: baseY, maxY: baseY + 11 });
+      for (const px of [-9, -3.5, 3.5, 9]) {
+        const dCol = new THREE.Mesh(track(new THREE.CylinderGeometry(0.42, 0.46, 6.4, 10)), countyRedRoofMat);
+        dCol.position.set(px, 3.2, -7.8);
+        grp.add(dCol);
+      }
+      colliders.push({ minX: lm.x - 13, maxX: lm.x + 13, minZ: lm.z - 27.5, maxZ: lm.z - 8.5, minY: baseY, maxY: baseY + 12 });
+      addInteriorAction(
+        bCtx,
+        `${lm.id}_pray`,
+        lm.x,
+        lm.z - 4,
+        `按 E 向${lm.name}媽祖祈福參拜 (護甲 +50 · 通緝 -1★)`,
+        'temple_pray',
+        0xf59e0b,
+        baseY
+      );
+    } else if (lm.id === 'npm_southern') {
+      // 1:1 故宮南院：至美橋曲橋長廊 + 水墨青銅流線主館
+      const poolPad = new THREE.Mesh(
+        track(new THREE.BoxGeometry(58, 0.25, 42)),
+        track(new THREE.MeshStandardMaterial({ color: 0x0f3b52, roughness: 0.16, metalness: 0.45 }))
+      );
+      poolPad.position.set(0, 0.12, -10);
+      const zhiMeiDeck = new THREE.Mesh(track(new THREE.BoxGeometry(6.2, 0.55, 36)), plazaMat);
+      zhiMeiDeck.position.set(0, 1.45, -4);
+      const zhiMeiArch = new THREE.Mesh(track(new THREE.CylinderGeometry(14, 14, 2.2, 16, 1, false, 0, Math.PI)), countyDarkSteelMat);
+      zhiMeiArch.rotation.z = Math.PI / 2;
+      zhiMeiArch.rotation.y = Math.PI / 2;
+      zhiMeiArch.position.set(0, 1.6, -4);
+      const hallW = new THREE.Mesh(track(new THREE.BoxGeometry(28, 9.8, 22)), countyDarkSteelMat);
+      hallW.position.set(-14, 4.9, -24);
+      const hallE = new THREE.Mesh(track(new THREE.BoxGeometry(24, 8.2, 18)), countyAccentMat);
+      hallE.position.set(14, 4.1, -24);
+      grp.add(poolPad, zhiMeiDeck, zhiMeiArch, hallW, hallE);
+      colliders.push({ minX: lm.x - 28, maxX: lm.x + 26, minZ: lm.z - 35, maxZ: lm.z - 13, minY: baseY, maxY: baseY + 12 });
+      addInteriorAction(
+        bCtx,
+        'npm_southern_hall',
+        lm.x,
+        lm.z + 15,
+        '按 E 參觀故宮南院文創展廳 (+$250 導覽文化獎勵)',
+        'salt_info',
+        0x38bdf8,
+        baseY
+      );
+    } else if (lm.id === 'thsr_chiayi') {
+      // 1:1 高鐵嘉義站：海鷗翼鋼構屋頂＋大片玻璃帷幕站體
+      const hall = new THREE.Mesh(
+        track(new THREE.BoxGeometry(44, 10.5, 22)),
+        track(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.2, metalness: 0.65, transparent: true, opacity: 0.78 }))
+      );
+      hall.position.set(0, 5.25, -20);
+      const gullRoof = new THREE.Mesh(track(new THREE.CylinderGeometry(18, 20, 48, 12, 1, false, 0, Math.PI)), countyAccentMat);
+      gullRoof.rotation.z = Math.PI / 2;
+      gullRoof.scale.set(1, 0.28, 1.15);
+      gullRoof.position.set(0, 11.2, -20);
+      grp.add(hall, gullRoof);
+      colliders.push({ minX: lm.x - 22, maxX: lm.x + 22, minZ: lm.z - 31, maxZ: lm.z - 9, minY: baseY, maxY: baseY + 14 });
+      addInteriorAction(
+        bCtx,
+        'thsr_concourse_store',
+        lm.x,
+        lm.z - 6,
+        '按 E 進入高鐵嘉義站大廳商場補給 ($50 回復滿血與滿氮氣)',
+        'store_heal',
+        0xf97316,
+        baseY
+      );
+    } else if (lm.id === 'dongshi_wharf') {
+      // 1:1 東石漁人碼頭：彩霞雙塔＋白色海岸遮陽棚＋濱海木棧平台
+      const towerL = new THREE.Mesh(track(new THREE.BoxGeometry(4.8, 16, 4.8)), countyRedRoofMat);
+      towerL.position.set(-14, 8, -16);
+      const towerR = new THREE.Mesh(track(new THREE.BoxGeometry(4.8, 16, 4.8)), countyRedRoofMat);
+      towerR.position.set(14, 8, -16);
+      const skyBridge = new THREE.Mesh(track(new THREE.BoxGeometry(30, 1.8, 4.4)), countyAccentMat);
+      skyBridge.position.set(0, 13.5, -16);
+      const pavilion = new THREE.Mesh(track(new THREE.ConeGeometry(13, 3.8, 6)), plazaMat);
+      pavilion.position.set(0, 6.2, -16);
+      grp.add(towerL, towerR, skyBridge, pavilion);
+      colliders.push({ minX: lm.x - 16.5, maxX: lm.x - 11.5, minZ: lm.z - 18.5, maxZ: lm.z - 13.5, minY: baseY, maxY: baseY + 16 });
+      colliders.push({ minX: lm.x + 11.5, maxX: lm.x + 16.5, minZ: lm.z - 18.5, maxZ: lm.z - 13.5, minY: baseY, maxY: baseY + 16 });
+      addInteriorAction(
+        bCtx,
+        'dongshi_oyster_feast',
+        lm.x,
+        lm.z - 4,
+        '按 E 在東石漁人碼頭享用鮮蚵大餐 ($80 回復滿血)',
+        'oyster_heal',
+        0x06b6d4,
+        baseY
+      );
     } else if (lm.kind === 'station' || lm.kind === 'museum') {
-      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(36, 9.5, 22)), lm.id === 'npm_southern' ? countyDarkSteelMat : countyAccentMat);
+      const hall = new THREE.Mesh(track(new THREE.BoxGeometry(36, 9.5, 22)), countyAccentMat);
       hall.position.set(0, 4.75, -18);
       const wing = new THREE.Mesh(track(new THREE.CylinderGeometry(14, 16, 28, 12, 1, false, 0, Math.PI)), countyDarkSteelMat);
       wing.rotation.z = Math.PI / 2;

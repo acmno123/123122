@@ -135,6 +135,7 @@ import {
   sampleSky,
 } from './skyCycle';
 import {
+  computeRealisticBrakingStep,
   computeUpgradedSpecs,
   evaluateDriftAndDriveDynamics,
   evaluateTireFrictionAndSlip,
@@ -448,6 +449,9 @@ interface VehicleEntity {
   stallTimer?: number;
   backfireCooldown?: number;
   damageAudioCooldown?: number;
+  brakePressure?: number;
+  reverseHoldTimer?: number;
+  driftAngularVel?: number;
 }
 
 interface RemoteMpStatePacket {
@@ -7250,6 +7254,7 @@ export class BudaiEngine {
       maxSpeedMs: overallTopSpeed,
       steerInput,
       driftAngleRad: v.driftAngle,
+      driftAngularVel: v.driftAngularVel ?? 0,
       tireGrip: tireState.effectiveGrip,
       accelTraction: tireState.accelTraction,
       lateralRecovery: tireState.lateralRecovery,
@@ -7259,10 +7264,27 @@ export class BudaiEngine {
       surface,
       vehicleKind: v.kind,
       throttle: effectiveThrottle,
+      brake,
       handbrake,
       counterSteerRecoveryRate: csAssist?.driftRecoveryRate ?? 0,
       dt,
     });
+
+    const brakeStep = computeRealisticBrakingStep({
+      speedMs: v.speed,
+      accelMs2: v.accel * accelMult,
+      vehicleKind: v.kind,
+      brake: brake && !effectiveThrottle,
+      stalledOrCranking: stalledNow || startupEnv.cranking,
+      tireBrakeFactor: tireState.brakeFactor,
+      surfaceBrakeMult: brakeMult,
+      engineBrakeDecelMs2: rpmState.engineBrakeDecelMs2,
+      brakePressure: v.brakePressure ?? 0,
+      reverseHoldTimer: v.reverseHoldTimer ?? 0,
+      dt,
+    });
+    v.brakePressure = brakeStep.nextBrakePressure;
+    v.reverseHoldTimer = brakeStep.nextReverseHoldTimer;
 
     if (effectiveThrottle) {
       if (!useGearCap || v.speed < gearMaxSpeed) {
@@ -7278,14 +7300,7 @@ export class BudaiEngine {
         }
       }
     } else if (brake) {
-      if (v.speed > 1.5) {
-        v.speed -= v.accel * 1.9 * brakeMult * tireState.brakeFactor * dt;
-        if (v.kind !== 'boat' && rpmState.engineBrakeDecelMs2 > 0) {
-          v.speed = Math.max(0, v.speed - rpmState.engineBrakeDecelMs2 * dt);
-        }
-      } else if (!stalledNow && !startupEnv.cranking) {
-        v.speed -= v.accel * 0.8 * accelMult * tireState.accelTraction * dt;
-      }
+      v.speed = brakeStep.nextSpeedMs;
     } else {
       v.speed = computeRealisticCoastingSpeed({
         speedMs: v.speed,
@@ -7304,6 +7319,9 @@ export class BudaiEngine {
 
     if (handbrake) {
       v.speed *= driftDynamics.handbrakeSpeedKeepFactor;
+    }
+    if (v.kind !== 'boat' && Math.abs(v.driftAngle) > 0.08) {
+      v.speed *= driftDynamics.driftSlipSpeedBleedMult;
     }
 
     v.speed = THREE.MathUtils.clamp(
@@ -7341,12 +7359,8 @@ export class BudaiEngine {
         dt;
     }
 
-    v.driftAngle = THREE.MathUtils.damp(
-      v.driftAngle,
-      driftDynamics.targetDriftAngleRad,
-      driftDynamics.driftDampingRate,
-      dt
-    );
+    v.driftAngularVel = driftDynamics.nextDriftAngularVel;
+    v.driftAngle = driftDynamics.nextDriftAngleRad;
 
     const targetCsIntensity = csAssist?.active ? csAssist.intensity : 0;
     const targetCsComp = csAssist?.active ? csAssist.compensationSteer : 0;
@@ -7653,10 +7667,10 @@ export class BudaiEngine {
     v.visual.headlightMat.emissiveIntensity =
       this.timeOfDay === 'night' || rainLampActive ? 2.5 : 0.85;
 
-    const wheelSpin = (v.speed * dt) / 0.36;
-    v.visual.wheels.forEach((w) => {
-      w.rotation.x += wheelSpin;
-    });
+    for (let wi = 0; wi < v.visual.wheels.length; wi++) {
+      const wRadius = v.visual.wheelDims[wi]?.radius ?? 0.36;
+      v.visual.wheels[wi].rotation.x += (v.speed * dt) / wRadius;
+    }
     v.visual.frontSteerPivots.forEach((p) => {
       p.rotation.y = v.steerAngle;
     });
@@ -8722,10 +8736,11 @@ export class BudaiEngine {
           v.visual.frontSteerPivots[fi].rotation.y = v.steerAngle;
         }
       }
-      if (v.speed > 0.1) {
-        v.visual.wheels.forEach((w) => {
-          w.rotation.x += (v.speed * dt) / 0.36;
-        });
+      if (Math.abs(v.speed) > 0.1) {
+        for (let wi = 0; wi < v.visual.wheels.length; wi++) {
+          const wRadius = v.visual.wheelDims[wi]?.radius ?? 0.36;
+          v.visual.wheels[wi].rotation.x += (v.speed * dt) / wRadius;
+        }
       }
 
       if (
@@ -9425,10 +9440,18 @@ export class BudaiEngine {
 
   private tryAcceptNearbyMission(): void {
     const px = this.currentVehicle ? this.currentVehicle.x : this.playerX;
+    const py = this.currentVehicle ? this.currentVehicle.y : this.playerY;
     const pz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
 
     // First check Interior & Salt Field Action Zones
     for (const ia of this.world.interiorActions) {
+      if (
+        Math.abs(px - ia.x) > ia.radius ||
+        Math.abs(pz - ia.z) > ia.radius ||
+        (ia.y !== undefined && Math.abs(py - ia.y) > 4.5)
+      ) {
+        continue;
+      }
       if (Math.hypot(px - ia.x, pz - ia.z) < ia.radius) {
         if (this.interiorActionCooldown > 0) return;
         this.interiorActionCooldown = 1.6;
@@ -9442,8 +9465,16 @@ export class BudaiEngine {
           this.health = 100;
           this.nitro = Math.min(100, this.nitro + 35);
           this.audio.playPickup();
-          this.spawnParticles(ia.x, 1.1, ia.z, 6, 0x34d399, 3.2);
+          this.spawnParticles(ia.x, py + 1.1, ia.z, 6, 0x34d399, 3.2);
           this.showToast('在地餐廳熱食補給完成！生命值回滿 100，體力精氣神十足！');
+        } else if (ia.actionType === 'dept_mall') {
+          if (this.cash >= 95) this.cash -= 95;
+          this.health = 100;
+          this.armor = Math.min(100, this.armor + 40);
+          this.nitro = 100;
+          this.audio.playPickup();
+          this.spawnParticles(ia.x, py + 1.1, ia.z, 8, 0xa855f7, 3.6);
+          this.showToast('百貨商場精品補給完成！生命與氮氣回滿，戰術護甲 +40！');
         } else if (ia.actionType === 'open_workshop') {
           if (this.currentVehicle) {
             this.restoreVehicleGlass(this.currentVehicle);
@@ -9458,7 +9489,7 @@ export class BudaiEngine {
           this.health = 100;
           this.nitro = 100;
           this.audio.playPickup();
-          this.showToast('7-11 補給完成！生命與氮氣已補滿');
+          this.showToast('超商補給完成！生命與氮氣已補滿');
         } else if (ia.actionType === 'temple_pray') {
           this.armor = Math.min(100, this.armor + 50);
           this.wantedLevel = Math.max(0, this.wantedLevel - 1);
@@ -11541,6 +11572,13 @@ export class BudaiEngine {
 
     let nearActionPrompt: string | null = null;
     for (const ia of this.world.interiorActions) {
+      if (
+        Math.abs(px - ia.x) > ia.radius ||
+        Math.abs(pz - ia.z) > ia.radius ||
+        (ia.y !== undefined && Math.abs(py - ia.y) > 4.5)
+      ) {
+        continue;
+      }
       if (Math.hypot(px - ia.x, pz - ia.z) < ia.radius) {
         if (ia.actionType === 'salt_dry' && this.saltDryingActive) {
           const left = Math.max(1, Math.ceil(this.saltDryingDuration - this.saltDryingElapsed));

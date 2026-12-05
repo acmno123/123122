@@ -18,8 +18,12 @@ import {
   CHIAYI_COUNTY_LANDMARKS,
   CHIAYI_COUNTY_PADDY_FIELDS,
   CHIAYI_COUNTY_ROADS,
+  CHIAYI_EXPRESSWAYS,
+  CHIAYI_EXPRESSWAY_RAMPS,
   CHIAYI_RURAL_HOMESTEADS,
+  CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES,
   classifyDrivingSurface,
+  computeChiayiExpresswayHeight,
   computeHwy61DeckOrRampHeight,
   COUNTY_POLE_LAMP_ARM_M,
   COUNTY_STREETLAMP_HEIGHT_M,
@@ -614,5 +618,43 @@ describe('1:1 Chiayi County Geography, Elevation & Sparse Rural Features', () =>
     assert.equal(COUNTY_STREETLAMP_HEIGHT_M, 7.5);
     assert.equal(COUNTY_POLE_LAMP_ARM_M, 1.85);
   });
+
+  it('includes 1:1 Taibao/Puzi/Xingang/Dongshi town buildings, corridor stores/malls, and connected expressways with ramps', () => {
+    const taibaoCivic = CHIAYI_COUNTY_LANDMARKS.find((l) => l.id === 'taibao_civic')!;
+    assert.ok(taibaoCivic, 'taibao_civic landmark must exist');
+    assert.equal(isWaterPure(taibaoCivic.x, taibaoCivic.z), false);
+    assert.equal(classifyDrivingSurface(taibaoCivic.x, taibaoCivic.z, getChiayiTerrainHeight(taibaoCivic.x, taibaoCivic.z)), 'asphalt');
+
+    assert.equal(CHIAYI_EXPRESSWAYS.length, 3);
+    assert.ok(CHIAYI_EXPRESSWAY_RAMPS.length >= 10);
+
+    // Check elevated deck height at 国道1号 (x=22600, z=-14000) and ramp climb at THSR Taibao
+    const nat1DeckH = computeChiayiExpresswayHeight(22600, -14000, getChiayiTerrainHeight(22600, -14000) + 10.2);
+    assert.ok(nat1DeckH !== null && nat1DeckH >= getChiayiTerrainHeight(22600, -14000) + 10.0);
+    assert.equal(classifyDrivingSurface(22600, -14000, nat1DeckH!), 'asphalt');
+
+    const thsrRamp = CHIAYI_EXPRESSWAY_RAMPS.find((r) => r.id === 'ramp_taibao_thsr')!;
+    const rampMidX = (thsrRamp.ax + thsrRamp.bx) * 0.5;
+    const rampMidZ = (thsrRamp.az + thsrRamp.bz) * 0.5;
+    const rampMidH = computeChiayiExpresswayHeight(rampMidX, rampMidZ, getChiayiTerrainHeight(rampMidX, rampMidZ) + 4.7);
+    assert.ok(rampMidH !== null && rampMidH > getChiayiTerrainHeight(rampMidX, rampMidZ) + 3.5);
+
+    const townships = new Set(CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES.map((s) => s.township));
+    for (const tw of ['太保市', '朴子市', '新港鄉', '東石鄉']) {
+      assert.ok(townships.has(tw), `Missing structures in ${tw}`);
+      assert.ok(
+        CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES.filter((s) => s.township === tw).length >= 10,
+        `${tw} should have rich 1:1 neighborhood buildings`
+      );
+    }
+
+    const categories = new Set(CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES.map((s) => s.category));
+    assert.ok(categories.has('store') && categories.has('mall') && categories.has('restaurant') && categories.has('townhouse'));
+    for (const st of CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES) {
+      assert.equal(isWaterPure(st.x, st.z), false, `Structure ${st.id} placed in water`);
+      assert.ok(Number.isFinite(st.baseY), `Structure ${st.id} must have valid elevation baseY`);
+    }
+  });
 });
+
 

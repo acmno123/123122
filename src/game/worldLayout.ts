@@ -1593,6 +1593,9 @@ export function classifyDrivingSurface(x: number, z: number, y = 0): DrivingSurf
   if (computeHwy61DeckOrRampHeight(x, z, y) !== null) {
     return 'asphalt';
   }
+  if (computeChiayiExpresswayHeight(x, z, y) !== null || isOnChiayiExpresswayDeckOrRamp(x, z)) {
+    return 'asphalt';
+  }
 
   // Water bodies (bridges remain 'asphalt' if they match road/bridge corridors below)
   // Bridges: Buxin Harbor Bridge, Longgong Creek canal bridges, Wu-Wang Estuary Bridge
@@ -2629,6 +2632,7 @@ export const CHIAYI_COUNTY_LANDMARKS: ChiayiCountyLandmarkDef[] = [
   { id: 'yizhu_town', township: '義竹鄉', name: '義竹翁岳生故居・玉米田大道', subtitle: 'Yizhu Countryside Hub', x: 8835, z: 4590, color: '#84cc16', elevationM: 0, kind: 'civic' },
   { id: 'lucao_town', township: '鹿草鄉', name: '鹿草圓山宮・農田縱橫區', subtitle: 'Lucao Yuanshan Temple', x: 15170, z: -3940, color: '#22c55e', elevationM: 0, kind: 'temple' },
   { id: 'npm_southern', township: '太保市', name: '國立故宮博物院南部院區', subtitle: 'Southern Branch of NPM', x: 14660, z: -9025, color: '#eab308', elevationM: 0, kind: 'museum' },
+  { id: 'taibao_civic', township: '太保市', name: '嘉義縣政府・太保太子大道特區', subtitle: 'Chiayi County Hall & Taibao', x: 15540, z: -9620, color: '#38bdf8', elevationM: 0, kind: 'civic' },
   { id: 'thsr_chiayi', township: '太保市', name: '高鐵嘉義站・太保特區', subtitle: 'THSR Chiayi Station', x: 17010, z: -9080, color: '#f59e0b', elevationM: 0, kind: 'station' },
   { id: 'xingang_temple', township: '新港鄉', name: '新港奉天宮・板頭交趾陶村', subtitle: 'Xingang Fengtian Temple', x: 19560, z: -19770, color: '#ef4444', elevationM: 0, kind: 'temple' },
   { id: 'shuishang_tropic', township: '水上鄉', name: '水上北回歸線太陽館', subtitle: 'Tropic of Cancer Solar Park', x: 26410, z: -5600, color: '#fb923c', elevationM: 6, kind: 'museum' },
@@ -2787,6 +2791,197 @@ export const CHIAYI_COUNTY_ROADS: ChiayiCountyRoadDef[] = [
       [56800, -12400],
       [61500, -13800],
       [66040, -14735],
+    ],
+  },
+  // Local 1:1 Town Grids & Inter-town Ramp Connectors (indices >= 10)
+  {
+    id: 'town_dongshi_main',
+    name: '東石鄉彩霞大道・海埔海產街',
+    routeCode: '東石街廓',
+    width: 15,
+    points: [
+      [-2360, -8310],
+      [-1720, -8310],
+    ],
+  },
+  {
+    id: 'town_dongshi_xiantian',
+    name: '東石鄉先天路・住宅大道',
+    routeCode: '東石先天路',
+    width: 13,
+    points: [
+      [-2320, -8580],
+      [-1780, -8580],
+    ],
+  },
+  {
+    id: 'town_dongshi_cross',
+    name: '東石鄉漁港東街',
+    routeCode: '東石漁港街',
+    width: 13,
+    points: [
+      [-1860, -8660],
+      [-1860, -7980],
+    ],
+  },
+  {
+    id: 'town_dongshi_wharf_west',
+    name: '東石鄉漁人碼頭西街',
+    routeCode: '東石西街',
+    width: 13,
+    points: [
+      [-2280, -8660],
+      [-2280, -8020],
+    ],
+  },
+  {
+    id: 'town_puzi_haitong',
+    name: '朴子市海通路・山通路商圈軸線',
+    routeCode: '朴子海通路',
+    width: 16,
+    points: [
+      [8840, -9695],
+      [9640, -9695],
+    ],
+  },
+  {
+    id: 'town_puzi_kaiyuan',
+    name: '朴子市開元路・水道頭文創街',
+    routeCode: '朴子開元路',
+    width: 14,
+    points: [
+      [8880, -9410],
+      [9600, -9410],
+    ],
+  },
+  {
+    id: 'town_puzi_guangfu',
+    name: '朴子市光復路・中正老街',
+    routeCode: '朴子光復路',
+    width: 14,
+    points: [
+      [8880, -9960],
+      [9600, -9960],
+    ],
+  },
+  {
+    id: 'town_puzi_culture',
+    name: '朴子市文化南路',
+    routeCode: '朴子文化路',
+    width: 14,
+    points: [
+      [9000, -10040],
+      [9000, -9320],
+    ],
+  },
+  {
+    id: 'town_puzi_east',
+    name: '朴子市大同東路・交流道聯絡道',
+    routeCode: '朴子大道',
+    width: 15,
+    points: [
+      [9490, -10040],
+      [9490, -8620],
+    ],
+  },
+  {
+    id: 'town_taibao_xianghe',
+    name: '太保市祥和一路・嘉義縣政府大道',
+    routeCode: '太保祥和路',
+    width: 18,
+    points: [
+      [14460, -9620],
+      [17240, -9620],
+    ],
+  },
+  {
+    id: 'town_taibao_taizi',
+    name: '太保市太子大道・故宮高鐵軸線',
+    routeCode: '太保太子大道',
+    width: 18,
+    points: [
+      [14460, -9060],
+      [17320, -9060],
+    ],
+  },
+  {
+    id: 'town_taibao_npm_ns',
+    name: '太保市故宮北路',
+    routeCode: '故宮北路',
+    width: 15,
+    points: [
+      [14660, -9740],
+      [14660, -8760],
+    ],
+  },
+  {
+    id: 'town_taibao_civic_ns',
+    name: '太保市縣府中路',
+    routeCode: '縣府中路',
+    width: 16,
+    points: [
+      [15540, -9740],
+      [15540, -8760],
+    ],
+  },
+  {
+    id: 'town_taibao_thsr_ns',
+    name: '太保市高鐵大道聯絡線',
+    routeCode: '高鐵大道',
+    width: 17,
+    points: [
+      [17010, -9740],
+      [17010, -8600],
+    ],
+  },
+  {
+    id: 'town_xingang_zhongshan',
+    name: '新港鄉中山路・奉天宮香客大道',
+    routeCode: '新港中山路',
+    width: 16,
+    points: [
+      [19200, -19770],
+      [19940, -19770],
+    ],
+  },
+  {
+    id: 'town_xingang_xinmin',
+    name: '新港鄉新民路',
+    routeCode: '新港新民路',
+    width: 14,
+    points: [
+      [19240, -19500],
+      [19880, -19500],
+    ],
+  },
+  {
+    id: 'town_xingang_dengyun',
+    name: '新港鄉登雲路・古蹟街',
+    routeCode: '新港登雲路',
+    width: 14,
+    points: [
+      [19240, -20040],
+      [19880, -20040],
+    ],
+  },
+  {
+    id: 'town_xingang_ns_west',
+    name: '新港鄉宮前街',
+    routeCode: '新港宮前街',
+    width: 14,
+    points: [
+      [19320, -20120],
+      [19320, -19420],
+    ],
+  },
+  {
+    id: 'town_xingang_ns_east',
+    name: '新港鄉大興路',
+    routeCode: '新港大興路',
+    width: 14,
+    points: [
+      [19780, -20120],
+      [19780, -19420],
     ],
   },
 ];
@@ -3057,4 +3252,747 @@ export function getChiayiUtilityPoleStreetlights(spacingM = 280): UtilityPoleStr
   }
   return out;
 }
+
+// ============================================================================
+// 嘉義縣立體高速公路網（國道一號中山高、台82線東西向快速道路高架、台61北延東石線）
+// 與雙向交流道聯絡匝道、太保／朴子／新港／東石 1:1 城鎮聚落與跨鄉鎮沿線房屋・超商・百貨
+// ============================================================================
+
+export interface ChiayiExpresswayDef {
+  id: string;
+  name: string;
+  routeCode: string;
+  width: number;
+  heightAboveTerrain: number;
+  points: Array<[number, number]>;
+}
+
+export interface ChiayiExpresswayRampDef {
+  id: string;
+  name: string;
+  width: number;
+  /** Ground-level merge coordinate (height = terrain) */
+  ax: number;
+  az: number;
+  /** Expressway viaduct merge coordinate (height = terrain + mergeHeightAboveTerrain) */
+  bx: number;
+  bz: number;
+  mergeHeightAboveTerrain: number;
+}
+
+export const CHIAYI_EXPRESSWAYS: ChiayiExpresswayDef[] = [
+  {
+    id: 'exp_nat1_chiayi',
+    name: '國道一號中山高速公路（大林—民雄—嘉義北港路—太保系統—水上段）',
+    routeCode: '國道1號',
+    width: 24,
+    heightAboveTerrain: 10.2,
+    points: [
+      [22600, -26400],
+      [22600, -19700],
+      [22600, -16800],
+      [22600, -7600],
+      [22600, 3800],
+    ],
+  },
+  {
+    id: 'exp_tai82_viaduct',
+    name: '台82線東西向快速公路高架（東石—朴子—太保高鐵—嘉義系統—水上）',
+    routeCode: '台82線高架',
+    width: 22,
+    heightAboveTerrain: 9.4,
+    points: [
+      [-1200, -7600],
+      [9245, -7600],
+      [17010, -7600],
+      [22600, -7600],
+      [26410, -6500],
+      [32200, -6500],
+    ],
+  },
+  {
+    id: 'exp_tai61_dongshi',
+    name: '台61線西濱快速公路北延東石聯絡高架段',
+    routeCode: '台61北延',
+    width: 20,
+    heightAboveTerrain: 8.8,
+    points: [
+      [1056, -4420],
+      [-200, -6200],
+      [-1200, -7600],
+    ],
+  },
+];
+
+export const CHIAYI_EXPRESSWAY_RAMPS: ChiayiExpresswayRampDef[] = [
+  {
+    id: 'ramp_dongshi_tai82',
+    name: '東石漁人碼頭・台82 / 台61 雙向交流道匝道',
+    width: 12,
+    ax: -1750,
+    az: -8100,
+    bx: -1200,
+    bz: -7600,
+    mergeHeightAboveTerrain: 9.1,
+  },
+  {
+    id: 'ramp_tai61_guogou',
+    name: '過溝台17線・台61北延東石高架入口匝道',
+    width: 12,
+    ax: 1056,
+    az: -4040,
+    bx: 1056,
+    bz: -4420,
+    mergeHeightAboveTerrain: 8.8,
+  },
+  {
+    id: 'ramp_puzi_north',
+    name: '朴子海通路・台82線北側交流道匝道',
+    width: 12,
+    ax: 9245,
+    az: -8620,
+    bx: 9245,
+    bz: -7600,
+    mergeHeightAboveTerrain: 9.4,
+  },
+  {
+    id: 'ramp_puzi_south',
+    name: '朴子義竹台19線・台82線南側交流道匝道',
+    width: 12,
+    ax: 9080,
+    az: -6580,
+    bx: 9245,
+    bz: -7600,
+    mergeHeightAboveTerrain: 9.4,
+  },
+  {
+    id: 'ramp_taibao_thsr',
+    name: '高鐵嘉義站太保特區・台82線交流道匝道',
+    width: 12,
+    ax: 17010,
+    az: -8640,
+    bx: 17010,
+    bz: -7600,
+    mergeHeightAboveTerrain: 9.4,
+  },
+  {
+    id: 'ramp_chiayi_sys_168',
+    name: '嘉義系統交流道（縣168太保往國道1號／台82互通匝道）',
+    width: 12,
+    ax: 21800,
+    az: -7600,
+    bx: 22600,
+    bz: -7600,
+    mergeHeightAboveTerrain: 9.8,
+  },
+  {
+    id: 'ramp_nat1_beigang',
+    name: '國道1號嘉義交流道（縣159甲北港路百貨商圈匝道）',
+    width: 12,
+    ax: 23780,
+    az: -16250,
+    bx: 22600,
+    bz: -16800,
+    mergeHeightAboveTerrain: 10.2,
+  },
+  {
+    id: 'ramp_nat1_minxiong',
+    name: '國道1號民雄／新港交流道匝道',
+    width: 12,
+    ax: 23950,
+    az: -19700,
+    bx: 22600,
+    bz: -19700,
+    mergeHeightAboveTerrain: 10.2,
+  },
+  {
+    id: 'ramp_nat1_dalin',
+    name: '國道1號大林交流道匝道',
+    width: 12,
+    ax: 24100,
+    az: -24760,
+    bx: 22600,
+    bz: -24760,
+    mergeHeightAboveTerrain: 10.2,
+  },
+  {
+    id: 'ramp_tai82_shuishang',
+    name: '台82線水上交流道（台1線／太陽館聯絡匝道）',
+    width: 12,
+    ax: 26410,
+    az: -5660,
+    bx: 26410,
+    bz: -6500,
+    mergeHeightAboveTerrain: 9.4,
+  },
+];
+
+export function computeChiayiExpresswayHeight(x: number, z: number, currentY = 0): number | null {
+  if (x < -2100 || x > 33500 || z < -27000 || z > 4400) return null;
+
+  for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
+    const half = r.width * 0.5 + 1.2;
+    const minX = Math.min(r.ax, r.bx) - half;
+    const maxX = Math.max(r.ax, r.bx) + half;
+    const minZ = Math.min(r.az, r.bz) - half;
+    const maxZ = Math.max(r.az, r.bz) + half;
+    if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+    const vx = r.bx - r.ax;
+    const vz = r.bz - r.az;
+    const lenSq = vx * vx + vz * vz;
+    if (lenSq < 1) continue;
+    const t = Math.max(0, Math.min(1, ((x - r.ax) * vx + (z - r.az) * vz) / lenSq));
+    const cx = r.ax + t * vx;
+    const cz = r.az + t * vz;
+    if (Math.hypot(x - cx, z - cz) <= half) {
+      const terrainH = getChiayiTerrainHeight(x, z);
+      const rampY = terrainH + t * r.mergeHeightAboveTerrain;
+      if (currentY >= terrainH - 1.2 && currentY <= rampY + 3.4) {
+        return Number(rampY.toFixed(3));
+      }
+    }
+  }
+
+  for (const exp of CHIAYI_EXPRESSWAYS) {
+    const half = exp.width * 0.5 + 1.2;
+    const pts = exp.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const minX = Math.min(ax, bx) - half;
+      const maxX = Math.max(ax, bx) + half;
+      const minZ = Math.min(az, bz) - half;
+      const maxZ = Math.max(az, bz) + half;
+      if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+      if (distPointToSegmentXZ(x, z, ax, az, bx, bz) <= half) {
+        const deckY = getChiayiTerrainHeight(x, z) + exp.heightAboveTerrain;
+        if (currentY >= deckY - 3.6) {
+          return Number(deckY.toFixed(3));
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function isOnChiayiExpresswayDeckOrRamp(x: number, z: number): boolean {
+  if (x < -2100 || x > 33500 || z < -27000 || z > 4400) return false;
+  for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
+    const half = r.width * 0.5 + 1.2;
+    if (distPointToSegmentXZ(x, z, r.ax, r.az, r.bx, r.bz) <= half) return true;
+  }
+  for (const exp of CHIAYI_EXPRESSWAYS) {
+    const half = exp.width * 0.5 + 1.2;
+    for (let i = 0; i < exp.points.length - 1; i++) {
+      const [ax, az] = exp.points[i];
+      const [bx, bz] = exp.points[i + 1];
+      if (distPointToSegmentXZ(x, z, ax, az, bx, bz) <= half) return true;
+    }
+  }
+  return false;
+}
+
+export type ChiayiStructureCategory =
+  | 'townhouse'
+  | 'shophouse'
+  | 'apartment'
+  | 'gable'
+  | 'store'
+  | 'mall'
+  | 'restaurant'
+  | 'civic';
+
+export interface ChiayiEnterableStructureSpec {
+  id: string;
+  name: string;
+  township: string;
+  category: ChiayiStructureCategory;
+  x: number;
+  z: number;
+  baseY: number;
+  w: number;
+  d: number;
+  h: number;
+  doorSide: 'north' | 'south' | 'east' | 'west';
+  styleIdx: number;
+  signTitle?: string;
+  signSubtitle?: string;
+  signAccent?: string;
+}
+
+function isAreaClearOfRoadsAndWater(
+  cx: number,
+  cz: number,
+  halfSpan: number
+): boolean {
+  if (isWaterPure(cx, cz)) return false;
+  // Keep clear of Puzi River water channel
+  if (cz >= -6560 && cz <= -6320) return false;
+  // Keep clear of Budai / Beimen central core grids (already populated densely)
+  if (cx >= -1050 && cx <= 2550 && cz >= -800 && cz <= 13450) return false;
+  // Keep clear of main landmark plaza pads (radius ~54m)
+  for (const lm of CHIAYI_COUNTY_LANDMARKS) {
+    if (Math.hypot(cx - lm.x, cz - lm.z) < 58 + halfSpan) return false;
+  }
+  // Keep clear of county roads
+  for (const road of CHIAYI_COUNTY_ROADS) {
+    const clearDist = road.width * 0.5 + halfSpan + 1.8;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [ax, az] = road.points[i];
+      const [bx, bz] = road.points[i + 1];
+      if (distPointToSegmentXZ(cx, cz, ax, az, bx, bz) < clearDist) return false;
+    }
+  }
+  // Keep clear of elevated expressway piers & ramps
+  for (const r of CHIAYI_EXPRESSWAY_RAMPS) {
+    if (distPointToSegmentXZ(cx, cz, r.ax, r.az, r.bx, r.bz) < r.width * 0.5 + halfSpan + 2.5) {
+      return false;
+    }
+  }
+  for (const exp of CHIAYI_EXPRESSWAYS) {
+    for (let i = 0; i < exp.points.length - 1; i++) {
+      const [ax, az] = exp.points[i];
+      const [bx, bz] = exp.points[i + 1];
+      if (distPointToSegmentXZ(cx, cz, ax, az, bx, bz) < exp.width * 0.5 + halfSpan + 2.5) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * 嘉義四大海線／平原重鎮（太保市、朴子市、新港鄉、東石鄉）1:1 寫實街區建築，
+ * 以及跨鄉鎮省縣道沿線透天民宅、7-ELEVEN／全家超商、在地餐廳與大型百貨商場清單。
+ * 全部透過路網／河川／廣場碰撞過濾，並 100% 開放室內大門與互動功能。
+ */
+export const CHIAYI_TOWN_AND_CORRIDOR_STRUCTURES: ChiayiEnterableStructureSpec[] = (() => {
+  const placed: ChiayiEnterableStructureSpec[] = [];
+  const footprints: Array<{ x: number; z: number; w: number; d: number }> = [];
+
+  const tryAdd = (spec: Omit<ChiayiEnterableStructureSpec, 'baseY'>) => {
+    const halfSpan = Math.max(spec.w, spec.d) * 0.52;
+    if (!isAreaClearOfRoadsAndWater(spec.x, spec.z, halfSpan)) return;
+    for (const fp of footprints) {
+      if (
+        Math.abs(spec.x - fp.x) < (spec.w + fp.w) * 0.5 + 2.5 &&
+        Math.abs(spec.z - fp.z) < (spec.d + fp.d) * 0.5 + 2.5
+      ) {
+        return;
+      }
+    }
+    placed.push({
+      ...spec,
+      baseY: getChiayiTerrainHeight(spec.x, spec.z),
+    });
+    footprints.push({ x: spec.x, z: spec.z, w: spec.w, d: spec.d });
+  };
+
+  const addRoadsideRow = (
+    prefix: string,
+    township: string,
+    roadPts: Array<[number, number]>,
+    roadWidth: number,
+    steps: number[],
+    categories: ChiayiStructureCategory[],
+    names: string[],
+    sideToggleStart = 1
+  ) => {
+    for (let si = 0; si < steps.length; si++) {
+      const t = steps[si];
+      const [ax, az] = roadPts[0];
+      const [bx, bz] = roadPts[roadPts.length - 1];
+      const segLen = Math.hypot(bx - ax, bz - az);
+      if (segLen < 20) continue;
+      const tx = (bx - ax) / segLen;
+      const tz = (bz - az) / segLen;
+      const side = si % 2 === 0 ? sideToggleStart : (-sideToggleStart as 1 | -1);
+      const nx = -tz * side;
+      const nz = tx * side;
+      const cat = categories[si % categories.length];
+      const isMall = cat === 'mall';
+      const isStore = cat === 'store';
+      const isRest = cat === 'restaurant';
+      const isCivic = cat === 'civic';
+      const w = isMall ? 24 : isStore || isRest ? 14 : isCivic ? 18 : 11;
+      const d = isMall ? 20 : isStore || isRest ? 12 : isCivic ? 15 : 10;
+      const h = isMall ? 13.5 : cat === 'apartment' ? 12.2 : isCivic ? 11.0 : cat === 'gable' ? 6.2 : 9.6;
+      const setback = roadWidth * 0.5 + Math.max(w, d) * 0.5 + 5.5;
+      const px = ax + tx * segLen * t + nx * setback;
+      const pz = az + tz * segLen * t + nz * setback;
+      const doorSide: 'north' | 'south' | 'east' | 'west' =
+        Math.abs(nx) >= Math.abs(nz)
+          ? nx > 0
+            ? 'west'
+            : 'east'
+          : nz > 0
+            ? 'north'
+            : 'south';
+      const titleName = names[si % names.length];
+      tryAdd({
+        id: `${prefix}_${si}`,
+        name: titleName,
+        township,
+        category: cat,
+        x: Math.round(px),
+        z: Math.round(pz),
+        w,
+        d,
+        h,
+        doorSide,
+        styleIdx: si,
+        signTitle: isMall
+          ? titleName
+          : isStore
+            ? si % 2 === 0
+              ? '7-ELEVEN 24H'
+              : '全家 FamilyMart'
+            : isRest
+              ? titleName
+              : undefined,
+        signSubtitle: isMall
+          ? `${township} · 百貨購物廣場`
+          : isStore
+            ? `${township} · 超商補給站`
+            : isRest
+              ? `${township} · 在地人氣料理`
+              : undefined,
+        signAccent: isMall ? '#a855f7' : isStore ? (si % 2 === 0 ? '#f97316' : '#0ea5e9') : '#f59e0b',
+      });
+    }
+  };
+
+  // 1. 東石鄉 (Dongshi) 1:1 漁港與街區聚落 (~20 enterable buildings)
+  addRoadsideRow(
+    'dongshi_main',
+    '東石鄉',
+    [[-2360, -8310], [-1720, -8310]],
+    15,
+    [0.08, 0.16, 0.24, 0.34, 0.66, 0.75, 0.84, 0.93],
+    ['store', 'restaurant', 'shophouse', 'mall', 'restaurant', 'shophouse', 'townhouse', 'store'],
+    [
+      '7-ELEVEN 東石漁港門市',
+      '東石海龍園鮮蚵海鮮餐廳',
+      '東石先天街漁貨店鋪透天',
+      '東石海港生活百貨廣場',
+      '東石阿春烤蚵海鮮館',
+      '東石海風騎樓透天厝',
+      '東石濱海精裝透天宅',
+      '全家東石漁人碼頭店',
+    ]
+  );
+  addRoadsideRow(
+    'dongshi_xt',
+    '東石鄉',
+    [[-2320, -8580], [-1780, -8580]],
+    13,
+    [0.12, 0.24, 0.36, 0.48, 0.62, 0.74, 0.86, 0.94],
+    ['townhouse', 'gable', 'shophouse', 'apartment', 'townhouse', 'gable', 'townhouse', 'shophouse'],
+    [
+      '東石先天路連棟透天厝',
+      '東石紅磚古早平房民宅',
+      '東石先天街五金雜貨店鋪',
+      '東石港灣海景集合公寓',
+      '東石西海海景透天住宅',
+      '東石漁村防風雙坡民宅',
+      '東石三代同堂樓房透天',
+      '東石烤鮮蚵伴手禮店鋪',
+    ],
+    -1
+  );
+  addRoadsideRow(
+    'dongshi_ns',
+    '東石鄉',
+    [[-1860, -8660], [-1860, -7980]],
+    13,
+    [0.15, 0.35, 0.65, 0.85],
+    ['townhouse', 'shophouse', 'restaurant', 'civic'],
+    [
+      '東石漁港東街透天住宅',
+      '東石漁具批發透天店鋪',
+      '東石海產粥熱炒館',
+      '東石鄉海巡與漁會服務站',
+    ]
+  );
+
+  // 2. 朴子市 (Puzi) 1:1 配天宮老街與海通路百貨商圈 (~24 enterable buildings)
+  addRoadsideRow(
+    'puzi_ht',
+    '朴子市',
+    [[8840, -9695], [9640, -9695]],
+    16,
+    [0.08, 0.16, 0.25, 0.34, 0.66, 0.75, 0.84, 0.93],
+    ['mall', 'store', 'shophouse', 'restaurant', 'shophouse', 'store', 'apartment', 'townhouse'],
+    [
+      '朴子海通路時尚生活百貨',
+      '7-ELEVEN 朴子海通門市',
+      '朴子配天宮媽祖騎樓老街',
+      '朴子百年鴨肉飯美食館',
+      '朴子山通路茶行服飾店鋪',
+      '全家朴子配天宮店',
+      '朴子市中心景觀大樓',
+      '朴子精裝透天名宅',
+    ]
+  );
+  addRoadsideRow(
+    'puzi_ky',
+    '朴子市',
+    [[8880, -9410], [9600, -9410]],
+    14,
+    [0.1, 0.22, 0.34, 0.46, 0.58, 0.7, 0.82, 0.92],
+    ['gable', 'shophouse', 'townhouse', 'civic', 'gable', 'restaurant', 'townhouse', 'shophouse'],
+    [
+      '朴子水道頭文創木屋舍',
+      '朴子開元路布莊透天店鋪',
+      '朴子刺繡文化館旁透天厝',
+      '朴子藝術公園文化服務館',
+      '朴子日式宿舍風格平房',
+      '朴子麻糬棟古早甜品館',
+      '朴子開元巷弄三層透天',
+      '朴子西醫診所透天店面',
+    ],
+    -1
+  );
+  addRoadsideRow(
+    'puzi_gf',
+    '朴子市',
+    [[8880, -9960], [9600, -9960]],
+    14,
+    [0.12, 0.26, 0.42, 0.58, 0.74, 0.88],
+    ['townhouse', 'shophouse', 'store', 'apartment', 'townhouse', 'shophouse'],
+    [
+      '朴子光復路連棟透天厝',
+      '朴子傳統餅鋪透天店面',
+      '7-ELEVEN 朴子文化門市',
+      '朴子文教區電梯公寓',
+      '朴子中正路三層透天住宅',
+      '朴子水果茶飲精品店鋪',
+    ]
+  );
+
+  // 3. 太保市 (Taibao) 1:1 嘉義縣政府＋故宮南院＋高鐵太保特區＋百貨 (~24 enterable buildings)
+  addRoadsideRow(
+    'taibao_xh',
+    '太保市',
+    [[14460, -9620], [17240, -9620]],
+    18,
+    [0.08, 0.16, 0.24, 0.32, 0.48, 0.58, 0.68, 0.78, 0.86, 0.94],
+    ['civic', 'townhouse', 'store', 'apartment', 'mall', 'shophouse', 'restaurant', 'townhouse', 'store', 'apartment'],
+    [
+      '嘉義縣政府太保行政副樓',
+      '太保縣府特區高級透天別墅',
+      '7-ELEVEN 太保祥和門市',
+      '太保縣政新苑景觀華廈',
+      '太保縣府祥和生活百貨廣場',
+      '太保太子路咖啡茶飲店鋪',
+      '太保祥和路嘉義風味私房菜',
+      '太保重劃區歐式透天豪宅',
+      '全家太保縣府旗艦店',
+      '太保高鐵特區國際公寓',
+    ]
+  );
+  addRoadsideRow(
+    'taibao_tz',
+    '太保市',
+    [[14460, -9060], [17320, -9060]],
+    18,
+    [0.14, 0.24, 0.36, 0.48, 0.6, 0.72, 0.82, 0.96],
+    ['restaurant', 'shophouse', 'townhouse', 'civic', 'store', 'mall', 'restaurant', 'apartment'],
+    [
+      '故宮南院文創茶樓餐廳',
+      '太保太子大道藝品選物店',
+      '太保長庚大道別墅透天厝',
+      '太保棒球場文教中心',
+      '7-ELEVEN 高鐵太保特區店',
+      '高鐵嘉義站華泰名品百貨城',
+      '太保高鐵商旅牛排餐酒館',
+      '高鐵太保站前精品寓所',
+    ],
+    -1
+  );
+  addRoadsideRow(
+    'taibao_thsr_ns',
+    '太保市',
+    [[17010, -9740], [17010, -8600]],
+    17,
+    [0.18, 0.36, 0.78, 0.92],
+    ['townhouse', 'shophouse', 'store', 'mall'],
+    [
+      '太保高鐵東路連棟透天',
+      '高鐵租車中心商辦透天',
+      '全家高鐵嘉義站前店',
+      '太保高鐵購物中心二館',
+    ]
+  );
+
+  // 4. 新港鄉 (Xingang) 1:1 奉天宮香客老街＋文創百貨＋板頭社區 (~20 enterable buildings)
+  addRoadsideRow(
+    'xingang_zs',
+    '新港鄉',
+    [[19200, -19770], [19940, -19770]],
+    16,
+    [0.08, 0.17, 0.26, 0.35, 0.65, 0.74, 0.83, 0.92],
+    ['restaurant', 'shophouse', 'store', 'mall', 'restaurant', 'shophouse', 'store', 'townhouse'],
+    [
+      '新港奉天宮生炒鴨肉羹老店',
+      '新港百年新港飴伴手禮店',
+      '7-ELEVEN 新港奉天門市',
+      '新港文創生活百貨商場',
+      '新港麻油粉圓冰品美食館',
+      '新港中山路香燭工藝老街',
+      '全家新港中山旗艦店',
+      '新港宮前精裝透天住宅',
+    ]
+  );
+  addRoadsideRow(
+    'xingang_xm',
+    '新港鄉',
+    [[19240, -19500], [19880, -19500]],
+    14,
+    [0.12, 0.28, 0.44, 0.6, 0.76, 0.9],
+    ['townhouse', 'gable', 'apartment', 'shophouse', 'townhouse', 'gable'],
+    [
+      '新港新民路三層透天厝',
+      '新港板頭交趾陶藝術紅磚房',
+      '新港香藝文教集合大樓',
+      '新港農會特產展售店鋪',
+      '新港福德路透天住宅',
+      '新港傳統雙坡屋頂老厝',
+    ],
+    -1
+  );
+  addRoadsideRow(
+    'xingang_dy',
+    '新港鄉',
+    [[19240, -20040], [19880, -20040]],
+    14,
+    [0.12, 0.28, 0.44, 0.6, 0.76, 0.9],
+    ['gable', 'townhouse', 'shophouse', 'civic', 'townhouse', 'restaurant'],
+    [
+      '新港登雲路雙坡民宅',
+      '新港文昌書香透天厝',
+      '新港古蹟旁茶葉精品店',
+      '新港客廳社區文化館',
+      '新港北隅獨棟透天住宅',
+      '新港臭豆腐蚵仔麵線店',
+    ]
+  );
+
+  // 5. 跨鄉鎮幹道沿線聚落／超商／百貨（縣168、縣157/159、縣159甲、縣163、台17、台19、台1）
+  interface CorridorStop {
+    id: string;
+    township: string;
+    name: string;
+    category: ChiayiStructureCategory;
+    pts: Array<[number, number]>;
+    seg: number;
+    t: number;
+    roadWidth: number;
+    side: 1 | -1;
+  }
+
+  const corridorStops: CorridorStop[] = [
+    // 縣168（東石—朴子—太保—水上—嘉義市）
+    { id: 'c168_1', township: '東石鄉', name: '7-ELEVEN 港墘門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 0, t: 0.48, roadWidth: 18, side: 1 },
+    { id: 'c168_2', township: '東石鄉', name: '港墘社區三層透天厝', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 0, t: 0.56, roadWidth: 18, side: -1 },
+    { id: 'c168_3', township: '朴子市', name: '朴子雙溪口小吃餐館', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 1, t: 0.35, roadWidth: 18, side: 1 },
+    { id: 'c168_4', township: '朴子市', name: '朴子牛挑灣生活百貨商場', category: 'mall', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 1, t: 0.72, roadWidth: 18, side: -1 },
+    { id: 'c168_5', township: '太保市', name: '全家太保崙頂超商', category: 'store', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 2, t: 0.38, roadWidth: 18, side: 1 },
+    { id: 'c168_6', township: '太保市', name: '太保大道連棟透天街屋', category: 'shophouse', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 2, t: 0.65, roadWidth: 18, side: -1 },
+    { id: 'c168_7', township: '太保市', name: '太保水虞厝交流道透天聚落', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 4, t: 0.38, roadWidth: 18, side: 1 },
+    { id: 'c168_8', township: '太保市', name: '太保嘉義縣界遠東購物百貨', category: 'mall', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 4, t: 0.7, roadWidth: 18, side: -1 },
+    { id: 'c168_9', township: '水上鄉', name: '7-ELEVEN 水上柳鄉門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 5, t: 0.45, roadWidth: 18, side: 1 },
+    { id: 'c168_10', township: '水上鄉', name: '嘉義世賢路旁精品商辦百貨', category: 'mall', pts: CHIAYI_COUNTY_ROADS[1].points, seg: 6, t: 0.5, roadWidth: 18, side: -1 },
+    // 縣163（布袋—義竹—鹿草—水上）
+    { id: 'c163_1', township: '義竹鄉', name: '7-ELEVEN 義竹龍蛟門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[2].points, seg: 0, t: 0.42, roadWidth: 16, side: 1 },
+    { id: 'c163_2', township: '義竹鄉', name: '義竹翁清江旁透天民宅', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[2].points, seg: 1, t: 0.55, roadWidth: 16, side: -1 },
+    { id: 'c163_3', township: '鹿草鄉', name: '鹿草後寮農特產百貨館', category: 'mall', pts: CHIAYI_COUNTY_ROADS[2].points, seg: 2, t: 0.52, roadWidth: 16, side: 1 },
+    { id: 'c163_4', township: '鹿草鄉', name: '全家鹿草圓山超商', category: 'store', pts: CHIAYI_COUNTY_ROADS[2].points, seg: 4, t: 0.42, roadWidth: 16, side: -1 },
+    { id: 'c163_5', township: '水上鄉', name: '水上南靖糖廠風味餐廳', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[2].points, seg: 5, t: 0.48, roadWidth: 16, side: 1 },
+    // 台19線（六腳—朴子—義竹）
+    { id: 'c19_1', township: '六腳鄉', name: '7-ELEVEN 六腳蒜頭門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[4].points, seg: 0, t: 0.42, roadWidth: 16, side: -1 },
+    { id: 'c19_2', township: '六腳鄉', name: '六腳蔗埕旁三層透天宅', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[4].points, seg: 0, t: 0.72, roadWidth: 16, side: 1 },
+    { id: 'c19_3', township: '朴子市', name: '朴子台19線重劃區透天厝', category: 'shophouse', pts: CHIAYI_COUNTY_ROADS[4].points, seg: 1, t: 0.46, roadWidth: 16, side: -1 },
+    { id: 'c19_4', township: '義竹鄉', name: '全家義竹興中超商', category: 'store', pts: CHIAYI_COUNTY_ROADS[4].points, seg: 2, t: 0.5, roadWidth: 16, side: 1 },
+    // 縣157/159（朴子—新港—民雄）
+    { id: 'c157_1', township: '六腳鄉', name: '六腳蘇厝灣內透天住宅', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[5].points, seg: 0, t: 0.35, roadWidth: 15, side: 1 },
+    { id: 'c157_2', township: '新港鄉', name: '7-ELEVEN 蒜頭南港門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[5].points, seg: 0, t: 0.68, roadWidth: 15, side: -1 },
+    { id: 'c157_3', township: '新港鄉', name: '新港月眉潭雙坡老厝', category: 'gable', pts: CHIAYI_COUNTY_ROADS[5].points, seg: 1, t: 0.42, roadWidth: 15, side: 1 },
+    { id: 'c157_4', township: '新港鄉', name: '新港交流道大型購物百貨', category: 'mall', pts: CHIAYI_COUNTY_ROADS[5].points, seg: 2, t: 0.38, roadWidth: 15, side: -1 },
+    { id: 'c157_5', township: '民雄鄉', name: '全家民雄鴨母坔店', category: 'store', pts: CHIAYI_COUNTY_ROADS[5].points, seg: 3, t: 0.45, roadWidth: 15, side: 1 },
+    // 縣159甲（新港—北港路—嘉義市）
+    { id: 'c159a_1', township: '太保市', name: '太保埤麻腳麻油餐館', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 0, t: 0.38, roadWidth: 16, side: 1 },
+    { id: 'c159a_2', township: '嘉義市', name: '北港路嘉樂福百貨廣場', category: 'mall', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 0, t: 0.72, roadWidth: 16, side: -1 },
+    { id: 'c159a_3', township: '嘉義市', name: '7-ELEVEN 嘉義北港路旗艦店', category: 'store', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 1, t: 0.42, roadWidth: 16, side: 1 },
+    { id: 'c159a_4', township: '嘉義市', name: '嘉義世賢北港路透天商辦', category: 'shophouse', pts: CHIAYI_COUNTY_ROADS[6].points, seg: 1, t: 0.68, roadWidth: 16, side: -1 },
+    // 台17線（布袋過溝—東石）
+    { id: 'ct17_1', township: '東石鄉', name: '布袋過溝建德宮旁超商', category: 'store', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 1, t: 0.38, roadWidth: 18, side: 1 },
+    { id: 'ct17_2', township: '東石鄉', name: '台17線掌潭海產熱炒館', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 2, t: 0.42, roadWidth: 18, side: -1 },
+    { id: 'ct17_3', township: '東石鄉', name: '東石網寮漁村透天宅', category: 'townhouse', pts: CHIAYI_COUNTY_ROADS[0].points, seg: 3, t: 0.35, roadWidth: 18, side: 1 },
+    // 台1線（大林—民雄—嘉義市—水上）
+    { id: 'ct1_1', township: '民雄鄉', name: '民雄台1線鵝肉街餐廳', category: 'restaurant', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 2, t: 0.36, roadWidth: 20, side: 1 },
+    { id: 'ct1_2', township: '嘉義市', name: '嘉義市耐斯松屋風格百貨', category: 'mall', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 2, t: 0.68, roadWidth: 20, side: -1 },
+    { id: 'ct1_3', township: '水上鄉', name: '7-ELEVEN 水上台1線大門市', category: 'store', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 3, t: 0.44, roadWidth: 20, side: 1 },
+    { id: 'ct1_4', township: '水上鄉', name: '水上北回歸線生活購物中心', category: 'mall', pts: CHIAYI_COUNTY_ROADS[7].points, seg: 3, t: 0.72, roadWidth: 20, side: -1 },
+  ];
+
+  corridorStops.forEach((cs, idx) => {
+    const [ax, az] = cs.pts[cs.seg];
+    const [bx, bz] = cs.pts[cs.seg + 1];
+    const segLen = Math.max(1, Math.hypot(bx - ax, bz - az));
+    const tx = (bx - ax) / segLen;
+    const tz = (bz - az) / segLen;
+    const nx = -tz * cs.side;
+    const nz = tx * cs.side;
+    const isMall = cs.category === 'mall';
+    const isStore = cs.category === 'store';
+    const isRest = cs.category === 'restaurant';
+    const w = isMall ? 24 : isStore || isRest ? 14 : 12;
+    const d = isMall ? 20 : isStore || isRest ? 12 : 10;
+    const h = isMall ? 13.5 : cs.category === 'gable' ? 6.2 : 9.8;
+    const setback = cs.roadWidth * 0.5 + Math.max(w, d) * 0.5 + 6.5;
+    const px = ax + tx * segLen * cs.t + nx * setback;
+    const pz = az + tz * segLen * cs.t + nz * setback;
+    const doorSide: 'north' | 'south' | 'east' | 'west' =
+      Math.abs(nx) >= Math.abs(nz)
+        ? nx > 0
+          ? 'west'
+          : 'east'
+        : nz > 0
+          ? 'north'
+          : 'south';
+    tryAdd({
+      id: cs.id,
+      name: cs.name,
+      township: cs.township,
+      category: cs.category,
+      x: Math.round(px),
+      z: Math.round(pz),
+      w,
+      d,
+      h,
+      doorSide,
+      styleIdx: idx,
+      signTitle: isMall
+        ? cs.name
+        : isStore
+          ? cs.name.includes('全家')
+            ? '全家 FamilyMart'
+            : '7-ELEVEN 24H'
+          : isRest
+            ? cs.name
+            : undefined,
+      signSubtitle: isMall
+        ? `${cs.township} · 百貨購物商場`
+        : isStore
+          ? `${cs.township} · 道路便利超商`
+          : isRest
+            ? `${cs.township} · 路邊熱食名店`
+            : undefined,
+      signAccent: isMall ? '#a855f7' : isStore ? (cs.name.includes('全家') ? '#0ea5e9' : '#f97316') : '#f59e0b',
+    });
+  });
+
+  return placed;
+})();
 

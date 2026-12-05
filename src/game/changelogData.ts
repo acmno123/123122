@@ -15,7 +15,7 @@ export interface UpdateLogTechnicalSection {
   points: string[];
 }
 
-export const LATEST_UPDATE_LOG_VERSION = 'v6.2';
+export const LATEST_UPDATE_LOG_VERSION = 'v6.3';
 export const UPDATE_LOG_SEEN_STORAGE_KEY = 'budai_coast_update_log_seen_version';
 
 export interface UpdateLogMetric {
@@ -25,55 +25,51 @@ export interface UpdateLogMetric {
 }
 
 export const UPDATE_LOG_METRICS: UpdateLogMetric[] = [
-  { label: '雨天／夜間能見度', value: '嵐霧透視 · 雨線鏡頭淨空', accent: 'text-sky-300' },
-  { label: '濕滑打滑與甩尾推進', value: 'LSD 縱向咬地 · 順暢甩尾', accent: 'text-amber-300' },
-  { label: '反饋轉向狀態條＆HUD', value: '底部補角條 · 40px 戰術 UI', accent: 'text-emerald-300' },
-  { label: '道路積水 PBR 與角色', value: '濕滑倒影 · 髮領立體細節', accent: 'text-violet-300' },
+  { label: '四大城鎮與幹線', value: '太保/朴子/新港/東石 · 高架直達', accent: 'text-emerald-300' },
+  { label: '超跑輪胎與內裝', value: 'GLTF 四輪旋轉 · 完整 3D 駕駛艙', accent: 'text-sky-300' },
+  { label: '漸進煞車與慣性甩尾', value: '真實煞距 · Trail-Brake 甩尾角動量', accent: 'text-amber-300' },
+  { label: '全境房屋室內可使用', value: '超過 85% 民宅/超商/百貨可進入互動', accent: 'text-violet-300' },
 ];
 
 export const LATEST_UPDATE_LOG_HIGHLIGHTS: UpdateLogTechnicalSection[] = [
   {
     id: 'physics',
-    badge: 'LSD POWERSLIDE · COUNTER-STEER ASSIST',
-    title: '濕滑打滑甩尾推進力（LSD）與反饋轉向輔助升級',
+    badge: 'PROGRESSIVE HYDRAULIC BRAKE · 2ND-ORDER INERTIA DRIFT',
+    title: '寫實漸進煞車距離與二階角動量慣性甩尾物理',
     accentClass: 'text-amber-400',
     points: [
-      '側滑與縱向推進解耦（evaluateDriftAndDriveDynamics）：打滑與甩尾時不再雙重懲罰加速力道，雨天濕滑柏油與沙地仍保留 ≥85% 前進咬地力，踩油門甩尾時自動觸發 LSD 限滑差速推進加成（最高 1.24×），不再因打滑而卡頓熄速。',
-      '可控制甩尾與手煞留速：轉向搭配油門／手煞會順暢展開車尾甩尾偏角（最高 ±0.78 rad），放寬轉向中的手煞車減速阻尼讓過彎接續更俐落。',
-      '反饋轉向輔助系統（evaluateCounterSteerAssist）：自動計算補償反打角、方向盤視覺反饋與車尾回正力矩，讓高速救車與連續甩尾兼具真實手感與高容錯。',
+      '真實煞車煞停距離（computeRealisticBrakingStep）：廢除「一踩煞車瞬間靜止」的僵硬減速，導入 0.18 秒油壓建壓曲線、ABS 路面／暴雨抓地力折減與各車種制動力上限（跑車 9.8 m/s²、貨卡 6.8 m/s²），高速煞停約需真實 2.6–4.5 秒，並加入歸零 0.24 秒防誤觸倒車鎖定。',
+      '二階角動量甩尾物理（evaluateDriftAndDriveDynamics）：將側滑姿態從單純角度內插升級為具備偏擺角速度（driftAngularVel）與慣性擺盪（oversteer / counter-steer 阻尼）的動力模型，支援入彎重煞 Trail-Braking 誘導甩尾、手煞車重心拋甩與順暢出彎收角。',
     ],
   },
   {
     id: 'cockpit',
-    badge: 'DRIVING ASSIST BAR · TACTICAL HUD OVERHAUL',
-    title: '底部反饋轉向狀態條 · 桌機／手機戰術級 HUD 全面升級',
+    badge: 'GLTF 4-WHEEL SPIN · COMPLETE 3D INTERIOR COCKPIT',
+    title: 'GLTF 超跑四輪獨立旋轉轉向修復與完整 3D 駕駛艙內裝',
     accentClass: 'text-sky-400',
     points: [
-      '螢幕底部中央「反饋轉向狀態條（DrivingAssistBar）」：當 Counter-Steer 系統自動介入調整車輛姿態時，即時以淡藍色發光雙向刻度條顯示左／右反打補償幅度與目前甩尾角度。',
-      '桌機與手機 UI 人因重塑：精簡頂部遙測面板、統一 40px 觸控目標（h-10）、將桌機快捷選單重構為雙欄戰術格點（Quick Grid），並於小地圖雷達下方加入實時 HP / AP 護甲數值條。',
-      '車載雙指針儀表（VehicleDashboardGauge）對比度與滑動打滑條優化，零遮蔽視線且完全移除重度模糊開銷以保持 60FPS。',
+      'GLTF 輪圈與碟盤同步旋轉修復（createGltfSupercarVisual）：將 scene.gltf 內的四顆輪胎節點連同同心煞車碟盤一併抽出掛載至 wheelGroup 旋轉軸心，加入胎壁紋路與五爪輪圈對比，並將前輪卡鉗轉接至 steerPivot，車輪滾動與前輪打角清楚分明、不再卡鉗穿模或靜止不動。',
+      '1:1 超跑全立體 3D 駕駛艙：為 GLTF 超跑從零打造完整內裝結構——雙色麂皮筒型賽車椅、A 柱與車頂蓬、防眩車內後視鏡、金屬油門煞車踏板、中控冷氣出風口、排檔桿、帶 12 點紅標的 3 輻平底賽車方向盤與隨轉速即時擺動之雙指針儀表，並精準對齊第一人稱視角。',
     ],
   },
   {
     id: 'traffic',
-    badge: 'STORM VISIBILITY · AUTO HEADLIGHTS · CLEAR LANE VIEW',
-    title: '全天候暴雨能見度重校與夜間／雨天自動啟閉車燈',
+    badge: '1:1 CHIA-YI TOWNS · CORRIDOR MALLS · EXPRESSWAY VIADUCTS',
+    title: '太保／朴子／新港／東石 1:1 擴建與高架快速公路直通網路',
     accentClass: 'text-emerald-400',
     points: [
-      '暴雨與陣雨大氣透視修復（sampleSky）：下修雷陣雨大氣霧濃倍數（從 4.87× 降至 ~1.9×）、提高天空環境散射補光與日照下限，並改用清透的青灰雨霧色階，徹底解決下雨一片漆黑看不見路的困擾。',
-      '鏡頭前雨絲淨空（RainSystem）＋全螢幕雨幕遮罩減壓：為攝影機前方建立 4.4m 半徑雨絲淨空區並減輕畫面兩側暗角與水滴透明度，保有暴雨氛圍同時讓路面標線、行人與號誌清晰辨識。',
-      '雨天自動點亮路燈、招牌與遠光頭燈：降雨強度大於 22% 即自動開啟車頭遠光光束與路燈照明，日夜雨天街景層次分明。',
+      '太保市、朴子市、新港鄉、東石鄉 1:1 地標與街道聚落：實裝嘉義縣政府雙翼官署廣場、故宮南院至美橋與墨韻水池、高鐵嘉義站海鷗翼玻璃帷幕、朴子配天宮與新港奉天宮雙簷媽祖廟宇及東石彩霞雙塔漁人碼頭，周邊布滿騎樓店屋與住宅街區。',
+      '跨鄉鎮幹線商圈＋三條高架高速公路直通：縣168、縣163、縣157、台17 與台1線沿途全面增設透天民宅、24H 7-ELEVEN／全家超商、在地小吃餐廳與大型百貨購物商場；並開通「國道一號中山高嘉義段」「台82線東西向快速道路（高鐵太保↔嘉義系統）」「台61線北延東石高架」與 10 座雙向斜坡交流道匝道！',
     ],
   },
   {
     id: 'graphics',
-    badge: 'WET PUDDLE PBR SHADER · CHARACTER HAIR & COLLARS',
-    title: '道路濕滑積水著色器 · 角色髮型與衣領立體細節升級',
+    badge: 'ENTERABLE INTERIORS EVERYWHERE · AUTO UPDATE LOG',
+    title: '全境絕大多數房屋與商場開放可進入室內互動',
     accentClass: 'text-violet-400',
     points: [
-      '柏油路面濕滑積水著色器與高精度貼圖：依降雨積水程度呈現水面微紋波與動態環境反射，煞車胎痕與陽光倒影隨天氣即時響應。',
-      '角色模型細緻化：為主副角與 NPC 行人補齊後腦勺與頸背立體髮層、分層衣領／袖口／褲管剪裁與五官輪廓比例。',
-      '版本自動偵測更新日誌（Auto Update Log）：版本升級至 v6.2 後自動彙整最近修改項目並彈出提示，支援「暫時關閉」與永久「不再顯示」。',
+      '布袋、北門及嘉義全縣房屋室內大解放：街邊透天厝、三合院、鄉野獨棟前院、四大鄉鎮商圈與跨鎮幹道沿線超商、餐廳、官署大廳及百貨商場，高達 83%–100% 均設有實體大門、室內家具燈光與可用「E 鍵」互動（屋內歇息補血、超商滿血滿氮氣、百貨精品護甲＋40、廟宇祈福減星）。',
+      '更新日誌自動化整合（UpdateLogModal v6.3）：版本升級自動彙整本次物理、GLTF 車款、城鎮道路與室內系統升級重點並提供一鍵不再顯示記錄。',
     ],
   },
 ];
@@ -207,6 +203,18 @@ export function generateAutoUpdateLogPanel(
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v6.3 嘉義四鎮 1:1 擴建與高架直通 · GLTF 輪胎內裝完整實裝 · 漸進煞車與真實甩尾 · 全境室內開放',
+    date: '2026-12-04',
+    category: 'world',
+    items: [
+      '太保市、朴子市、新港鄉、東石鄉 1:1 城鎮與地標重塑：新增嘉義縣政府雙翼建築群、故宮南院至美橋景觀水池、高鐵嘉義站海鷗翼玻璃站體、配天宮／奉天宮媽祖廟宇及東石彩霞雙塔漁人碼頭，並建立多條當地道路與高密度街屋聚落。',
+      '跨鄉鎮幹線商城擴充＆國1／台82／台61高架直通：通往各鄉鎮的省縣道沿線全面新增民宅、7-ELEVEN／全家超商、餐廳與大型百貨購物商場；並建成「國道一號」「台82線東西向快速道路」「台61北延東石高架」及 10 座可實際上下切換的高速交流道匝道。',
+      'GLTF 超跑四輪滾動轉向修復與完整 3D 內裝：修復 model 超跑輪胎靜止與碟盤卡死問題，為四顆輪胎補齊胎紋旋轉與前輪隨動卡鉗；並從零建構賽車雙座、中控台、車門護板、A 柱後視鏡、金屬踏板、可轉動賽車方向盤與雙指針儀表駕駛艙。',
+      '真實漸進煞車距離與二階角動量甩尾（computeRealisticBrakingStep）：實作油壓建壓曲線、路面濕滑抓地力折減與各車種煞距差異，踩煞車需真實滑行距離才能停下，並結合重煞入彎 Trail-Braking 與角動量甩尾動力學。',
+      '全地圖房屋室內大開放：將布袋、北門、鄉村前院及嘉義四大鎮／幹道沿線超商、百貨、餐廳、官署與透天厝絕大多數開放實體門框與「E 鍵」室內休息／購物／補甲互動。',
+    ],
+  },
   {
     version: 'v6.2 雨天能見度與甩尾推進革命 · 反饋轉向狀態條 · 戰術級 HUD 重構 · 道路積水與角色細節',
     date: '2026-12-04',

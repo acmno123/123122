@@ -290,6 +290,7 @@ export interface DriftDriveInput {
   maxSpeedMs: number;
   steerInput: number;
   driftAngleRad: number;
+  driftAngularVel?: number;
   tireGrip: number;
   accelTraction: number;
   lateralRecovery: number;
@@ -299,6 +300,7 @@ export interface DriftDriveInput {
   surface: DrivingSurfaceKind;
   vehicleKind: VehicleKind;
   throttle: boolean;
+  brake?: boolean;
   handbrake: boolean;
   counterSteerRecoveryRate?: number;
   dt: number;
@@ -310,13 +312,134 @@ export interface DriftDriveResult {
   targetDriftAngleRad: number;
   driftDampingRate: number;
   driftYawBoost: number;
+  nextDriftAngleRad: number;
+  nextDriftAngularVel: number;
+  driftSlipSpeedBleedMult: number;
   isActiveDrift: boolean;
 }
 
+export interface RealisticBrakeInput {
+  speedMs: number;
+  accelMs2: number;
+  vehicleKind: VehicleKind;
+  brake: boolean;
+  stalledOrCranking: boolean;
+  tireBrakeFactor: number;
+  surfaceBrakeMult?: number;
+  engineBrakeDecelMs2: number;
+  brakePressure: number;
+  reverseHoldTimer: number;
+  dt: number;
+}
+
+export interface RealisticBrakeResult {
+  nextSpeedMs: number;
+  nextBrakePressure: number;
+  nextReverseHoldTimer: number;
+  brakeDecelMs2: number;
+  isStoppedHold: boolean;
+  isReversing: boolean;
+}
+
+const PEAK_BRAKE_DECEL_BY_KIND: Record<VehicleKind, number> = {
+  sports: 9.8,
+  police: 9.2,
+  sedan: 8.4,
+  suv: 7.7,
+  pickup: 6.8,
+  scooter: 7.5,
+  boat: 5.8,
+};
+
 /**
- * 甩尾＋防推頭向前驅動物理（LSD Powerslide Drive）：
- * 將「橫向輪胎滑移角（甩尾）」與「縱向加速牽引力」解耦，
- * 在雨天／沙地／急彎打滑時依然保有強勁往前推進咬地力，並能順暢起甩與維持可控側滑。
+ * 真實漸進式煞車物理：
+ * 依車型煞車力道、油壓踏板建壓時間（~0.18s）、路面／雨天輪胎抓地力與引擎煞車減速，
+ * 讓高速車輛需真實煞車時間與距離停下；煞停後暫停 0.24 秒再切換倒車檔，不會瞬間彈射倒車。
+ */
+export function computeRealisticBrakingStep(input: RealisticBrakeInput): RealisticBrakeResult {
+  const dt = Math.max(0.001, Math.min(0.1, input.dt));
+  const peakDecel = PEAK_BRAKE_DECEL_BY_KIND[input.vehicleKind] ?? 8.4;
+  const gripBrakeScale = Math.max(
+    0.42,
+    Math.min(1.06, input.tireBrakeFactor * (input.surfaceBrakeMult ?? 1))
+  );
+
+  if (!input.brake) {
+    return {
+      nextSpeedMs: input.speedMs,
+      nextBrakePressure: Math.max(0, input.brakePressure - dt / 0.14),
+      nextReverseHoldTimer: input.speedMs > 0.25 ? 0 : Math.max(0, input.reverseHoldTimer - dt),
+      brakeDecelMs2: 0,
+      isStoppedHold: false,
+      isReversing: false,
+    };
+  }
+
+  const nextBrakePressure = Math.min(1, Math.max(0, input.brakePressure) + dt / 0.18);
+  const pedalFactor = 0.36 + 0.64 * nextBrakePressure;
+
+  if (input.speedMs > 0.25) {
+    const engineAssist =
+      input.vehicleKind !== 'boat' ? Math.max(0, input.engineBrakeDecelMs2) * 0.62 : 0;
+    const brakeDecelMs2 = peakDecel * pedalFactor * gripBrakeScale + engineAssist;
+    const rawNextSpeed = input.speedMs - brakeDecelMs2 * dt;
+    if (rawNextSpeed <= 0.25) {
+      return {
+        nextSpeedMs: 0,
+        nextBrakePressure,
+        nextReverseHoldTimer: 0.24,
+        brakeDecelMs2,
+        isStoppedHold: true,
+        isReversing: false,
+      };
+    }
+    return {
+      nextSpeedMs: rawNextSpeed,
+      nextBrakePressure,
+      nextReverseHoldTimer: 0,
+      brakeDecelMs2,
+      isStoppedHold: false,
+      isReversing: false,
+    };
+  }
+
+  if (input.reverseHoldTimer > 0) {
+    return {
+      nextSpeedMs: 0,
+      nextBrakePressure,
+      nextReverseHoldTimer: Math.max(0, input.reverseHoldTimer - dt),
+      brakeDecelMs2: 0,
+      isStoppedHold: true,
+      isReversing: false,
+    };
+  }
+
+  if (input.stalledOrCranking) {
+    return {
+      nextSpeedMs: input.speedMs,
+      nextBrakePressure,
+      nextReverseHoldTimer: 0,
+      brakeDecelMs2: 0,
+      isStoppedHold: false,
+      isReversing: false,
+    };
+  }
+
+  const revAccel = input.accelMs2 * 0.46 * gripBrakeScale;
+  return {
+    nextSpeedMs: Math.max(-14, input.speedMs - revAccel * dt),
+    nextBrakePressure,
+    nextReverseHoldTimer: 0,
+    brakeDecelMs2: revAccel,
+    isStoppedHold: false,
+    isReversing: true,
+  };
+}
+
+/**
+ * 真實慣性甩尾＋限滑差速推進物理（Inertia Drift & LSD Powerslide）：
+ * 結合重心前移（Trail-braking 帶煞入彎甩尾）、輪胎側偏角動量慣性與橫向阻力損耗，
+ * 讓入彎起甩、油門維持弧線、反打收尾與沙地／雨天側滑呈現真實車輛動態。
  */
 export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriveResult {
   if (input.vehicleKind === 'boat') {
@@ -326,6 +449,9 @@ export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriv
       targetDriftAngleRad: 0,
       driftDampingRate: 8.0,
       driftYawBoost: 1.0,
+      nextDriftAngleRad: 0,
+      nextDriftAngularVel: 0,
+      driftSlipSpeedBleedMult: 1,
       isActiveDrift: false,
     };
   }
@@ -336,7 +462,7 @@ export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriv
   const absDrift = Math.abs(input.driftAngleRad);
   const slip = Math.max(0, Math.min(1, input.slipIntensity));
 
-  // 1. 保留縱向強勁推進力：打滑／濕滑不再讓車速被雙重鎖死，全油門甩尾時反以 LSD 限滑差速轉換成前衝推力
+  // 1. 保留縱向強勁推進力：LSD 限滑差速在可控甩尾時提供飽滿出彎推力
   const baseDriveTraction =
     input.surface === 'sand'
       ? Math.max(0.8, input.accelTraction)
@@ -353,22 +479,24 @@ export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriv
       : 1;
   const forwardTractionMult = baseDriveTraction * slipBite * lsdPowerSlideBoost;
 
-  // 2. 手煞車入彎甩尾保留車速慣性；直線手煞則快速煞停
+  // 2. 手煞車入彎甩尾保留車速慣性；直線手煞則穩定減速
   const handbrakeDecay =
     input.handbrake && absSteer > 0.1 && absSpeed > 5.5
       ? 0.58
-      : 2.25;
+      : 2.05;
   const handbrakeSpeedKeepFactor = input.handbrake ? Math.exp(-handbrakeDecay * dt) : 1;
 
-  // 3. 順暢起甩與可控甩尾角：濕地／沙地／高轉過彎／輕點手煞自然帶出車尾外甩
+  // 3. 重心轉移（帶煞入彎 Trail-Braking / 高速大腳油門）＋順暢慣性起甩
   const speedNorm = Math.min(1, absSpeed / 22);
   const highSpeedCornerSlip =
-    absSpeed > 15 && absSteer > 0.55
-      ? Math.min(1, (absSpeed - 15) / 20) * 0.14
+    absSpeed > 14 && absSteer > 0.5
+      ? Math.min(1, (absSpeed - 14) / 22) * 0.16
       : 0;
+  const trailBrakeOversteer =
+    input.brake && absSpeed > 8.5 && absSteer > 0.18 ? 1.24 : 1.0;
   const gripLoss = Math.max(0.14, 1.06 - Math.min(0.96, input.tireGrip * 0.92)) + highSpeedCornerSlip;
   const throttleSlide = input.throttle ? 1.28 : 0.86;
-  const handbrakeSwing = input.handbrake ? 1.42 : 1.0;
+  const handbrakeSwing = input.handbrake ? 1.44 : 1.0;
 
   let targetDriftAngleRad = 0;
   if (absSpeed > 4.4 && (absSteer > 0.08 || input.handbrake)) {
@@ -377,33 +505,51 @@ export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriv
         ? input.steerInput
         : Math.sign(input.driftAngleRad || 1) * 0.52;
     targetDriftAngleRad = Math.max(
-      -0.78,
+      -0.84,
       Math.min(
-        0.78,
+        0.84,
         steerDir *
           gripLoss *
           input.wetSlipFactor *
           speedNorm *
           throttleSlide *
           handbrakeSwing *
+          trailBrakeOversteer *
           0.84
       )
     );
   }
 
-  // 4. 油門維持甩尾姿態時緩和車尾回正阻尼；收油或反打救車時迅速回正
+  // 4. 第二階慣性側滑角動量模擬：大甩尾具備真實回擺慣性與反打救車阻尼
   const isPowersliding = input.throttle && (absSteer > 0.1 || absDrift > 0.12);
   const csRec = input.counterSteerRecoveryRate ?? 0;
   const driftDampingRate = isPowersliding
-    ? 2.2 + input.lateralRecovery * input.gripMult * 3.1 + csRec * 0.45
-    : 3.2 + input.lateralRecovery * input.gripMult * 7.0 + csRec;
+    ? 2.1 + input.lateralRecovery * input.gripMult * 3.0 + csRec * 0.45
+    : 3.1 + input.lateralRecovery * input.gripMult * 6.8 + csRec;
+
+  const prevAngVel = input.driftAngularVel ?? 0;
+  const stiffness = isPowersliding ? 18.0 : 28.0 + csRec * 1.6;
+  const omegaDamp = isPowersliding ? 6.2 : 8.4 + csRec * 0.35;
+  const torque = (targetDriftAngleRad - input.driftAngleRad) * stiffness - prevAngVel * omegaDamp;
+  const nextDriftAngularVel = Math.max(-5.5, Math.min(5.5, prevAngVel + torque * dt));
+  const nextDriftAngleRad = Math.max(
+    -0.88,
+    Math.min(0.88, input.driftAngleRad + nextDriftAngularVel * dt)
+  );
+
+  // 橫向側滑角過大時會產生真實輪胎橫向摩擦損耗（寬大甩尾稍微吃掉線速度，微幅側滑保有推進力）
+  const sinSlip = Math.sin(Math.min(1.1, Math.abs(nextDriftAngleRad)));
+  const slipDrag = input.throttle ? sinSlip * sinSlip * 0.55 : sinSlip * sinSlip * 1.15;
+  const driftSlipSpeedBleedMult = Math.exp(-slipDrag * dt);
 
   const isActiveDrift = absSpeed > 5.0 && (absDrift > 0.1 || (input.handbrake && absSteer > 0.1));
   const driftYawBoost = input.handbrake
     ? 1.56
     : isActiveDrift && input.throttle
       ? 1.18
-      : 1.0;
+      : input.brake && absSteer > 0.2 && absSpeed > 8.5
+        ? 1.14
+        : 1.0;
 
   return {
     forwardTractionMult,
@@ -411,6 +557,9 @@ export function evaluateDriftAndDriveDynamics(input: DriftDriveInput): DriftDriv
     targetDriftAngleRad,
     driftDampingRate,
     driftYawBoost,
+    nextDriftAngleRad,
+    nextDriftAngularVel,
+    driftSlipSpeedBleedMult,
     isActiveDrift,
   };
 }

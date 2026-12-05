@@ -33,7 +33,10 @@ import {
   markUpdateLogSeen,
 } from './changelogData';
 import { createSkyFrame, sampleSky } from './skyCycle';
-import { evaluateDriftAndDriveDynamics } from './workshopAndWeather';
+import {
+  computeRealisticBrakingStep,
+  evaluateDriftAndDriveDynamics,
+} from './workshopAndWeather';
 
 describe('Road surface ambient audio cross-fade', () => {
   it('mutes all road surface channels when nearly stationary', () => {
@@ -233,12 +236,12 @@ describe('Realistic off-throttle coasting deceleration physics', () => {
   });
 });
 
-describe('v6.2 auto update log detection & permanent dismissal', () => {
-  it('publishes v6.2 metrics, 4 technical pillars, and leading release notes', () => {
-    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v6.2');
+describe('v6.3 auto update log detection & permanent dismissal', () => {
+  it('publishes v6.3 metrics, 4 technical pillars, and leading release notes', () => {
+    assert.equal(LATEST_UPDATE_LOG_VERSION, 'v6.3');
     assert.equal(UPDATE_LOG_METRICS.length, 4);
     assert.equal(LATEST_UPDATE_LOG_HIGHLIGHTS.length, 4);
-    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v6.2'));
+    assert.ok(CHANGELOG_ENTRIES[0].version.startsWith('v6.3'));
     assert.ok(CHANGELOG_ENTRIES[0].items.length >= 5);
   });
 
@@ -264,9 +267,9 @@ describe('v6.2 auto update log detection & permanent dismissal', () => {
     assert.equal(afterDontShow.changed, false);
     assert.equal(afterDontShow.shouldShow, false);
 
-    const nextRelease = detectUpdateLogVersionChange('v6.3', memoryStorage);
+    const nextRelease = detectUpdateLogVersionChange('v6.4', memoryStorage);
     assert.equal(nextRelease.changed, true);
-    assert.equal(nextRelease.previousVersion, 'v6.2');
+    assert.equal(nextRelease.previousVersion, 'v6.3');
     assert.equal(nextRelease.shouldShow, true);
   });
 });
@@ -488,5 +491,106 @@ describe('v6.2 rain visibility & wet/slip drift drive dynamics', () => {
     );
   });
 });
+
+describe('v6.3 progressive hydraulic braking & inertia drift dynamics', () => {
+  it('takes realistic multi-second distance to stop from highway speed and holds briefly before reverse', () => {
+    let speed = 28; // ~106 km/h
+    let pressure = 0;
+    let holdTimer = 0;
+    let elapsed = 0;
+    const dt = 1 / 60;
+
+    while (speed > 0.05 && elapsed < 10) {
+      const step = computeRealisticBrakingStep({
+        speedMs: speed,
+        accelMs2: 14,
+        vehicleKind: 'sedan',
+        brake: true,
+        stalledOrCranking: false,
+        tireBrakeFactor: 0.98,
+        surfaceBrakeMult: 1.0,
+        engineBrakeDecelMs2: 0.5,
+        brakePressure: pressure,
+        reverseHoldTimer: holdTimer,
+        dt,
+      });
+      speed = step.nextSpeedMs;
+      pressure = step.nextBrakePressure;
+      holdTimer = step.nextReverseHoldTimer;
+      elapsed += dt;
+    }
+
+    assert.ok(elapsed >= 2.4 && elapsed <= 4.6, `Expected realistic dry stopping time 2.4-4.6s, got ${elapsed.toFixed(2)}s`);
+
+    // Wet pickup must take noticeably longer to stop than dry sedan
+    let wetPickupSpeed = 28;
+    let wetP = 0;
+    let wetHold = 0;
+    let wetElapsed = 0;
+    while (wetPickupSpeed > 0.05 && wetElapsed < 12) {
+      const step = computeRealisticBrakingStep({
+        speedMs: wetPickupSpeed,
+        accelMs2: 12,
+        vehicleKind: 'pickup',
+        brake: true,
+        stalledOrCranking: false,
+        tireBrakeFactor: 0.56,
+        surfaceBrakeMult: 0.85,
+        engineBrakeDecelMs2: 0.4,
+        brakePressure: wetP,
+        reverseHoldTimer: wetHold,
+        dt,
+      });
+      wetPickupSpeed = step.nextSpeedMs;
+      wetP = step.nextBrakePressure;
+      wetHold = step.nextReverseHoldTimer;
+      wetElapsed += dt;
+    }
+    assert.ok(wetElapsed > elapsed + 0.8, `Wet pickup (${wetElapsed.toFixed(2)}s) should stop slower than dry sedan (${elapsed.toFixed(2)}s)`);
+
+    // Verify reverse lockout hold at 0 m/s for first frame before engaging reverse
+    const atStop = computeRealisticBrakingStep({
+      speedMs: 0,
+      accelMs2: 16,
+      vehicleKind: 'sports',
+      brake: true,
+      stalledOrCranking: false,
+      tireBrakeFactor: 0.98,
+      surfaceBrakeMult: 1.0,
+      engineBrakeDecelMs2: 0.5,
+      brakePressure: 1,
+      reverseHoldTimer: 0.24,
+      dt: 0.05,
+    });
+    assert.equal(atStop.isStoppedHold, true);
+    assert.equal(atStop.isReversing, false);
+    assert.equal(atStop.nextSpeedMs, 0);
+  });
+
+  it('amplifies trail-braking drift initiation and evolves 2nd-order angular drift momentum', () => {
+    const trailBrakeSlide = evaluateDriftAndDriveDynamics({
+      speedMs: 25,
+      maxSpeedMs: 62,
+      steerInput: 1.0,
+      driftAngleRad: 0.08,
+      driftAngularVel: 0.2,
+      tireGrip: 0.88,
+      accelTraction: 0.9,
+      lateralRecovery: 0.72,
+      slipIntensity: 0.6,
+      wetSlipFactor: 1.15,
+      gripMult: 0.88,
+      surface: 'asphalt',
+      vehicleKind: 'sports',
+      throttle: false,
+      brake: true,
+      handbrake: false,
+      dt: 0.016,
+    });
+    assert.ok(trailBrakeSlide.nextDriftAngularVel > 0.2, 'Trail braking while turning must build yaw drift angular velocity');
+    assert.ok(trailBrakeSlide.nextDriftAngleRad > 0.08, 'Drift angle should smoothly swing outward');
+  });
+});
+
 
 

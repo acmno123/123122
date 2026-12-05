@@ -483,7 +483,7 @@ const zhTW = {
   // Update Log & Changelog
   'updateLog.seen': '已設為不再顯示',
   'updateLog.new': '偵測到版本更新',
-  'updateLog.title': 'v6.2 更新公告 · 雨天高清能見度、甩尾推進物理、反饋轉向狀態條與戰術 HUD 重構',
+  'updateLog.title': 'v6.3 更新公告 · 嘉義四鎮 1:1 擴建與高架直通、GLTF 輪胎與 3D 內裝、漸進煞車甩尾＆全境可用室內',
   'updateLog.tabHighlights': '核心突破',
   'updateLog.tabHistory': '版本演進歷史',
   'updateLog.close': '暫時關閉',
@@ -982,7 +982,7 @@ const en: Record<TranslationKey, string> = {
 
   'updateLog.seen': 'Hidden for This Version',
   'updateLog.new': 'New Version Detected',
-  'updateLog.title': 'v6.2 Update · Clear Rain Visibility, LSD Drift Drive, Counter-Steer HUD Bar & Tactical UI',
+  'updateLog.title': 'v6.3 Update · 1:1 Chiayi Towns & Expressways, Spinning GLTF Wheels & 3D Cabin, Realistic Braking & Open Interiors',
   'updateLog.tabHighlights': 'Highlights',
   'updateLog.tabHistory': 'Release History',
   'updateLog.close': 'Close for Now',
@@ -1477,7 +1477,7 @@ const ja: Record<TranslationKey, string> = {
 
   'updateLog.seen': '今後表示しない設定済',
   'updateLog.new': '新バージョン検出',
-  'updateLog.title': 'v6.2 更新 · 雨天視界改善・ドリフト推進物理・カウンターステア表示バー＆HUD全面刷新',
+  'updateLog.title': 'v6.3 更新 · 嘉義4タウン1:1拡張＆高速道直通・GLTFタイヤ回転＆3D内装・実車ブレーキ＆屋内開放',
   'updateLog.tabHighlights': '注目機能',
   'updateLog.tabHistory': '更新履歴',
   'updateLog.close': '一時的に閉じる',
